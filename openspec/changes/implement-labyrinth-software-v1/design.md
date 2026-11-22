@@ -1,0 +1,158 @@
+# Design
+
+## Context
+
+See `proposal.md` for motivation and scope. The repository is a React 19, TypeScript, and Vite starter with no generation domain or established application architecture. The implementation must introduce React-independent correctness modules and keep the PRD requirements in `storyDetails.md` authoritative.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- Establish a typed domain model for configuration, geometry, topology, objectives, doors, verification, and candidate metadata.
+- Separate intended topology from independently reconstructed physical navigation.
+- Run expensive candidate work in deterministic Web Workers with cancellation and stale-result protection.
+- Share one geometry-to-SVG representation between viewport and exports.
+- Define versioned, validated JSON and URL payloads from the foundation.
+- Preserve the last successfully rendered design while new work runs.
+
+**Non-Goals:**
+
+- Manual geometry editing, multi-level generation, configuration, conversion, and rendering in V1; accounts, backend storage, AI explorers, or 3D rendering. The V2 migration direction below is documentation only.
+- A general-purpose CAD engine beyond straight walls, circular arcs, chambers, and required construction constraints.
+- Global proof of optimization optimality.
+
+## Decisions
+
+### 1. Modularized core with a React adapter
+
+Use a `src/core/` package with independent configuration, topology, geometry, navigation, verification, difficulty, optimization, persistence, and sharing modules. React components should call a worker-coordinated application service and contain no generation or mathematical correctness logic.
+
+Rationale: core logic remains unit-testable and can run identically in a worker and the main thread. Alternative coupling logic to React would make worker reuse and correctness testing difficult.
+
+### 2. Canonical metric geometry model
+
+Represent generated geometry using metric coordinates, explicit wall footprints, straight segments, circular arcs, chamber regions, stable IDs, entrance, exit, doors, and objectives. Centralize tolerances and construction-increment quantization.
+
+Rationale: rendering, clearance, JSON, and sharing need one representation with deterministic predicates. Alternative unit-specific geometry would duplicate conversion and precision behavior.
+
+### 3. Independent navigation reconstruction
+
+The topology generator produces intended graph relationships, while a separate navigation builder reconstructs traversable regions from wall footprints and door portals. Candidate eligibility requires agreement between intended connections and reconstructed physical connectivity, plus detection of unintended shortcuts.
+
+Rationale: intended topology is not sufficient proof of physical correctness. Alternative reuse of the intended graph would hide geometric false positives.
+
+### 4. Finite-state progression verification
+
+Represent verification state as the validated navigable region and permanent objective completion flags, with doors and exit dependencies derived from that state. Reaching an objective location does not complete it: a zero-distance completion-action transition is available there only when progression rules permit it. V1 models no puzzle-solving time or effort. Use exhaustive finite-state search for conclusive results and an explicit incomplete state for resource exhaustion or cancellation.
+
+Rationale: explicit actions preserve a stable extension point for future mechanisms and puzzles while keeping V1 distance metrics physical. Alternative automatic region-entry completion conflates location with interaction; route heuristics would not prove absence of a completion sequence.
+
+The explicit objective-action state transitions are versioned as `finite-state-verifier-v2`. Because this token participates in the combined candidate algorithm version and candidate identity, outputs produced under verifier v1 intentionally have different identities from v2 outputs.
+
+### 5. Three-tier worker pipeline
+
+Run topology screening, geometry construction and physical validation, full-progression verification, and difficulty analysis as ordered candidate stages. Each candidate advances as soon as its preceding stage completes, subject to bounded stage queues. Worker jobs carry stable IDs and revision IDs, and the candidate ranking input includes every algorithm and configuration version relevant to its result.
+
+Rationale: expensive work is avoided for low-quality topology, completed construction is not held behind a batch barrier, and worker completion order cannot affect ranking. Alternative batch-wide barriers delay useful validation; first-success selection would make output scheduling-dependent.
+
+### 6. Bounded and deterministic optimization
+
+Derive candidate seeds from the base seed and candidate index, use initial effort budgets of 10/50/200, cache only parameter- and geometry-compatible calculations, and resolve ties by a stable key. Generate Once evaluates one candidate. Preference optimization does not stop at the first valid result; it evaluates its budget unless cancelled, resource-limited, or a deterministic proof establishes optimality. A partial search is explicitly incomplete even when it preserves the best fully verified candidate evaluated so far.
+
+Rationale: reproducibility remains independent of worker scheduling and incomplete search cannot be mistaken for completed optimization. Alternative first-success stopping would produce completion-order-dependent selection and overstate search completeness.
+
+### 7. Verification scope and candidate provenance
+
+Every verification result records whether it proves `navigation-reachability` or `full-progression` and binds that claim to candidate identity, algorithm version, configuration, and the authoritative progression inputs. Full progression requires the complete configured objectives, ordering rules, door dependencies, and exit requirements; an explicit empty configuration is distinct from a missing or fallback input. Only a conclusive `Solvable` full-progression result with matching provenance qualifies for solvable-candidate ranking. Conclusive `Unsolvable` remains valid evidence but is not rank-eligible; incomplete results never qualify.
+
+Rationale: an entrance-to-exit check cannot stand in for configured progression, and a bare boolean cannot communicate what was verified. Scope and provenance make the production claim auditable.
+
+### 8. Zustand application state
+
+Use Zustand for pending configuration, rendered configuration, job status, worker results, viewport state, errors, and export availability. The store may remain active while the selected candidate is rendered, but worker publication must check revision and job IDs.
+
+Rationale: Zustand is already specified and keeps UI state small. Alternative React context alone would require more rerender-heavy state wiring.
+
+### 9. Structural-complexity target and topology sizing
+
+Expose `targetTopologyNodes`, an integer minimum topology-cell count, distinct from achieved structural measurements and the weighted difficulty score. Its minimum is 4 and its default is 16, preserving the current default 4×4 topology size for a 40 m × 40 m design. A target requests at least that many nodes; it is not a difficulty score, and the selected rectangular grid may contain more nodes.
+
+Enumerate full rectangular grids with at least two rows and two columns, bounded by physically feasible dimensions. A grid is feasible only when its cell spans, wall thickness, passage clearance, configured chambers, and construction-increment quantization are valid. Select the feasible grid with the smallest node count at or above the target; break ties by minimizing `abs(columns × depthMeters − rows × widthMeters)`, then by ascending row and column counts. If no feasible grid meets the target, report infeasibility and do not relax constraints or choose a smaller grid. Existing technical resource safeguards produce explicit resource-limit outcomes, not product-level size limits. Final generated geometry remains subject to independent physical validation.
+
+Include the target in canonical candidate identity and include `topology-sizing-v1` in candidate algorithm metadata. The default 16-node target selects 4×4 under the default 40 m × 40 m configuration.
+
+Derive achieved structural measurements from authoritative validated physical navigation after validated semantic corridor-group contraction. Preserve parallel edges and self-loops; count a self-loop twice toward vertex degree. For graph `G=(V,E)`, junction density is the fraction of vertices of degree at least 3; branching degree is the mean degree of those vertices; dead-end density is the fraction of degree-1 nonterminal vertices among all nonterminal vertices; total corridor length is the sum of physical corridor-group lengths; loop structure is cycle rank `|E| − |V| + components(G)`; and alternative-route availability is `max(0, edgeDisjointPathCount(entrance, exit) − 1)`. Empty denominators yield zero. The structural graph excludes permanently inaccessible passages but includes gated passages as potential physical structure; alternative-route availability is not proof of progression legality. These measurements remain distinct from weighted difficulty.
+
+Rationale: fixed dimensions prevent meaningful complexity configuration, while conflating target and achieved difficulty would make preference ranking ambiguous.
+
+### 10. Truthful unavailable actions
+
+Save, Load, and Share controls remain disabled or clearly labeled unavailable until their operations are implemented. Success feedback is emitted only after the actual operation completes successfully; rejected operations report failure.
+
+Rationale: a success-shaped placeholder misrepresents persisted or copied data and can cause users to rely on an operation that did not occur.
+
+### 11. Shared SVG representation
+
+Build an authoritative geometry-to-SVG scene model, render it in the viewport, and serialize the same scene for SVG export. PNG export rasterizes that representation with the selected resolution and overlays.
+
+Rationale: one representation prevents SVG and PNG export from drifting. Alternative independent canvas and SVG renderers would duplicate geometry and annotation logic.
+
+### 12. Versioned persistence and sharing
+
+Define explicit JSON schemas and share-payload schemas from foundation work. JSON preserves the project and geometry. URL fragments preserve sufficient deterministic inputs and selected-candidate metadata, with algorithm and payload versions. Decode, validate size and numeric bounds, and reconstruct compatible candidates without rerunning optimization.
+
+Rationale: static hosting has no backend and URL data is untrusted. Alternative seed-only links would silently depend on mutable defaults.
+
+### V2 migration compatibility: multi-level mazes (V1 non-goal)
+
+V1 remains strictly single-level. This section records future compatibility direction only; it adds no V1 generation, rendering, configuration, conversion functionality, or acceptance criteria.
+
+V2 may redistribute an existing maze across levels while preserving topology and progression; introduce overpasses and underpasses without unintended intersections; expand a maze with levels, chambers, and objectives; and connect levels through explicit vertical navigation connections.
+
+Keep level-local geometry separate from the global navigation graph. Preserve stable identities for levels and entities across conversion and expansion. Keep progression verification independent of geometric coordinates by expressing it over progression state and validated global navigation. Version persistence formats and encode level identity and explicit vertical connections. Treat planar coordinates as level-local: identical `(x, y)` values on different levels do not identify the same physical location or imply an intersection. Any vertical movement must be represented by an explicit, validated navigation connection.
+
+Existing authoritative-navigation provenance and physical corridor-group validation requirements remain unchanged.
+
+### 13. Test-first correctness and staged delivery
+
+Implement domain modules with Vitest and fast-check. Add independent reference geometries and adversarial cases for navigation and clearance. Use React Testing Library for stateful UI and Playwright for critical workflows. Add Vitest/Playwright only after the toolchain dependencies are established.
+
+Rationale: the PRD makes geometry and formal verification correctness central. Alternative UI-first implementation would allow visual demos to conceal invalid candidates.
+
+### 14. Technical safeguards and release acceptance
+
+Expose resource safeguards as typed technical-limit outcomes. Do not impose product-level maze-size limits beyond the configured design area and documented technical resource bounds. Release acceptance combines unit, property, adversarial, independent-reference, integration, and browser end-to-end evidence with an explicit unsupported-feature review.
+
+Rationale: correctness claims must remain distinguishable from UI success or heuristic ranking. Alternative silent bounds or UI-only tests could misrepresent invalid or incomplete work as a result.
+
+### 15. Typed progression configuration and candidate anchors
+
+Represent progression in the immutable configuration snapshot as `ProgressionConfigurationV1`: a schema version; `mode` (`unordered` by default or `ordered`); named logical anchors with stable IDs and kinds; objectives with stable IDs, anchor references, required/optional flags, and objective dependencies; portals with stable IDs, anchor references, accessibility types, and objective dependencies; and explicit exit dependency IDs. Anchors contain no physical coordinates and their identities do not depend on generated coordinates or topology cell IDs.
+
+Reject malformed configuration before candidate scheduling, including duplicate or unknown IDs, invalid anchor-kind references, duplicate dependencies, and explicit cycles in the objective dependency graph. For ordered progression, each declared objective prerequisite must precede its dependent objective in the configured order. These are configuration errors. A dependency cycle created only by candidate geometry—for example, an objective behind a portal that requires that objective—is a candidate-specific progression deadlock and must be classified by formal verification, not confused with an authored dependency cycle.
+
+Compute effective mandatory completion as the closure of explicitly required objectives and exit dependencies, their transitive objective prerequisites, and prerequisites of portals that are unavoidable for reaching a mandatory target or exit in that candidate's validated navigation. Optional objectives outside this closure are never required for successful completion.
+
+Keep logical anchor IDs independent from their candidate-specific locations. Candidate construction and the production adapter resolve each configured anchor deterministically to a semantic candidate location and then to a location in authoritative validated navigation. Identical configuration, seed, generator version, and candidate identity must reproduce the same mapping. Do not accept caller-supplied physical-validity booleans, silently relocate unresolved anchors, or downgrade invalid/incomplete progression to navigation-only verification. An unresolved anchor rejects only its candidate with a structured reason; continue the search, and return an explicit no-qualifying-candidate result if none qualify.
+
+Only genuinely absent progression input uses the previously approved navigation-only scope. A present but invalid, incomplete, or unsuccessfully resolved configuration is an error or candidate rejection. Bind schema version, stable logical anchor IDs, resolved locations, and full progression input into candidate identity and verification provenance.
+
+Persist progression schema versions and logical IDs in project and share payloads. Unsupported progression versions fail explicitly. Payload versions that predate progression configuration may remain loadable as absent progression only where the existing version-compatibility policy supports them; such payloads never imply full-progression verification.
+
+## Risks / Trade-offs
+
+- Physical free-space reconstruction is algorithmically complex → Start with robust orthogonal decomposition and add curved-region handling through equivalently tested geometry predicates.
+- Circular arc and mixed geometry can be computationally expensive → Keep exact defining arcs in the core model and use conservative worker resource limits.
+- Three-tier optimization may produce partial progress → Display stage and candidate counts separately and never infer a conclusive status.
+- Streaming worker completion may tempt first-result publication → Keep candidate identity and final selection independent of completion order; label partial searches incomplete.
+- A structural target can conflict with physical constraints → Use a versioned sizing policy, preserve hard constraints, and report infeasibility.
+- A reachability-only result may be mistaken for full verification → Carry explicit scope and provenance through candidate publication and ranking.
+- Share payloads can become large → Bound input sizes and preserve selected candidate metadata while omitting unnecessary intermediate candidates.
+- Static deployment lacks server-backed compatibility checks → Encode versions and fail explicitly rather than substituting algorithms.
+- A single implementation change can be large → Deliver it through the milestones and tasks in this change while retaining one candidate contract.
+
+## Migration Plan
+
+This is a greenfield replacement of the starter UI. Implement incrementally: establish domain schemas and worker infrastructure, add orthogonal generation and navigation, add formal verification and the viewport, then add objectives, optimization, circular geometry, exports, persistence, and sharing.
+
+Rollback is application-level: until implementation is complete, retain the existing starter as source under version control and validate production builds after each milestone. Unsupported or malformed persisted data must be rejected, not migrated silently.
