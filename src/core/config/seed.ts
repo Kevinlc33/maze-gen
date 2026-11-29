@@ -1,4 +1,5 @@
 import type { ConfigurationSnapshot } from './configurationStore'
+import type { CandidateAnchorMapping, ProgressionConfigurationInput } from '../domain/types'
 
 export function deriveCandidateSeed(baseSeed: string, candidateIndex: number): string {
   return `${baseSeed}:candidate:${candidateIndex.toString(36)}`
@@ -8,6 +9,7 @@ export function deriveCandidateId(
   configuration: ConfigurationSnapshot,
   candidateIndex: number,
   algorithmVersion: string,
+  anchorMappings: readonly CandidateAnchorMapping[] = [],
 ): string {
   if (!Number.isSafeInteger(candidateIndex) || candidateIndex < 0) {
     throw new RangeError('Candidate index must be a non-negative safe integer.')
@@ -24,6 +26,29 @@ export function deriveCandidateId(
       maximumAreaMetersSquared: chamber.maximumAreaMetersSquared,
     }))
     .sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+  const progression = canonicalProgressionInput(configuration.progressionInput)
+  const mappings = [...anchorMappings]
+    .sort((left, right) =>
+      left.anchorId < right.anchorId
+        ? -1
+        : left.anchorId > right.anchorId
+          ? 1
+          : left.kind < right.kind
+            ? -1
+            : left.kind > right.kind
+              ? 1
+              : 0,
+    )
+    .map((mapping) => mapping.kind === 'objective-location'
+      ? [mapping.anchorId, mapping.kind, mapping.regionId]
+      : [
+          mapping.anchorId,
+          mapping.kind,
+          mapping.portalId,
+          mapping.passageId,
+          mapping.fromRegionId,
+          mapping.toRegionId,
+        ])
   const canonicalInput = JSON.stringify([
     algorithmVersion,
     candidateIndex,
@@ -51,8 +76,57 @@ export function deriveCandidateId(
       chamber.maximumAreaMetersSquared,
     ]),
     configuration.wallPlacementPreference,
+    progression,
+    mappings,
   ])
   return `candidate-${candidateIndex.toString(36)}-${stableFingerprint(canonicalInput)}`
+}
+
+function canonicalProgressionInput(input: ProgressionConfigurationInput): unknown[] {
+  if (input.status === 'absent') return ['absent']
+  if (input.status === 'invalid') return ['invalid', input.raw]
+  const configuration = input.configuration
+  const anchors = [...configuration.anchors]
+    .sort((left, right) =>
+      left.id < right.id
+        ? -1
+        : left.id > right.id
+          ? 1
+          : left.kind < right.kind
+            ? -1
+            : left.kind > right.kind
+              ? 1
+              : 0,
+    )
+    .map(({ id, kind }) => [id, kind])
+  const objectives = [...configuration.objectives]
+    .sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+    .map((objective) => [
+      objective.id,
+      objective.anchorId,
+      objective.required,
+      [...objective.dependencies].sort(),
+    ])
+  const portals = [...configuration.portals]
+    .sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+    .map((portal) => [
+      portal.id,
+      portal.anchorId,
+      portal.type,
+      [...portal.dependencies].sort(),
+    ])
+  return [
+    'configured',
+    configuration.schemaVersion,
+    configuration.mode,
+    anchors,
+    objectives,
+    portals,
+    [...configuration.exitDependencies].sort(),
+    configuration.orderedRequiredObjectiveIds
+      ? [...configuration.orderedRequiredObjectiveIds]
+      : null,
+  ]
 }
 
 export function stableFingerprint(canonicalInput: string): string {

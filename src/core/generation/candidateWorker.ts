@@ -1,11 +1,19 @@
 import type { ConfigurationSnapshot } from '../config/configurationStore'
+import type { CandidateAnchorMapping } from '../domain/types'
 import { deriveCandidateId, deriveCandidateSeed } from '../config/seed'
-import type { ChamberAssignment } from '../geometry/orthogonalConstruction'
+import type {
+  ChamberAssignment,
+  OrthogonalPortalAssignment,
+} from '../geometry/orthogonalConstruction'
 import { constructOrthogonalGeometry } from '../geometry/orthogonalConstruction'
 import type { MazeGeometry } from '../geometry/models'
 import { generateIntendedTopology, type IntendedTopology } from '../topology/generator'
 import type { WorkerProgress } from '../workers/jobScheduler'
 import { CANDIDATE_GENERATOR_ALGORITHM_VERSION } from '../algorithmVersions'
+import {
+  planCandidateAnchorMappings,
+  type AnchorPlanningFailureReason,
+} from './progressionAnchors'
 
 export interface CandidateBuildPayload {
   configuration: ConfigurationSnapshot
@@ -22,6 +30,11 @@ export interface CandidateBuildResult {
   topology: IntendedTopology
   geometry: MazeGeometry | null
   issues: readonly string[]
+  anchorMappings: readonly CandidateAnchorMapping[]
+  anchorResolutionFailure: {
+    anchorId: string | null
+    reason: AnchorPlanningFailureReason | 'invalid-progression-input'
+  } | null
 }
 
 export type CandidateProgressReporter = (progress: WorkerProgress) => void
@@ -81,10 +94,49 @@ export function buildCandidate(
     candidateIndex: payload.candidateIndex,
   })
   const seed = deriveCandidateSeed(config.seed, payload.candidateIndex)
+  let anchorMappings: readonly CandidateAnchorMapping[] = []
+  let portalAssignments: OrthogonalPortalAssignment[] = []
+  if (payload.configuration.progressionInput.status === 'invalid') {
+    return {
+      candidateIndex: payload.candidateIndex,
+      seed,
+      algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+      topology,
+      geometry: null,
+      issues: [payload.configuration.progressionInput.message],
+      anchorMappings,
+      anchorResolutionFailure: { anchorId: null, reason: 'invalid-progression-input' },
+    }
+  }
+  if (payload.configuration.progressionInput.status === 'configured') {
+    const plan = planCandidateAnchorMappings(
+      payload.configuration.progressionInput.configuration,
+      topology,
+      seed,
+    )
+    if (plan.status === 'unresolved') {
+      return {
+        candidateIndex: payload.candidateIndex,
+        seed,
+        algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+        topology,
+        geometry: null,
+        issues: [`Anchor ${plan.anchorId} could not be resolved: ${plan.reason}.`],
+        anchorMappings,
+        anchorResolutionFailure: {
+          anchorId: plan.anchorId,
+          reason: plan.reason,
+        },
+      }
+    }
+    anchorMappings = plan.mappings
+    portalAssignments = [...plan.portalAssignments]
+  }
   const candidateId = deriveCandidateId(
     payload.configuration,
     payload.candidateIndex,
     CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+    anchorMappings,
   )
   reportProgress({
     stage: 'physical-construction',
@@ -102,10 +154,13 @@ export function buildCandidate(
       topology,
       geometry: null,
       issues: ['Enabled chambers cannot be assigned to distinct topology cells.'],
+      anchorMappings,
+      anchorResolutionFailure: null,
     }
   }
   const construction = constructOrthogonalGeometry(topology, config, {
     chambers: assignments,
+    portals: portalAssignments,
   })
   const geometry = construction.geometry
     ? { ...construction.geometry, levelId: candidateId }
@@ -117,5 +172,7 @@ export function buildCandidate(
     topology,
     geometry,
     issues: construction.issues.map(({ message }) => message),
+    anchorMappings,
+    anchorResolutionFailure: null,
   }
 }

@@ -24,6 +24,8 @@ export interface VerificationProvenance {
   algorithmVersion: string
   configurationFingerprint: string
   progressionFingerprint: string | null
+  progressionSchemaVersion: 1 | null
+  anchorMappingFingerprint: string | null
 }
 
 export type ProgressionMode = 'ordered' | 'unordered'
@@ -33,6 +35,78 @@ export type DoorType =
   | 'secret'
   | 'permanently-inaccessible'
   | 'subgoal-dependent'
+
+export type ProgressionAnchorKind = 'objective-location' | 'portal-location'
+
+export interface ProgressionAnchor extends StableEntity {
+  readonly id: string
+  readonly kind: ProgressionAnchorKind
+}
+
+export interface ProgressionObjectiveConfiguration extends StableEntity {
+  readonly id: string
+  readonly anchorId: string
+  readonly required: boolean
+  readonly dependencies: readonly string[]
+}
+
+export interface ProgressionPortalConfiguration extends StableEntity {
+  readonly id: string
+  readonly anchorId: string
+  readonly type: DoorType
+  readonly dependencies: readonly string[]
+}
+
+export interface ProgressionConfigurationV1 {
+  readonly schemaVersion: 1
+  readonly mode: ProgressionMode
+  readonly anchors: readonly ProgressionAnchor[]
+  readonly objectives: readonly ProgressionObjectiveConfiguration[]
+  readonly portals: readonly ProgressionPortalConfiguration[]
+  readonly exitDependencies: readonly string[]
+  readonly orderedRequiredObjectiveIds?: readonly string[]
+}
+
+export type CandidateAnchorMapping =
+  | {
+    readonly anchorId: string
+    readonly kind: 'objective-location'
+    readonly regionId: string
+  }
+  | {
+    readonly anchorId: string
+    readonly kind: 'portal-location'
+    readonly portalId: string
+    readonly passageId: string
+    readonly fromRegionId: string
+    readonly toRegionId: string
+  }
+
+export type ResolvedProgressionAnchorMapping =
+  | {
+    readonly anchorId: string
+    readonly kind: 'objective-location'
+    readonly regionId: string
+    readonly position: Point2D
+  }
+  | {
+    readonly anchorId: string
+    readonly kind: 'portal-location'
+    readonly portalId: string
+    readonly passageId: string
+    readonly connectionId: string
+    readonly position: Point2D
+  }
+
+export interface ProgressionAnchorProvenance {
+  readonly schemaVersion: 1
+  readonly anchorMappings: readonly ResolvedProgressionAnchorMapping[]
+}
+
+export type ProgressionConfigurationInput =
+  | { status: 'absent' }
+  | { status: 'configured'; configuration: ProgressionConfigurationV1 }
+  | { status: 'invalid'; raw: string; message: string }
 
 export type SolvabilityMode =
   | 'standard-solvable'

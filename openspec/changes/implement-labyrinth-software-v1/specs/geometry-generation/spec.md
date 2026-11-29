@@ -107,7 +107,11 @@ A candidate SHALL account for dimensions, units, topology, geometry mode, passag
 ### Requirement: Deterministic candidate anchor mapping
 Generation SHALL map stable logical anchor IDs to candidate-specific semantic locations without treating coordinates or topology cell IDs as anchor identity.
 
-#### Scenario: Candidate identity is reproduced
+#### Scenario: Logical identity is shared across candidates
+- **WHEN** the same progression configuration is applied to different candidate geometries
+- **THEN** logical anchor IDs and kinds SHALL remain stable while physical locations MAY differ
+
+#### Scenario: Candidate mapping is reproduced
 - **WHEN** configuration, seed, generator version, and candidate identity are identical
 - **THEN** the generated logical-anchor-to-candidate-location mapping SHALL be identical
 

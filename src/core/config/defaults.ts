@@ -12,7 +12,7 @@ export const DEFAULT_MAZE_CONFIG: MazeConfig = {
   uniformCorridorWidthMeters: null,
   targetTopologyNodes: 16,
   seed: 'maze-default',
-  strategy: 'optimize-preferences',
+  strategy: 'generate-once',
   effort: 'balanced',
 }
 

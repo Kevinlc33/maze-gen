@@ -11,6 +11,7 @@ function configurationSnapshot(
     config: { ...DEFAULT_MAZE_CONFIG, ...config },
     chambers,
     wallPlacementPreference: 'automatic',
+    progressionInput: { status: 'absent' },
     editRevision: 0,
   }
 }

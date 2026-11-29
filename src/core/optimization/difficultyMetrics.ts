@@ -438,26 +438,24 @@ function validateEvidence(
   return undefined
 }
 
-function mandatoryClosure(evidence: DifficultyEvidence): Set<string> {
-  const closure = new Set<string>()
-  const objectiveById = new Map(evidence.objectives.map((objective) => [objective.id, objective]))
-  const pending: string[] = []
-  for (const objective of evidence.objectives) {
-    if (objective.required) pending.push(objective.id)
-  }
-  pending.push(...evidence.exitDependencies)
-  while (pending.length > 0) {
-    const id = pending.pop()!
-    if (closure.has(id)) continue
-    closure.add(id)
-    pending.push(...objectiveById.get(id)!.dependencies)
+function mandatoryClosure(
+  evidence: DifficultyEvidence,
+  completionStates: readonly DifficultyState[],
+): Set<string> {
+  const closure = new Set(evidence.objectives.map(({ id }) => id))
+  for (const state of completionStates) {
+    for (const id of closure) {
+      if (!state.completionFlags[id]) closure.delete(id)
+    }
   }
   return closure
 }
 
-function countTypedPrerequisiteArcs(evidence: DifficultyEvidence): number {
+function countTypedPrerequisiteArcs(
+  evidence: DifficultyEvidence,
+  mandatory: ReadonlySet<string>,
+): number {
   const arcs = new Set<string>()
-  const mandatory = mandatoryClosure(evidence)
   for (const objective of evidence.objectives) {
     if (!mandatory.has(objective.id)) continue
     for (const dependency of objective.dependencies) {
@@ -836,7 +834,10 @@ export function analyzeDifficultyMetrics(
       fromStart.get(index) === shortestDistance,
     ))
 
-    const mandatory = mandatoryClosure(evidence)
+    const reachableCompletionStates = completionIndices.flatMap((index) =>
+      fromStart.has(index) ? [states[index]] : [],
+    )
+    const mandatory = mandatoryClosure(evidence, reachableCompletionStates)
     const indegrees = states.map(() => 0)
     for (const transition of shortestTransitions) indegrees[transition.toIndex] += 1
     const ready = new MinHeap()
@@ -963,7 +964,7 @@ export function analyzeDifficultyMetrics(
     const repeatedPassageTraversals = Math.max(0, routeRuns.length - new Set(
       routeRuns.map((run) => run[0].corridorGroupId),
     ).size)
-    const typedPrerequisiteArcs = countTypedPrerequisiteArcs(evidence)
+    const typedPrerequisiteArcs = countTypedPrerequisiteArcs(evidence, mandatory)
     const mandatoryObjectiveClosure = mandatory.size
     const progressionComplexity = mandatoryObjectiveClosure
       + typedPrerequisiteArcs

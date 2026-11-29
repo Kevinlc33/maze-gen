@@ -10,6 +10,18 @@ const STAGE_LABELS: Record<GenerationStage, string> = {
   'final-rendering': 'Rendering selected design',
 }
 
+const CANDIDATE_STATUS_LABELS: Record<NonNullable<WorkerProgress['candidateStatus']>, string> = {
+  evaluating: 'Evaluation in progress',
+  screened: 'Candidate screened',
+  'scope-provenance-verified': 'Verification scope and provenance confirmed',
+  selected: 'Candidate selected',
+  'no-qualifying-candidate': 'No qualifying candidate',
+  exhausted: 'Optimization budget exhausted',
+  failed: 'Generation failed',
+  incomplete: 'Generation incomplete',
+  cancelled: 'Generation cancelled',
+}
+
 interface GenerationProgressProps {
   progress: WorkerProgress
 }
@@ -27,6 +39,18 @@ export function GenerationProgress({ progress }: GenerationProgressProps) {
     <section aria-label="Generation progress">
       <h2>{label}</h2>
       <p>Candidates: {candidateCount}</p>
+      {progress.candidateStatus && (
+        <p aria-live="polite">
+          Candidate status: {CANDIDATE_STATUS_LABELS[progress.candidateStatus]}
+        </p>
+      )}
+      {progress.candidateCounts && (
+        <p>
+          Screened: {progress.candidateCounts.screened}; verified:{' '}
+          {progress.candidateCounts.scopeProvenanceVerified}; selected:{' '}
+          {progress.candidateCounts.selected}
+        </p>
+      )}
       <progress
         aria-label={`${label} progress`}
         max={100}

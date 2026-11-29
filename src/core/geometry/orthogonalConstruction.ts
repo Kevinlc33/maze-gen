@@ -1,5 +1,5 @@
-import type { ChamberConfig, MazeConfig } from '../domain/types'
-import type { ChamberRegion, MazeGeometry, StraightWall } from './models'
+import type { ChamberConfig, DoorType, MazeConfig } from '../domain/types'
+import type { ChamberRegion, DoorPortal, MazeGeometry, StraightWall } from './models'
 import type { IntendedTopology, TopologyEdge } from '../topology/generator'
 import { validateEndpoints } from './endpoints'
 
@@ -10,9 +10,17 @@ export interface ChamberAssignment {
   config: ChamberConfig
 }
 
+export interface OrthogonalPortalAssignment {
+  id: string
+  topologyEdgeId: string
+  type: DoorType
+  dependencies: string[]
+}
+
 export interface OrthogonalConstructionOptions {
   includePerimeterWalls?: boolean
   chambers?: ChamberAssignment[]
+  portals?: OrthogonalPortalAssignment[]
 }
 
 export interface ConstructionIssue {
@@ -21,6 +29,7 @@ export interface ConstructionIssue {
     | 'insufficient-cell-size'
     | 'invalid-chamber'
     | 'invalid-topology'
+    | 'invalid-portal'
     | 'off-construction-increment'
   message: string
   entityId?: string
@@ -200,6 +209,58 @@ export function constructOrthogonalGeometry(
     }
   }
 
+  const portalAssignments = options.portals ?? []
+  const portalIds = new Set<string>()
+  const assignedPortalEdges = new Set<string>()
+  const portals: DoorPortal[] = []
+  for (const assignment of portalAssignments) {
+    const edge = topology.edges.find(({ id }) => id === assignment.topologyEdgeId)
+    if (
+      !assignment.id.trim()
+      || portalIds.has(assignment.id)
+      || !edge
+      || !edges.has(canonicalEdge(edge.from, edge.to))
+      || assignedPortalEdges.has(assignment.topologyEdgeId)
+    ) {
+      issues.push({
+        code: 'invalid-portal',
+        message: 'A generated portal must have a unique ID and occupy a unique traversable topology passage.',
+        entityId: assignment.id,
+      })
+      continue
+    }
+    const from = nodeById.get(edge.from)
+    const to = nodeById.get(edge.to)
+    if (!from || !to) {
+      issues.push({
+        code: 'invalid-portal',
+        message: 'A generated portal passage must connect valid topology nodes.',
+        entityId: assignment.id,
+      })
+      continue
+    }
+    const position = from.row === to.row
+      ? {
+          x: (Math.max(from.column, to.column)) * cellWidthMeters,
+          y: (from.row + 0.5) * cellDepthMeters,
+        }
+      : {
+          x: (from.column + 0.5) * cellWidthMeters,
+          y: (Math.max(from.row, to.row)) * cellDepthMeters,
+        }
+    portals.push({
+      id: assignment.id,
+      kind: 'portal',
+      type: assignment.type,
+      position,
+      widthMeters: passageClearWidthMeters,
+      connectedRegionIds: [edge.from, edge.to],
+      dependencies: [...assignment.dependencies],
+    })
+    portalIds.add(assignment.id)
+    assignedPortalEdges.add(assignment.topologyEdgeId)
+  }
+
   const walls: StraightWall[] = []
   const halfThickness = config.wallThicknessMeters / 2
   for (let row = 0; row < rows; row += 1) {
@@ -320,7 +381,7 @@ export function constructOrthogonalGeometry(
     boundsDepthMeters: config.depthMeters,
     walls,
     chambers,
-    portals: [],
+    portals,
     entrance: {
       id: 'entrance',
       kind: 'entrance',

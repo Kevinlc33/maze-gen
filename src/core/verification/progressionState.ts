@@ -15,8 +15,13 @@ export class ProgressionController {
   private readonly objectives: readonly ProgressionObjective[]
   private readonly objectiveById: ReadonlyMap<string, ProgressionObjective>
   private readonly mode: ProgressionMode
+  private readonly orderedRequiredObjectiveIds: readonly string[] | null
 
-  constructor(mode: ProgressionMode, objectives: readonly ProgressionObjective[]) {
+  constructor(
+    mode: ProgressionMode,
+    objectives: readonly ProgressionObjective[],
+    orderedRequiredObjectiveIds?: readonly string[],
+  ) {
     this.mode = mode
     const copiedObjectives = objectives.map((objective) => ({
       ...objective,
@@ -35,6 +40,9 @@ export class ProgressionController {
     }
     this.objectives = copiedObjectives
     this.objectiveById = new Map(copiedObjectives.map((objective) => [objective.id, objective]))
+    this.orderedRequiredObjectiveIds = orderedRequiredObjectiveIds
+      ? [...orderedRequiredObjectiveIds]
+      : null
   }
 
   createInitialState(): ProgressionState {
@@ -46,17 +54,19 @@ export class ProgressionController {
   }
 
   availableObjectiveIds(state: ProgressionState): string[] {
-    const nextRequired = this.mode === 'ordered'
-      ? this.objectives.find((objective) =>
-        objective.required && !state.completionFlags[objective.id],
-      )
-      : undefined
+    const nextRequiredId = this.mode !== 'ordered'
+      ? undefined
+      : this.orderedRequiredObjectiveIds
+        ? this.orderedRequiredObjectiveIds.find((id) => !state.completionFlags[id])
+        : this.objectives.find((objective) =>
+          objective.required && !state.completionFlags[objective.id],
+        )?.id
 
     return this.objectives
       .filter((objective) => {
         if (state.completionFlags[objective.id]) return false
         if (!objective.dependencies.every((id) => state.completionFlags[id])) return false
-        return !objective.required || !nextRequired || objective.id === nextRequired.id
+        return !objective.required || !nextRequiredId || objective.id === nextRequiredId
       })
       .map(({ id }) => id)
   }

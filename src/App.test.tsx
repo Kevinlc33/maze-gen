@@ -84,6 +84,7 @@ describe('Maze application shell', () => {
       editRevision: 0,
       chambers: DEFAULT_CHAMBERS.map((chamber) => ({ ...chamber })),
       wallPlacementPreference: 'automatic',
+      progressionInput: { status: 'absent' },
     })
     useApplicationStore.setState({
       jobStatus: 'idle',
@@ -115,6 +116,51 @@ describe('Maze application shell', () => {
 
     expect(useConfigurationStore.getState().pending.targetTopologyNodes).toBe(20)
     expect(useConfigurationStore.getState().renderedSnapshot).toBeNull()
+  })
+
+  it('edits complete progression JSON while keeping invalid input distinct from absence', () => {
+    render(<App />)
+
+    expect(useConfigurationStore.getState().progressionInput).toEqual({ status: 'absent' })
+    fireEvent.click(screen.getByRole('button', { name: 'Configure progression' }))
+    const editor = screen.getByLabelText('Progression configuration JSON')
+    expect(editor).toHaveValue(JSON.stringify({
+      schemaVersion: 1,
+      mode: 'unordered',
+      anchors: [],
+      objectives: [],
+      portals: [],
+      exitDependencies: [],
+    }, null, 2))
+
+    fireEvent.change(editor, { target: { value: '{' } })
+    expect(useConfigurationStore.getState().progressionInput.status).toBe('invalid')
+    expect(screen.getByRole('alert')).toHaveTextContent('valid JSON')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
+    expect(TestCandidateWorker.instances.flatMap((worker) => worker.requests)).toHaveLength(0)
+
+    const validConfiguration = {
+      schemaVersion: 1,
+      mode: 'unordered',
+      anchors: [{ id: 'goal-location', kind: 'objective-location' }],
+      objectives: [{
+        id: 'goal',
+        anchorId: 'goal-location',
+        required: true,
+        dependencies: [],
+      }],
+      portals: [],
+      exitDependencies: ['goal'],
+    }
+    fireEvent.change(editor, { target: { value: JSON.stringify(validConfiguration) } })
+    expect(useConfigurationStore.getState().progressionInput).toMatchObject({
+      status: 'configured',
+      configuration: validConfiguration,
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove progression configuration' }))
+    expect(useConfigurationStore.getState().progressionInput).toEqual({ status: 'absent' })
   })
 
   it('tracks generation, cancellation, and rendered export availability', () => {

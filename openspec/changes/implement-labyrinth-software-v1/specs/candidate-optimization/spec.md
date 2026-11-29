@@ -7,7 +7,7 @@ Defines deterministic multi-candidate screening, structural difficulty analysis,
 ## ADDED Requirements
 
 ### Requirement: Generation strategies
-Generate Once SHALL evaluate one candidate and SHALL not relax mandatory constraints. Optimize for Preferences SHALL be the default and SHALL rank multiple eligible candidates.
+Generate Once SHALL evaluate one candidate and SHALL not relax mandatory constraints. Generate Once SHALL be the default strategy; Optimize for Preferences SHALL rank multiple eligible candidates.
 
 #### Scenario: Generate Once failure
 - **WHEN** the single candidate fails a mandatory constraint
@@ -16,6 +16,21 @@ Generate Once SHALL evaluate one candidate and SHALL not relax mandatory constra
 #### Scenario: Preference optimization
 - **WHEN** Optimize for Preferences is selected
 - **THEN** the highest-ranked fully verified eligible candidate SHALL be selected
+
+### Requirement: Optimization requires explicit progression
+Optimize for Preferences SHALL require a valid, explicitly configured `ProgressionConfigurationV1`; it SHALL NOT reinterpret absent input as an empty progression or rank navigation-only candidates. Generate Once MAY operate with absent progression and SHALL retain navigation-only verification scope. An explicitly configured empty progression SHALL remain distinct from absent input and MAY qualify after full-progression verification.
+
+#### Scenario: Optimize is requested without progression
+- **WHEN** Optimize for Preferences is selected while progression input is absent
+- **THEN** generation SHALL be rejected with guidance to configure progression or select Generate Once
+
+#### Scenario: Generate Once uses absent progression
+- **WHEN** Generate Once is selected with progression input absent
+- **THEN** one candidate SHALL be evaluated and any result SHALL remain navigation-only, not fully verified
+
+#### Scenario: Explicit empty progression is optimized
+- **WHEN** Optimize for Preferences is selected with a valid explicitly configured empty progression
+- **THEN** candidates SHALL receive full-progression verification and only candidates with matching provenance SHALL rank
 
 ### Requirement: Three-tier candidate evaluation
 Candidate evaluation SHALL screen topology first, construct and verify physical candidates second, and calculate full difficulty and rank candidates third.
@@ -85,26 +100,70 @@ Total corridor length SHALL sum physical corridor-group lengths. Loop structure 
 - **WHEN** the contracted graph contains cycles or multiple edge-disjoint entrance-to-exit routes
 - **THEN** loop structure and alternative-route availability SHALL use their defined graph formulas
 
-### Requirement: Wall and door candidate analysis
-The optimization pipeline SHALL analyze eligible physical wall, inaccessible-door, and restricted-door modifications for effect on solvability and the five difficulty metrics.
+### Requirement: Physical wall modification candidates
+The optimization pipeline SHALL analyze a candidate wall addition or removal using separate baseline and modified physical geometry.
 
-#### Scenario: Modification candidate is informational
-- **WHEN** candidate modifications are shown
-- **THEN** the application SHALL identify them as overlays and SHALL not apply geometry changes automatically
+#### Scenario: A wall candidate is evaluated
+- **WHEN** a physical wall is added or removed
+- **THEN** both geometry states SHALL be validated against their matching intended topology and the specified passage SHALL change as configured
+
+### Requirement: Physical door modification candidates
+An existing portal MAY become permanently inaccessible or dependency-gated. A new door SHALL be placed on an authoritative validated physical passage. Dependencies SHALL reference configured objectives.
+
+#### Scenario: A new door is placed
+- **WHEN** a candidate adds an inaccessible or dependency-gated door
+- **THEN** its physical opening, clearance, wall interaction, and portal connection SHALL pass authoritative validation
+
+#### Scenario: An existing portal is modified
+- **WHEN** a candidate changes an existing portal
+- **THEN** it SHALL preserve the baseline geometry and SHALL not weaken existing access requirements or objective-completion monotonicity
+
+### Requirement: Two-state modification verification
+Each modification analysis SHALL preserve its immutable baseline and independently reconstruct, validate, and verify both states using the same progression configuration.
+
+#### Scenario: Both states are assessed
+- **WHEN** a physical modification candidate is evaluated
+- **THEN** the result SHALL report each state's physical-validation and verification outcome and affected-passage route timing
+
+### Requirement: Modification metric evidence
+Raw and normalized snapshots for all five difficulty metrics SHALL require complete, provenance-matched full-progression evidence for that state. Deltas SHALL be `modified − baseline` and require both snapshots.
+
+#### Scenario: A state lacks complete evidence
+- **WHEN** a state is invalid, unsolvable, incomplete, or lacks matching provenance
+- **THEN** its metric snapshot and any unavailable delta SHALL include a reason without substituting a caller-supplied route or region-count estimate
+
+#### Scenario: Both states have complete evidence
+- **WHEN** both states have complete provenance-matched full-progression evidence
+- **THEN** the result SHALL include both raw and normalized metric snapshots and per-metric deltas
+
+### Requirement: Modification candidates are informational overlays
+Candidate modifications SHALL be presented as informational overlays and SHALL NOT automatically alter the baseline design.
+
+#### Scenario: A candidate overlay is displayed
+- **WHEN** a wall or door candidate modification is shown
+- **THEN** the published baseline geometry SHALL remain unchanged
 
 ### Requirement: Optimization caching
-Reusable topology, geometry, connectivity, progression, and difficulty results SHALL be cached only when all relevant parameters and algorithm versions match.
+Reusable topology, geometry, connectivity, progression, difficulty, and structural-complexity results SHALL be cached only when all relevant parameters and algorithm versions match. Structural-complexity cache compatibility SHALL bind authoritative navigation evidence, semantic region boundaries, passage width, and the structural-analysis and physical-generation algorithm versions.
 
 #### Scenario: Candidate inputs change
 - **WHEN** geometry, logical state, parameters, or algorithm version changes
 - **THEN** stale cached results SHALL not be reused
 
 ### Requirement: Candidate status and budget exhaustion
-The application SHALL report counts for screened, fully verified, and selected candidates and SHALL distinguish no eligible candidate, budget exhaustion, and verification failure.
+The application SHALL report screened, scope/provenance-verified, and selected candidate counts. Candidate status SHALL distinguish active evaluation, screened candidates, scope/provenance verification, selection, no qualifying candidate, budget exhaustion, failure, incomplete work, and cancellation; candidate rejection SHALL NOT be reported as completed optimization.
 
 #### Scenario: A valid candidate remains at cancellation
 - **WHEN** optimization is cancelled after at least one fully eligible candidate completed
 - **THEN** the application SHALL preserve the last completed design and SHALL not claim an incomplete optimization was complete
+
+#### Scenario: Candidates are rejected without completing optimization
+- **WHEN** every screened candidate fails physical validation, progression verification, or required evidence checks
+- **THEN** the application SHALL report no qualifying candidate and SHALL keep selected count at zero
+
+#### Scenario: Candidate budget is exhausted
+- **WHEN** construction or verification reaches a resource limit before the configured search finishes
+- **THEN** the application SHALL report exhaustion separately from candidate failure and no-qualifying-candidate completion
 
 ### Requirement: Effort candidate budgets
 Fast SHALL target 10 candidates, Balanced SHALL target 50, and Thorough SHALL target 200 initially.
@@ -291,11 +350,15 @@ Across progression-state snapshots, L SHALL deduplicate by unique `(locationId, 
 - **THEN** it SHALL be evaluated in a separate reachable route-state snapshot and SHALL NOT be joined to incompatible passage sets
 
 ### Requirement: Progression complexity
-Progression complexity SHALL be `P=O+A+G+R`. O is mandatory objective-closure size; G counts distinct dependency-gated physical passage IDs traversed by the canonical route; R counts repeated logical corridor-group traversals after first use on that route.
+Progression complexity SHALL be `P=O+A+G+R`. O is the size of the intersection of completed objective IDs across every valid completion state; G counts distinct dependency-gated passage IDs on the canonical route; R counts repeated logical corridor-group traversals after first use.
 
 #### Scenario: Gated passage is repeated
 - **WHEN** the canonical route traverses a dependency-gated passage more than once
 - **THEN** G SHALL count its passage ID once and R SHALL count traversals after the first
+
+#### Scenario: Either optional objective opens a valid exit route
+- **WHEN** optional X and Y each open a different valid route to the exit and each route needs only its own objective
+- **THEN** X and Y SHALL not both enter O, the canonical route SHALL count its traversed gated passage once in G, and the fixture SHALL report `O/A/G/R=0/0/1/0` and `P=1`
 
 ### Requirement: Mandatory prerequisite arc accounting
 A SHALL count objective-to-objective arcs whose dependent objective is in O, declared objective-to-exit arcs, and objective-to-passage arcs whose prerequisite is in O. Exclude arcs belonging only to unrelated optional objectives or gates. Deduplicate repeated typed arcs across states or directions; duplicate dependency declarations in one configuration remain invalid.

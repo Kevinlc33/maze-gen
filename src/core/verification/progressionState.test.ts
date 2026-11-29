@@ -20,6 +20,19 @@ describe('objective progression state', () => {
     expect(completed.completionFlags.optional).toBe(false)
   })
 
+  it('uses the explicit required sequence rather than objective declaration order', () => {
+    const progression = new ProgressionController('ordered', [
+      { id: 'later', required: true, dependencies: [] },
+      { id: 'optional', required: false, dependencies: [] },
+      { id: 'first', required: true, dependencies: [] },
+    ], ['first', 'later'])
+    const initial = progression.createInitialState()
+
+    expect(progression.availableObjectiveIds(initial)).toEqual(['optional', 'first'])
+    const afterFirst = progression.completeObjective(initial, 'first')
+    expect(progression.availableObjectiveIds(afterFirst)).toEqual(['later', 'optional'])
+  })
+
   it('allows every dependency-ready objective in unordered progression', () => {
     const progression = new ProgressionController('unordered', [
       { id: 'first', required: true, dependencies: [] },

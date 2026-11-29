@@ -66,6 +66,10 @@ Progression reference fixtures SHALL specify expected positions, explicit object
 - **WHEN** a reference sequence takes an available action at its objective location
 - **THEN** the expected permanent flag and legal successor states SHALL match the fixture
 
+#### Scenario: Either optional prerequisite completes the route
+- **WHEN** optional X and Y each open a different valid route to the exit
+- **THEN** the independent fixture SHALL accept a completion using X alone and one using Y alone, and SHALL reject no route solely for leaving the other objective incomplete
+
 ### Requirement: Verification-scope regression coverage
 Tests SHALL prove that navigation-only, full-progression, conclusive-unsolvable, and incomplete results retain distinct scopes and provenance.
 
@@ -164,6 +168,10 @@ Difficulty metric tests SHALL use manually specified graphs and hand-calculated 
 #### Scenario: Optional dependencies do not inflate progression complexity
 - **WHEN** optional objective z depends on optional objective y and neither is in the mandatory completion closure
 - **THEN** their objective prerequisite arc SHALL not contribute to A or P
+
+#### Scenario: Alternative optional objectives do not become jointly mandatory
+- **WHEN** S-J=1 m, optional objectives X and Y are at J, and parallel J-exit passages each have length 2 m with one gated by X and the other by Y
+- **THEN** either explicit action SHALL yield a valid 3 m completion; neither objective SHALL be in the cross-completion closure, `O/A/G/R=0/0/1/0`, raw `(D,C,B,M,P)=(3,0,0,0,1)`, and normalized `(3/103,0,0,0,1/17)`
 
 #### Scenario: Larger composite graph exceeds reference scales
 - **WHEN** a 50-edge T0–T50 trunk has 2.4 m edges, 24 required-objective spurs of 10/3 m at T1,T3,…,T47, and 24 non-objective 1 m leaves at T2,T4,…,T48

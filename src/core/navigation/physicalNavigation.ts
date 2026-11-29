@@ -136,7 +136,7 @@ export interface ValidatedNavigationArtifact {
     readonly id: string
     readonly regionId: string
     readonly position: Readonly<Point2D>
-    readonly kind: 'entrance' | 'exit' | 'passage-side'
+    readonly kind: 'entrance' | 'exit' | 'passage-side' | 'topology-node'
     readonly connectionId?: string
   }[]
   readonly routeTravel: readonly {
@@ -562,11 +562,47 @@ function mismatchesFromEvidence(
     }))
 }
 
+function portalOpeningHasClearWidth(
+  portal: DoorPortal,
+  geometry: MazeGeometry,
+  axis: PhysicalPassageWitness['axis'],
+  coordinate: number,
+): boolean {
+  const openingStart = axis === 'vertical'
+    ? portal.position.y - portal.widthMeters / 2
+    : portal.position.x - portal.widthMeters / 2
+  const openingEnd = axis === 'vertical'
+    ? portal.position.y + portal.widthMeters / 2
+    : portal.position.x + portal.widthMeters / 2
+  return geometry.walls.every((wall) => {
+    let footprint: Rectangle
+    if (wall.kind === 'straight') {
+      footprint = wallFootprint(wall)
+    } else {
+      const radius = wall.radiusMeters + wall.thicknessMeters / 2
+      footprint = {
+        minX: wall.center.x - radius,
+        minY: wall.center.y - radius,
+        maxX: wall.center.x + radius,
+        maxY: wall.center.y + radius,
+      }
+    }
+    const crossesOpening = axis === 'vertical'
+      ? footprint.minX < coordinate + EPSILON && footprint.maxX > coordinate - EPSILON
+      : footprint.minY < coordinate + EPSILON && footprint.maxY > coordinate - EPSILON
+    if (!crossesOpening) return true
+    const wallStart = axis === 'vertical' ? footprint.minY : footprint.minX
+    const wallEnd = axis === 'vertical' ? footprint.maxY : footprint.maxX
+    return Math.min(openingEnd, wallEnd) - Math.max(openingStart, wallStart) <= EPSILON
+  })
+}
+
 function topologyPortalValidation(
   portal: DoorPortal,
   minimumPassageWidthMeters: number,
   boundsWidthMeters: number,
   boundsDepthMeters: number,
+  geometry: MazeGeometry,
   topology: IntendedTopology,
   boundaryEvidence: TopologyBoundaryEvidence[],
   xCoordinates: number[],
@@ -602,20 +638,18 @@ function topologyPortalValidation(
     canonicalEdge(boundary.from, boundary.to) === canonicalEdge(firstRegionId, secondRegionId),
   )
   const passage = matchingBoundary?.passageWitnesses.find((witness) => {
+    const along = witness.axis === 'vertical' ? portal.position.y : portal.position.x
+    if (along < witness.start - EPSILON || along > witness.end + EPSILON) return false
     if (witness.axis === 'vertical') {
-      return (
-        Math.abs(portal.position.x - witness.coordinate) <= EPSILON
-        && portal.position.y - portal.widthMeters / 2 >= witness.start - EPSILON
-        && portal.position.y + portal.widthMeters / 2 <= witness.end + EPSILON
-      )
+      return Math.abs(portal.position.x - witness.coordinate) <= EPSILON
     }
-    return (
-      Math.abs(portal.position.y - witness.coordinate) <= EPSILON
-      && portal.position.x - portal.widthMeters / 2 >= witness.start - EPSILON
-      && portal.position.x + portal.widthMeters / 2 <= witness.end + EPSILON
-    )
+    return Math.abs(portal.position.y - witness.coordinate) <= EPSILON
   })
-  if (!regionId || !passage) {
+  if (
+    !regionId
+    || !passage
+    || !portalOpeningHasClearWidth(portal, geometry, passage.axis, passage.coordinate)
+  ) {
     return {
       portalId: portal.id,
       valid: false,
@@ -1036,11 +1070,11 @@ export function reconstructPhysicalNavigation(
         canonicalEdge(...candidate.connectedRegionIds) === canonicalEdge(boundary.from, boundary.to)
         && (witness.axis === 'vertical'
           ? Math.abs(candidate.position.x - witness.coordinate) <= EPSILON
-            && candidate.position.y - candidate.widthMeters / 2 >= witness.start - EPSILON
-            && candidate.position.y + candidate.widthMeters / 2 <= witness.end + EPSILON
+            && candidate.position.y >= witness.start - EPSILON
+            && candidate.position.y <= witness.end + EPSILON
           : Math.abs(candidate.position.y - witness.coordinate) <= EPSILON
-            && candidate.position.x - candidate.widthMeters / 2 >= witness.start - EPSILON
-            && candidate.position.x + candidate.widthMeters / 2 <= witness.end + EPSILON),
+            && candidate.position.x >= witness.start - EPSILON
+            && candidate.position.x <= witness.end + EPSILON),
       )
       return {
         id: `${boundary.edgeId}-passage-${index + 1}`,
@@ -1059,6 +1093,7 @@ export function reconstructPhysicalNavigation(
           minimumPassageWidthMeters,
           geometry.boundsWidthMeters,
           geometry.boundsDepthMeters,
+          geometry,
           topology,
           boundaryEvidence,
           xCoordinates,
@@ -1158,7 +1193,7 @@ interface RouteLocation {
   id: string
   regionId: string
   position: Point2D
-  kind: 'entrance' | 'exit' | 'passage-side'
+  kind: 'entrance' | 'exit' | 'passage-side' | 'topology-node'
   connectionId?: string
 }
 
@@ -1357,6 +1392,16 @@ function buildRouteMetricData(
       regionId: navigation.exitTopologyRegionId,
       position: { ...geometry.exit.position },
       kind: 'exit',
+    })
+  }
+
+  for (const mapping of navigation.nodeMappings) {
+    if (mapping.physicalComponentId === null) continue
+    locations.push({
+      id: `route-node:${mapping.nodeId}`,
+      regionId: mapping.nodeId,
+      position: { ...mapping.anchor },
+      kind: 'topology-node',
     })
   }
 

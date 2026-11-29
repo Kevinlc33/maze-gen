@@ -3,7 +3,12 @@ import { GenerationProgress } from './components/GenerationProgress'
 import { createBrowserCandidateWorker } from './core/generation/browserCandidateWorker'
 import { createCandidatePipeline } from './core/generation/candidatePipeline'
 import { useConfigurationStore } from './core/config/configurationStore'
+import {
+  parseProgressionConfigurationJson,
+  validateProgressionConfiguration,
+} from './core/config/progressionConfiguration'
 import { useApplicationStore } from './core/state/applicationStore'
+import type { ProgressionConfigurationInput } from './core/domain/types'
 
 type ApplicationPipeline = ReturnType<typeof createCandidatePipeline>
 
@@ -46,6 +51,12 @@ function cancelGeneration(): void {
   applicationPipeline?.cancel()
 }
 
+function progressionEditorValue(input: ProgressionConfigurationInput): string {
+  if (input.status === 'invalid') return input.raw
+  if (input.status === 'absent') return ''
+  return JSON.stringify(input.configuration, null, 2)
+}
+
 function App() {
   const {
     jobStatus,
@@ -57,6 +68,13 @@ function App() {
   } = useApplicationStore()
   const pending = useConfigurationStore((state) => state.pending)
   const setPending = useConfigurationStore((state) => state.setPending)
+  const progressionInput = useConfigurationStore((state) => state.progressionInput)
+  const setProgressionInput = useConfigurationStore((state) => state.setProgressionInput)
+  const progressionIssues = progressionInput.status === 'invalid'
+    ? [{ field: 'progression', message: progressionInput.message }]
+    : progressionInput.status === 'configured'
+      ? validateProgressionConfiguration(progressionInput.configuration)
+      : []
   const hasRenderedDesign = renderedDesignId !== null
 
   return (
@@ -141,6 +159,57 @@ function App() {
               aria-label="Minimum topology nodes"
             />
           </label>
+        </fieldset>
+        <fieldset>
+          <legend>Progression</legend>
+          {progressionInput.status === 'absent' ? (
+            <button
+              type="button"
+              onClick={() => setProgressionInput({
+                status: 'configured',
+                configuration: {
+                  schemaVersion: 1,
+                  mode: 'unordered',
+                  anchors: [],
+                  objectives: [],
+                  portals: [],
+                  exitDependencies: [],
+                },
+              })}
+            >
+              Configure progression
+            </button>
+          ) : (
+            <>
+              <p>Logical anchors are resolved to physical locations for each candidate.</p>
+              <label>
+                Progression configuration (JSON)
+                <textarea
+                  aria-label="Progression configuration JSON"
+                  aria-invalid={progressionIssues.length > 0}
+                  value={progressionEditorValue(progressionInput)}
+                  onChange={(event) => setProgressionInput(
+                    parseProgressionConfigurationJson(event.currentTarget.value),
+                  )}
+                  rows={12}
+                  spellCheck={false}
+                />
+              </label>
+              {progressionIssues.length > 0 && (
+                <ul role="alert">
+                  {progressionIssues.map((issue, index) => (
+                    <li key={`${issue.field}-${index}`}>{issue.message}</li>
+                  ))}
+                </ul>
+              )}
+              <button
+                type="button"
+                onClick={() => setProgressionInput({ status: 'absent' })}
+              >
+                Remove progression configuration
+              </button>
+            </>
+          )}
         </fieldset>
         <fieldset>
           <legend>Geometry</legend>

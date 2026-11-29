@@ -128,7 +128,7 @@ Copy Share Link SHALL generate the URL from the currently completed reproducible
 - **THEN** the application SHALL report the failure without claiming that copying succeeded
 
 ### Requirement: Versioned progression persistence
-Project and share payloads SHALL preserve the progression schema version, stable anchor and objective IDs, ordering, required flags, portal dependencies, and exit dependencies.
+Project and share payloads SHALL preserve progression schema version, typed IDs, anchor kinds, objective flags and dependencies, portal types and dependencies, exit dependencies, and the explicit ordered-required sequence.
 
 #### Scenario: Progression payload is reconstructed
 - **WHEN** a supported project or share payload contains progression configuration

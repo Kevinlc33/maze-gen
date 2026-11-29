@@ -73,9 +73,13 @@ Equivalent subdivisions of one valid corridor SHALL not produce false topology m
 ### Requirement: Candidate anchors resolve against authoritative navigation
 The production adapter SHALL resolve configured logical anchors to locations present in independently reconstructed, validated physical navigation.
 
-#### Scenario: An anchor resolves successfully
-- **WHEN** identical configuration, seed, generator version, and candidate identity are evaluated
-- **THEN** each logical anchor SHALL map to the same validated navigation location, independent of generated coordinates or topology cell IDs
+#### Scenario: Logical anchor identity is preserved across candidates
+- **WHEN** the same configured anchor is evaluated for different candidates
+- **THEN** its logical ID and kind SHALL remain unchanged while its validated physical mapping MAY differ
+
+#### Scenario: A candidate mapping is reproducible
+- **WHEN** configuration, seed, generator version, and candidate identity are identical
+- **THEN** each logical anchor SHALL resolve to the same validated navigation location for that candidate
 
 #### Scenario: An anchor does not resolve to validated navigation
 - **WHEN** a candidate anchor is absent, ambiguous, or maps outside validated navigation

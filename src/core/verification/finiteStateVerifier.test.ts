@@ -88,11 +88,21 @@ function createReferenceCase(
     progressionMode: 'unordered',
     objectives: [{
       id: 'goal',
+      anchorId: 'goal-anchor',
       required: true,
       dependencies: [],
       regionId: 'node-0-1',
     }],
     exitDependencies: ['goal'],
+    provenance: {
+      schemaVersion: 1,
+      anchorMappings: [{
+        anchorId: 'goal-anchor',
+        kind: 'objective-location',
+        regionId: 'node-0-1',
+        position: { x: 15, y: 5 },
+      }],
+    },
   }
   return {
     navigation: validation.validatedNavigation,
@@ -125,6 +135,8 @@ describe('finite-state solvability verification', () => {
         candidateId: navigation.candidateId,
         algorithmVersion: 'finite-state-verifier-v2',
         progressionFingerprint: null,
+        progressionSchemaVersion: null,
+        anchorMappingFingerprint: null,
       },
     })
     expect(navigationOnly.provenance?.configurationFingerprint).toMatch(/^[a-f0-9]{16}$/)
@@ -137,6 +149,7 @@ describe('finite-state solvability verification', () => {
       },
     })
     expect(fullProgression.provenance?.progressionFingerprint).toMatch(/^[a-f0-9]{16}$/)
+    expect(fullProgression.provenance?.anchorMappingFingerprint).toMatch(/^[a-f0-9]{16}$/)
     if (fullProgression.status !== 'solvable' || !fullProgression.provenance) {
       throw new Error('The explicit full-progression reference fixture must be solvable.')
     }
@@ -165,6 +178,27 @@ describe('finite-state solvability verification', () => {
     expect(changedProgression.provenance?.configurationFingerprint)
       .toBe(fullProgression.provenance.configurationFingerprint)
     expect(changedProgression.provenance?.progressionFingerprint)
+      .not.toBe(fullProgression.provenance.progressionFingerprint)
+
+    const changedAnchorMapping = verifySolvability(navigation, {
+      ...progression,
+      objectives: progression.objectives.map((objective) => ({
+        ...objective,
+        regionId: 'node-0-0',
+      })),
+      provenance: {
+        schemaVersion: 1,
+        anchorMappings: [{
+          anchorId: 'goal-anchor',
+          kind: 'objective-location',
+          regionId: 'node-0-0',
+          position: { x: 5, y: 5 },
+        }],
+      },
+    })
+    expect(changedAnchorMapping.provenance?.anchorMappingFingerprint)
+      .not.toBe(fullProgression.provenance.anchorMappingFingerprint)
+    expect(changedAnchorMapping.provenance?.progressionFingerprint)
       .not.toBe(fullProgression.provenance.progressionFingerprint)
 
     const changedOrderingAndDependencies = verifySolvability(navigation, {
@@ -244,6 +278,10 @@ describe('finite-state solvability verification', () => {
     })).toBe(false)
     expect(isFullProgressionRankingEligible(result, {
       ...expected,
+      anchorMappingFingerprint: '0000000000000000',
+    })).toBe(false)
+    expect(isFullProgressionRankingEligible(result, {
+      ...expected,
       algorithmVersion: 'finite-state-verifier-v1',
     })).toBe(false)
 
@@ -264,6 +302,28 @@ describe('finite-state solvability verification', () => {
       scope: 'full-progression',
     })
     expect(isFullProgressionRankingEligible(incomplete, expected)).toBe(false)
+  })
+
+  it('rejects non-finite resolved anchor coordinates', () => {
+    const { navigation, progression } = createReferenceCase()
+    const invalid = verifySolvability(navigation, {
+      ...progression,
+      provenance: {
+        schemaVersion: 1,
+        anchorMappings: [{
+          anchorId: 'goal-anchor',
+          kind: 'objective-location',
+          regionId: 'node-0-1',
+          position: { x: Number.NaN, y: 5 },
+        }],
+      },
+    })
+
+    expect(invalid).toMatchObject({
+      status: 'invalid-geometry',
+      scope: 'full-progression',
+      reason: 'Objective anchor goal-anchor does not match validated navigation.',
+    })
   })
 
   it('does not complete an optional objective merely by passing through its location', () => {

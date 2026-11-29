@@ -1,4 +1,5 @@
 import type {
+  ProgressionAnchorProvenance,
   ProgressionMode,
   VerificationProvenance,
   VerificationScope,
@@ -21,6 +22,7 @@ import { FINITE_STATE_VERIFIER_ALGORITHM_VERSION } from '../algorithmVersions'
 
 export interface ObjectivePlacement extends ProgressionObjective {
   regionId: string
+  anchorId?: string
 }
 
 export interface VerificationConnection {
@@ -33,6 +35,7 @@ export interface VerificationConnection {
 interface VerificationGraph {
   minimumPassageWidthMeters: number
   progressionMode: ProgressionMode
+  orderedRequiredObjectiveIds?: readonly string[]
   regions: readonly string[]
   connections: readonly VerificationConnection[]
   objectives: readonly ObjectivePlacement[]
@@ -45,6 +48,8 @@ export interface ProgressionVerificationConfig {
   progressionMode: ProgressionMode
   objectives: readonly ObjectivePlacement[]
   exitDependencies: readonly string[]
+  orderedRequiredObjectiveIds?: readonly string[]
+  provenance?: ProgressionAnchorProvenance
 }
 
 export interface VerificationOptions {
@@ -88,6 +93,34 @@ function invalidGeometry(reason: string): SolvabilityOutcome {
 
 function compareStrings(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
+}
+
+export function fingerprintProgressionAnchorMappings(
+  provenance: ProgressionAnchorProvenance,
+): string {
+  const canonicalAnchorMappings = [...provenance.anchorMappings]
+    .sort((left, right) => compareStrings(left.anchorId, right.anchorId))
+    .map((mapping) => mapping.kind === 'objective-location'
+      ? [
+          mapping.anchorId,
+          mapping.kind,
+          mapping.regionId,
+          mapping.position.x,
+          mapping.position.y,
+        ]
+      : [
+          mapping.anchorId,
+          mapping.kind,
+          mapping.portalId,
+          mapping.passageId,
+          mapping.connectionId,
+          mapping.position.x,
+          mapping.position.y,
+        ])
+  return stableFingerprint(JSON.stringify([
+    provenance.schemaVersion,
+    canonicalAnchorMappings,
+  ]))
 }
 
 function verificationProvenance(
@@ -194,22 +227,34 @@ function verificationProvenance(
         compareStrings(String(left[0]), String(right[0]))
         || compareStrings(String(left[1]), String(right[1]))),
   ]))
+  const anchorMappingFingerprint = progression?.provenance
+    ? fingerprintProgressionAnchorMappings(progression.provenance)
+    : null
   const progressionFingerprint = progression === null
     ? null
     : (() => {
         const objectives = progression.objectives.map((objective) => [
           objective.id,
+          objective.anchorId ?? null,
           objective.regionId,
           objective.required,
           [...objective.dependencies].sort(compareStrings),
         ])
-        if (progression.progressionMode === 'unordered') {
+        if (
+          progression.progressionMode === 'unordered'
+          || progression.orderedRequiredObjectiveIds !== undefined
+        ) {
           objectives.sort((left, right) => compareStrings(String(left[0]), String(right[0])))
         }
         return stableFingerprint(JSON.stringify([
           progression.progressionMode,
           objectives,
+          progression.orderedRequiredObjectiveIds
+            ? [...progression.orderedRequiredObjectiveIds]
+            : null,
           [...progression.exitDependencies].sort(compareStrings),
+          progression.provenance?.schemaVersion ?? null,
+          anchorMappingFingerprint,
         ]))
       })()
   return {
@@ -217,6 +262,8 @@ function verificationProvenance(
     algorithmVersion: FINITE_STATE_VERIFIER_ALGORITHM_VERSION,
     configurationFingerprint,
     progressionFingerprint,
+    progressionSchemaVersion: progression?.provenance?.schemaVersion ?? null,
+    anchorMappingFingerprint,
   }
 }
 
@@ -246,6 +293,21 @@ export function isFullProgressionRankingEligible(
     && actual.configurationFingerprint === expectedProvenance.configurationFingerprint
     && actual.progressionFingerprint !== null
     && actual.progressionFingerprint === expectedProvenance.progressionFingerprint
+    && actual.progressionSchemaVersion === 1
+    && actual.progressionSchemaVersion === expectedProvenance.progressionSchemaVersion
+    && actual.anchorMappingFingerprint !== null
+    && actual.anchorMappingFingerprint === expectedProvenance.anchorMappingFingerprint
+}
+
+export function hasMatchingFullProgressionProvenance(
+  navigation: ValidatedNavigationArtifact,
+  progression: ProgressionVerificationConfig,
+  result: SolvabilityResult,
+): boolean {
+  return isFullProgressionRankingEligible(
+    result,
+    verificationProvenance(navigation, progression),
+  )
 }
 
 function validateGraph(graph: VerificationGraph): string | null {
@@ -278,6 +340,41 @@ function validateGraph(graph: VerificationGraph): string | null {
     }
     if (objective.dependencies.some((id) => !objectiveIds.has(id) || id === objective.id)) {
       return `Objective ${objective.id} has an invalid dependency.`
+    }
+  }
+  if (
+    graph.progressionMode === 'unordered'
+    && graph.orderedRequiredObjectiveIds !== undefined
+  ) {
+    return 'Unordered progression must not specify a required-objective sequence.'
+  }
+  if (graph.orderedRequiredObjectiveIds !== undefined) {
+    const requiredIds = new Set(
+      graph.objectives.filter(({ required }) => required).map(({ id }) => id),
+    )
+    const sequenceIds = new Set(graph.orderedRequiredObjectiveIds)
+    if (
+      sequenceIds.size !== graph.orderedRequiredObjectiveIds.length
+      || sequenceIds.size !== requiredIds.size
+      || [...sequenceIds].some((id) => !requiredIds.has(id))
+    ) {
+      return 'Ordered progression must list every required objective exactly once.'
+    }
+    const sequenceIndex = new Map(
+      graph.orderedRequiredObjectiveIds.map((id, index) => [id, index]),
+    )
+    for (const objective of graph.objectives) {
+      const objectiveIndex = sequenceIndex.get(objective.id)
+      for (const dependencyId of objective.dependencies) {
+        const dependencyIndex = sequenceIndex.get(dependencyId)
+        if (
+          objectiveIndex !== undefined
+          && dependencyIndex !== undefined
+          && dependencyIndex >= objectiveIndex
+        ) {
+          return `Ordered objective ${objective.id} must follow required prerequisite ${dependencyId}.`
+        }
+      }
     }
   }
   if (graph.exitDependencies.some((id) => !objectiveIds.has(id))) {
@@ -336,6 +433,74 @@ function regionPath(nodes: ReadonlyMap<string, SearchNode>, key: string): string
   return path.reverse()
 }
 
+function validateAnchorProvenance(
+  navigation: ValidatedNavigationArtifact,
+  progression: ProgressionVerificationConfig,
+): string | null {
+  const provenance = progression.provenance
+  if (!provenance) return null
+  if (provenance.schemaVersion !== 1) {
+    return 'Progression anchor provenance uses an unsupported schema version.'
+  }
+  const mappingsById = new Map(
+    provenance.anchorMappings.map((mapping) => [mapping.anchorId, mapping]),
+  )
+  if (mappingsById.size !== provenance.anchorMappings.length) {
+    return 'Progression anchor provenance contains duplicate logical IDs.'
+  }
+  for (const objective of progression.objectives) {
+    if (!objective.anchorId) continue
+    const mapping = mappingsById.get(objective.anchorId)
+    if (
+      !mapping
+      || mapping.kind !== 'objective-location'
+      || mapping.regionId !== objective.regionId
+    ) {
+      return `Objective ${objective.id} does not match its resolved anchor provenance.`
+    }
+  }
+  for (const mapping of provenance.anchorMappings) {
+    if (mapping.kind === 'objective-location') {
+      const nodeMapping = navigation.nodeMappings.find(({ nodeId }) =>
+        nodeId === mapping.regionId,
+      )
+      if (
+        !nodeMapping
+        || nodeMapping.physicalComponentId === null
+        || !navigation.regions.includes(mapping.regionId)
+        || !Number.isFinite(mapping.position.x)
+        || !Number.isFinite(mapping.position.y)
+        || Math.abs(nodeMapping.anchor.x - mapping.position.x) > GEOMETRY_EPSILON_METERS
+        || Math.abs(nodeMapping.anchor.y - mapping.position.y) > GEOMETRY_EPSILON_METERS
+      ) {
+        return `Objective anchor ${mapping.anchorId} does not match validated navigation.`
+      }
+      continue
+    }
+    const portal = navigation.portals.find(({ id }) => id === mapping.portalId)
+    const connection = navigation.connections.find(({ id, portalId }) =>
+      id === mapping.connectionId && portalId === mapping.portalId,
+    )
+    const evidence = navigation.boundaryEvidence.find(({ edgeId }) =>
+      edgeId === mapping.passageId,
+    )
+    if (
+      !portal
+      || !connection
+      || !evidence
+      || !evidence.expectedTraversable
+      || !evidence.physicallyTraversable
+      || !Number.isFinite(mapping.position.x)
+      || !Number.isFinite(mapping.position.y)
+      || Math.abs(portal.position.x - mapping.position.x) > GEOMETRY_EPSILON_METERS
+      || Math.abs(portal.position.y - mapping.position.y) > GEOMETRY_EPSILON_METERS
+    ) {
+      return `Portal anchor ${mapping.anchorId} does not match validated navigation.`
+    }
+  }
+  return null
+}
+
 export function verifySolvability(
   navigation: ValidatedNavigationArtifact,
   progression: ProgressionVerificationConfig | null,
@@ -348,6 +513,12 @@ export function verifySolvability(
   }
   const scope = progression === null ? 'navigation-reachability' : 'full-progression'
   const provenance = verificationProvenance(navigation, progression)
+  if (progression) {
+    const anchorError = validateAnchorProvenance(navigation, progression)
+    if (anchorError) {
+      return resultWithScope(invalidGeometry(anchorError), scope, provenance)
+    }
+  }
   const progressionInput = progression ?? {
     progressionMode: 'unordered',
     objectives: [],
@@ -388,6 +559,9 @@ export function verifySolvability(
   const graph: VerificationGraph = {
     minimumPassageWidthMeters: navigation.minimumPassageWidthMeters,
     progressionMode: progressionInput.progressionMode,
+    ...(progressionInput.orderedRequiredObjectiveIds
+      ? { orderedRequiredObjectiveIds: progressionInput.orderedRequiredObjectiveIds }
+      : {}),
     regions: navigation.regions,
     connections,
     objectives: progressionInput.objectives,
@@ -414,7 +588,11 @@ function verifyValidatedGraph(
     throw new RangeError('Maximum verification state count must be a positive integer.')
   }
 
-  const controller = new ProgressionController(graph.progressionMode, graph.objectives)
+  const controller = new ProgressionController(
+    graph.progressionMode,
+    graph.objectives,
+    graph.orderedRequiredObjectiveIds,
+  )
   const objectivesById = new Map(graph.objectives.map((objective) => [objective.id, objective]))
   const adjacency = new Map<string, VerificationConnection[]>()
   for (const regionId of graph.regions) adjacency.set(regionId, [])

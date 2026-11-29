@@ -518,6 +518,7 @@ export function analyzeShortestRouteEvidence(
 
 export type ProgressionRouteTarget =
   | { kind: 'wall-passage'; connectionId: string }
+  | { kind: 'physical-passage'; connectionId: string }
   | { kind: 'required-objectives'; objectiveIds: readonly string[] }
 
 interface SearchRouteState {
@@ -571,10 +572,11 @@ export function analyzeProgressionRoutes(
   if (navigation.routeMetricStatus !== 'complete') {
     return { status: 'incomplete', reason: 'route-metrics-incomplete' }
   }
-  if (target.kind === 'wall-passage'
+  if (
+    (target.kind === 'wall-passage' || target.kind === 'physical-passage')
     && !navigation.routePassages.some(({ connectionId }) => connectionId === target.connectionId)
   ) {
-    return { status: 'invalid', reason: 'unvalidated-wall-passage' }
+    return { status: 'invalid', reason: 'unvalidated-physical-passage' }
   }
   if (
     target.kind === 'required-objectives'
@@ -754,7 +756,9 @@ export function analyzeProgressionRoutes(
         continue
       }
       const nextState = { ...state, locationId: passage.toLocationId }
-      const targetEncounter = target.kind === 'wall-passage'
+      const targetEncounter = (
+        target.kind === 'wall-passage' || target.kind === 'physical-passage'
+      )
         && passage.connectionId === target.connectionId
       const nextKey = routeStateKey(nextState, orderedObjectiveIds)
       const transition: RouteGraphTransition = {

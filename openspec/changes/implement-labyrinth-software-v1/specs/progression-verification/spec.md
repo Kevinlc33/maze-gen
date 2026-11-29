@@ -181,22 +181,30 @@ Provenance SHALL include the candidate ID, verifier algorithm version, a stable 
 - **THEN** provenance SHALL identify the incomplete outcome and SHALL NOT claim `fullyVerified`
 
 ### Requirement: Effective mandatory objective closure
-Optional objectives SHALL remain optional unless they are explicitly required or belong to the candidate-specific mandatory dependency closure for required objectives or exit access.
+The mandatory objective set SHALL be the intersection of completed objective IDs across all valid completion states at the exit.
 
 #### Scenario: An optional objective is outside the mandatory closure
-- **WHEN** an optional objective is not referenced by a required objective, exit dependency, or unavoidable dependency-gated route to a mandatory target
+- **WHEN** a valid completion state exists in which an optional objective is incomplete
 - **THEN** successful completion SHALL NOT require completing it
 
 #### Scenario: An optional objective is a mandatory prerequisite
-- **WHEN** an optional objective is a transitive prerequisite of a required objective, an exit dependency, or a portal unavoidable for reaching a mandatory target or exit
+- **WHEN** an objective is completed in every valid completion state because of required objectives, dependencies, or candidate-specific route constraints
 - **THEN** it SHALL be included in the effective mandatory closure and its completion SHALL be required
 
-### Requirement: Ordered progression honors explicit dependencies
-An ordered progression SHALL be compatible with every declared objective dependency.
+#### Scenario: Alternative optional objectives open different valid routes
+- **WHEN** optional objectives X and Y each open a different valid route to the exit and either route is sufficient
+- **THEN** either completion state SHALL be accepted, neither X nor Y SHALL be individually mandatory, and completion SHALL NOT require both
 
-#### Scenario: Ordered prerequisites are valid
-- **WHEN** an ordered progression is evaluated
-- **THEN** every objective prerequisite SHALL precede its dependent objective in the configured order
+### Requirement: Ordered progression honors explicit dependencies
+Ordered required objectives SHALL follow their configured sequence; dependencies involving optional objectives SHALL still gate actions independently.
+
+#### Scenario: Required prerequisites follow the configured sequence
+- **WHEN** a required objective depends on another required objective in ordered mode
+- **THEN** its prerequisite SHALL appear earlier in `orderedRequiredObjectiveIds` and SHALL be completed first
+
+#### Scenario: An optional prerequisite is outside the configured sequence
+- **WHEN** an objective depends on an optional objective
+- **THEN** the optional prerequisite SHALL remain outside `orderedRequiredObjectiveIds` but its action SHALL be required before the dependent action
 
 ### Requirement: Spatial progression deadlocks are candidate-specific
 Deadlocks caused by candidate geometry interacting with valid progression dependencies SHALL be resolved by formal verification, not pre-generation configuration validation.

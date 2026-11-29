@@ -116,15 +116,58 @@ The sidebar SHALL support grid, dimensions, scale, objective and chamber markers
 - **THEN** the pending and rendered geometry SHALL remain unchanged
 
 ### Requirement: Typed progression configuration
-Pending configuration SHALL support `ProgressionConfigurationV1` with a mode, named anchors, objectives, portals, and exit dependencies.
+Pending configuration SHALL support a versioned `ProgressionConfigurationV1` with mode, named anchors, objectives, portals, and exit dependencies.
 
 #### Scenario: Progression configuration is submitted
 - **WHEN** a generation job is submitted with progression configured
-- **THEN** its immutable snapshot SHALL include schema version 1, mode (`unordered` by default or `ordered`), stable named anchor IDs and kinds, objective IDs/anchor references/required flags/dependencies, portal IDs/anchor references/accessibility types/objective dependencies, and exit dependency IDs
+- **THEN** its immutable snapshot SHALL include `schemaVersion: 1`, `mode`, `anchors`, `objectives`, `portals`, and `exitDependencies`; unordered SHALL be the default mode
 
 #### Scenario: Logical anchor identities are configured
 - **WHEN** a user configures an objective or portal location
 - **THEN** it SHALL reference a stable named anchor ID independent of generated coordinates and topology cell IDs
+
+### Requirement: Progression anchors and portal types are closed sets
+Anchor kinds SHALL be `objective-location` or `portal-location`; portal accessibility types SHALL match the four V1 door types.
+
+#### Scenario: An anchor or portal type is configured
+- **WHEN** a progression payload contains an anchor or portal type
+- **THEN** the kind SHALL be `objective-location` or `portal-location`, and the portal type SHALL be `ordinary`, `secret`, `permanently-inaccessible`, or `subgoal-dependent`
+
+### Requirement: Progression anchors have explicit sharing rules
+Objective locations MAY be shared; portal locations SHALL identify one logical portal and SHALL NOT be shared with objectives or other portals.
+
+#### Scenario: Objectives share a location
+- **WHEN** multiple objectives reference the same `objective-location` anchor
+- **THEN** they SHALL be co-located and each SHALL retain its own completion action and flag
+
+#### Scenario: A portal anchor is reused
+- **WHEN** a portal anchor is referenced by an objective or more than one portal
+- **THEN** configuration SHALL be rejected before generation
+
+### Requirement: Progression identifiers use typed namespaces
+Anchor, objective, and portal IDs SHALL be non-empty and unique within their own namespaces, and every reference SHALL resolve only in its declared namespace.
+
+#### Scenario: Identifier strings overlap across namespaces
+- **WHEN** an anchor, objective, and portal use the same local ID string
+- **THEN** typed references and namespace-qualified canonical identity SHALL keep them distinct
+
+### Requirement: Ordered progression has an explicit required sequence
+Ordered mode SHALL carry `orderedRequiredObjectiveIds` as an exact permutation of required objective IDs; unordered mode SHALL omit that field.
+
+#### Scenario: An optional objective is skipped in ordered mode
+- **WHEN** a required objective sequence contains optional objectives elsewhere in the configuration
+- **THEN** optional objectives SHALL remain outside the sequence and MAY be skipped without blocking later required objectives, subject to their dependencies
+
+#### Scenario: The ordered sequence is malformed
+- **WHEN** the sequence omits, duplicates, or adds a non-required objective, or places a required prerequisite after its dependent
+- **THEN** configuration SHALL be rejected before generation
+
+### Requirement: Portal dependencies are conjunctive objective references
+Objective and exit dependencies SHALL reference objective IDs, and a portal SHALL be traversable only when every declared objective dependency is complete.
+
+#### Scenario: A portal has multiple dependencies
+- **WHEN** a portal declares more than one objective dependency
+- **THEN** all dependencies SHALL be satisfied before traversal is available
 
 ### Requirement: Progression configuration is validated before generation
 Invalid or incomplete authored progression configuration SHALL be rejected before any candidate work is scheduled.

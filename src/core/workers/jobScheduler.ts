@@ -27,6 +27,21 @@ export interface WorkerProgress {
   completedWork: number | null
   totalWork: number | null
   jobRevision?: number
+  candidateStatus?:
+    | 'evaluating'
+    | 'screened'
+    | 'scope-provenance-verified'
+    | 'selected'
+    | 'no-qualifying-candidate'
+    | 'exhausted'
+    | 'failed'
+    | 'incomplete'
+    | 'cancelled'
+  candidateCounts?: {
+    screened: number
+    scopeProvenanceVerified: number
+    selected: number
+  }
 }
 
 export type WorkerProgressListener = (progress: WorkerProgress) => void

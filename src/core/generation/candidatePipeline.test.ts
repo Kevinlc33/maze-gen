@@ -5,6 +5,14 @@ import {
   DEFAULT_MAZE_CONFIG,
   DEFAULT_CHAMBERS,
 } from '../config/defaults'
+import { validatePhysicalCandidate } from '../navigation/physicalNavigation'
+import { buildValidatedDifficultyEvidence } from '../optimization/validatedDifficultyEvidence'
+import { analyzeDifficultyMetrics } from '../optimization/difficultyMetrics'
+import {
+  compareDifficultyRankEntries,
+  scoreDifficulty,
+} from '../optimization/difficultyScoring'
+import { verifySolvability } from '../verification/finiteStateVerifier'
 import type { MazeGeometry } from '../geometry/models'
 import { useApplicationStore } from '../state/applicationStore'
 import { useConfigurationStore } from '../config/configurationStore'
@@ -78,7 +86,7 @@ function builtCandidate(payload: CandidateBuildPayload): CandidateBuildResult {
   return buildCandidate(payload, () => undefined)
 }
 
-function makeHarness(candidateCount = 2) {
+function makeHarness(candidateCount: number | null = 2) {
   const workers: FakeCandidateWorker[] = []
   const published: Array<{
     candidateId: string
@@ -93,7 +101,7 @@ function makeHarness(candidateCount = 2) {
       return worker
     },
     maximumWorkers: 2,
-    candidateCount,
+    ...(candidateCount === null ? {} : { candidateCount }),
     onStart: () => useApplicationStore.getState().startGeneration(),
     onProgress: (update) => {
       progress.push(update)
@@ -121,6 +129,59 @@ function completeRequest(worker: FakeCandidateWorker, index = 0): void {
   worker.complete(request, builtCandidate(request.payload))
 }
 
+function optimizationSnapshot(snapshot: ConfigurationSnapshot): ConfigurationSnapshot {
+  return {
+    ...snapshot,
+    config: { ...snapshot.config, strategy: 'optimize-preferences' },
+    progressionInput: {
+      status: 'configured',
+      configuration: {
+        schemaVersion: 1,
+        mode: 'unordered',
+        anchors: [],
+        objectives: [],
+        portals: [],
+        exitDependencies: [],
+      },
+    },
+  }
+}
+
+function requiredObjectiveIsBehindItsGate(result: CandidateBuildResult): boolean {
+  const objective = result.anchorMappings.find((mapping) =>
+    mapping.anchorId === 'goal-anchor' && mapping.kind === 'objective-location',
+  )
+  const portal = result.anchorMappings.find((mapping) =>
+    mapping.anchorId === 'gate-anchor' && mapping.kind === 'portal-location',
+  )
+  if (
+    !objective
+    || objective.kind !== 'objective-location'
+    || !portal
+    || portal.kind !== 'portal-location'
+    || !result.geometry
+  ) return false
+  const reachable = new Set([result.geometry.entrance.connectedRegionId])
+  const pending = [result.geometry.entrance.connectedRegionId]
+  while (pending.length > 0) {
+    const regionId = pending.pop()
+    if (!regionId) continue
+    for (const edge of result.topology.edges) {
+      if (edge.id === portal.passageId) continue
+      const neighbor = edge.from === regionId
+        ? edge.to
+        : edge.to === regionId
+          ? edge.from
+          : null
+      if (neighbor && !reachable.has(neighbor)) {
+        reachable.add(neighbor)
+        pending.push(neighbor)
+      }
+    }
+  }
+  return !reachable.has(objective.regionId)
+}
+
 beforeEach(() => {
   useConfigurationStore.setState({
     pending: { ...DEFAULT_MAZE_CONFIG },
@@ -128,6 +189,7 @@ beforeEach(() => {
     editRevision: 0,
     chambers: DEFAULT_CHAMBERS.map((chamber) => ({ ...chamber })),
     wallPlacementPreference: 'automatic',
+    progressionInput: { status: 'absent' },
   })
   useApplicationStore.setState({
     jobStatus: 'idle',
@@ -139,14 +201,70 @@ beforeEach(() => {
 })
 
 describe('production candidate pipeline', () => {
+  it('requires explicit progression for Optimize for Preferences', async () => {
+    const harness = makeHarness(1)
+    const snapshot = useConfigurationStore.getState().snapshotPending()
+    const outcome = await harness.pipeline.generate({
+      ...snapshot,
+      config: { ...snapshot.config, strategy: 'optimize-preferences' },
+      progressionInput: { status: 'absent' },
+    })
+
+    expect(outcome).toMatchObject({ status: 'failed' })
+    expect(outcome.status === 'failed' ? outcome.message : '')
+      .toContain('requires explicit progression configuration')
+    expect(harness.workers.flatMap((worker) => worker.requests)).toHaveLength(0)
+  })
+
+  it.each([
+    ['fast', 10],
+    ['balanced', 50],
+    ['thorough', 200],
+  ] as const)('uses the %s optimization budget', async (effort, expectedCandidates) => {
+    const harness = makeHarness(null)
+    const snapshot = useConfigurationStore.getState().snapshotPending()
+    const job = harness.pipeline.generate({
+      ...snapshot,
+      config: {
+        ...snapshot.config,
+        strategy: 'optimize-preferences',
+        effort,
+      },
+      progressionInput: {
+        status: 'configured',
+        configuration: {
+          schemaVersion: 1,
+          mode: 'unordered',
+          anchors: [],
+          objectives: [],
+          portals: [],
+          exitDependencies: [],
+        },
+      },
+    })
+
+    expect(harness.workers[0].requests[0]?.payload.totalCandidates).toBe(expectedCandidates)
+    expect(harness.pipeline.cancel()).toBe(true)
+    expect(await job).toMatchObject({ status: 'incomplete', reason: 'cancelled' })
+  })
+
+  it('evaluates exactly one candidate for Generate Once', async () => {
+    const harness = makeHarness(2)
+    const job = harness.pipeline.generate(useConfigurationStore.getState().snapshotPending())
+
+    expect(harness.workers[0].requests).toHaveLength(1)
+    expect(harness.workers[1].requests).toHaveLength(0)
+    completeRequest(harness.workers[0])
+
+    expect(await job).toMatchObject({ status: 'complete' })
+  })
+
   it('publishes the submitted snapshot without overwriting newer pending edits', async () => {
-    const harness = makeHarness()
+    const harness = makeHarness(1)
     const result = harness.pipeline.generate(useConfigurationStore.getState().snapshotPending())
     const firstRequest = harness.workers[0].requests[0]
-    const secondRequest = harness.workers[1].requests[0]
 
     useConfigurationStore.getState().setPending({ widthMeters: 80 })
-    harness.workers[1].complete(secondRequest, builtCandidate(secondRequest.payload))
     harness.workers[0].complete(firstRequest, builtCandidate(firstRequest.payload))
 
     const outcome = await result
@@ -175,6 +293,12 @@ describe('production candidate pipeline', () => {
         candidateId: useApplicationStore.getState().renderedCandidate?.geometry.levelId,
         algorithmVersion: 'finite-state-verifier-v2',
       })
+    expect(useApplicationStore.getState().renderedCandidate?.structuralComplexity.status)
+      .toBe('complete')
+    expect(harness.progress[harness.progress.length - 1]).toMatchObject({
+      candidateStatus: 'selected',
+      candidateCounts: { screened: 1, selected: 1 },
+    })
   })
 
   it('does not publish geometry with an unintended physical shortcut', async () => {
@@ -213,6 +337,329 @@ describe('production candidate pipeline', () => {
     if (outcome.status !== 'complete') return
     expect(outcome.candidate.topology.nodes).toHaveLength(20)
     expect(outcome.candidate.metadata.id).toBe(outcome.candidate.geometry.levelId)
+  })
+
+  it('rejects invalid progression input before scheduling and never treats it as absent', async () => {
+    const harness = makeHarness(1)
+    const snapshot = useConfigurationStore.getState().snapshotPending()
+    const outcome = await harness.pipeline.generate({
+      ...snapshot,
+      progressionInput: {
+        status: 'invalid',
+        raw: '{',
+        message: 'Progression configuration must be valid JSON.',
+      },
+    })
+
+    expect(outcome).toMatchObject({ status: 'failed' })
+    expect(outcome.status === 'failed' ? outcome.message : '').toContain('valid JSON')
+    expect(harness.workers.flatMap((worker) => worker.requests)).toHaveLength(0)
+    expect(harness.published).toHaveLength(0)
+  })
+
+  it('maps configured progression through validated navigation and binds it to verification provenance', async () => {
+    const harness = makeHarness(1)
+    const snapshot = useConfigurationStore.getState().snapshotPending()
+    const job = harness.pipeline.generate({
+      ...snapshot,
+      config: { ...snapshot.config, strategy: 'optimize-preferences' },
+      progressionInput: {
+        status: 'configured',
+        configuration: {
+          schemaVersion: 1,
+          mode: 'unordered',
+          anchors: [
+            { id: 'goal-anchor', kind: 'objective-location' },
+            { id: 'gate-anchor', kind: 'portal-location' },
+          ],
+          objectives: [{
+            id: 'goal',
+            anchorId: 'goal-anchor',
+            required: true,
+            dependencies: [],
+          }],
+          portals: [{
+            id: 'gate',
+            anchorId: 'gate-anchor',
+            type: 'ordinary',
+            dependencies: [],
+          }],
+          exitDependencies: ['goal'],
+        },
+      },
+    })
+    const request = harness.workers[0].requests[0]
+    if (!request) throw new Error('Configured progression should schedule a candidate.')
+    const result = builtCandidate(request.payload)
+    expect(result.anchorMappings).toHaveLength(2)
+    harness.workers[0].complete(request, result)
+
+    const outcome = await job
+
+    expect(outcome, outcome.status === 'failed' ? outcome.message : '').toMatchObject({
+      status: 'complete',
+    })
+    if (outcome.status !== 'complete') return
+    expect(outcome.candidate.metadata).toMatchObject({
+      verificationScope: 'full-progression',
+      fullyVerified: true,
+      verificationProvenance: {
+        progressionSchemaVersion: 1,
+        anchorMappingFingerprint: expect.stringMatching(/^[a-f0-9]{16}$/),
+      },
+    })
+    expect(outcome.candidate.verification.provenance?.progressionFingerprint)
+      .toMatch(/^[a-f0-9]{16}$/)
+  })
+
+  it('ranks only fully verified candidates by difficulty score and candidate-ID tie-break', async () => {
+    const harness = makeHarness(2)
+    const snapshot = useConfigurationStore.getState().snapshotPending()
+    const configuration = {
+      ...snapshot,
+      config: { ...snapshot.config, strategy: 'optimize-preferences' as const },
+      progressionInput: {
+        status: 'configured' as const,
+        configuration: {
+          schemaVersion: 1 as const,
+          mode: 'unordered' as const,
+          anchors: [],
+          objectives: [],
+          portals: [],
+          exitDependencies: [],
+        },
+      },
+    }
+    const job = harness.pipeline.generate(configuration)
+    const requests = harness.workers.map((worker) => worker.requests[0])
+    const scores = requests.map((request) => {
+      if (!request) throw new Error('Both optimization candidates should be scheduled.')
+      const result = builtCandidate(request.payload)
+      if (!result.geometry) throw new Error('Expected each optimization candidate to construct.')
+      const physical = validatePhysicalCandidate(
+        result.topology,
+        result.geometry,
+        configuration.config.minimumPassageWidthMeters,
+      )
+      if (!physical.validatedNavigation) throw new Error('Expected physical validation to pass.')
+      const progression = {
+        progressionMode: 'unordered' as const,
+        objectives: [],
+        exitDependencies: [],
+        provenance: { schemaVersion: 1 as const, anchorMappings: [] },
+      }
+      const verification = verifySolvability(physical.validatedNavigation, progression)
+      if (verification.status !== 'solvable') {
+        throw new Error('Expected explicit empty progression to be solvable.')
+      }
+      const evidence = buildValidatedDifficultyEvidence(
+        physical.validatedNavigation,
+        progression,
+        verification,
+      )
+      if (evidence.status !== 'complete') throw new Error('Expected complete difficulty evidence.')
+      const metrics = analyzeDifficultyMetrics(evidence.evidence)
+      if (metrics.status !== 'complete') throw new Error('Expected complete difficulty metrics.')
+      const score = scoreDifficulty(metrics.raw)
+      if (score.status !== 'scored') throw new Error('Expected valid difficulty score.')
+      return { candidateId: result.geometry.levelId, score: score.score }
+    }).sort(compareDifficultyRankEntries)
+
+    requests.forEach((request, index) => {
+      if (!request) throw new Error('Both optimization candidates should be scheduled.')
+      harness.workers[index].complete(request, builtCandidate(request.payload))
+    })
+    const outcome = await job
+
+    expect(outcome).toMatchObject({ status: 'complete' })
+    if (outcome.status !== 'complete') return
+    expect(outcome.candidate.metadata.id).toBe(scores[0].candidateId)
+    expect(outcome.candidate.metadata).toMatchObject({
+      verificationScope: 'full-progression',
+      fullyVerified: true,
+    })
+    expect(harness.published).toHaveLength(1)
+    expect(harness.progress[harness.progress.length - 1]).toMatchObject({
+      candidateStatus: 'selected',
+      candidateCounts: {
+        screened: 2,
+        scopeProvenanceVerified: 2,
+        selected: 1,
+      },
+    })
+  })
+
+  it('returns an explicit no-qualifying-candidate result without publishing an invalid candidate', async () => {
+    const harness = makeHarness(2)
+    const snapshot = useConfigurationStore.getState().snapshotPending()
+    const job = harness.pipeline.generate({
+      ...snapshot,
+      config: { ...snapshot.config, strategy: 'optimize-preferences' },
+      progressionInput: {
+        status: 'configured',
+        configuration: {
+          schemaVersion: 1,
+          mode: 'unordered',
+          anchors: [],
+          objectives: [],
+          portals: [],
+          exitDependencies: [],
+        },
+      },
+    })
+    const requests = harness.workers.map((worker) => worker.requests[0])
+    requests.forEach((request, index) => {
+      if (!request) throw new Error('Both optimization candidates should be scheduled.')
+      const invalid = builtCandidate(request.payload)
+      if (!invalid.geometry) throw new Error('Expected the invalid fixture to construct first.')
+      invalid.geometry.walls = []
+      harness.workers[index].complete(request, invalid)
+    })
+
+    const outcome = await job
+
+    expect(outcome).toMatchObject({ status: 'no-qualifying-candidate' })
+    expect(outcome.status === 'no-qualifying-candidate' ? outcome.message : '')
+      .toContain('No candidate qualified for preference optimization')
+    expect(harness.published).toHaveLength(0)
+    expect(useApplicationStore.getState().renderedDesignId).toBeNull()
+    expect(harness.progress[harness.progress.length - 1]).toMatchObject({
+      candidateStatus: 'no-qualifying-candidate',
+      candidateCounts: { screened: 2, selected: 0 },
+    })
+  })
+
+  it('rejects a physically valid candidate whose required objective is spatially deadlocked behind its own gate', async () => {
+    const snapshot = useConfigurationStore.getState().snapshotPending()
+    const progressionConfiguration = {
+      schemaVersion: 1 as const,
+      mode: 'unordered' as const,
+      anchors: [
+        { id: 'goal-anchor', kind: 'objective-location' as const },
+        { id: 'gate-anchor', kind: 'portal-location' as const },
+      ],
+      objectives: [{
+        id: 'goal',
+        anchorId: 'goal-anchor',
+        required: true,
+        dependencies: [],
+      }],
+      portals: [{
+        id: 'gate',
+        anchorId: 'gate-anchor',
+        type: 'subgoal-dependent' as const,
+        dependencies: ['goal'],
+      }],
+      exitDependencies: ['goal'],
+    }
+    let deadlockedCandidate: CandidateBuildResult | null = null
+    let deadlockedSnapshot: ConfigurationSnapshot | null = null
+    for (let seedIndex = 0; seedIndex < 24 && !deadlockedCandidate; seedIndex += 1) {
+      const configuration: ConfigurationSnapshot = {
+        ...snapshot,
+        config: {
+          ...snapshot.config,
+          seed: `spatial-deadlock-${seedIndex}`,
+          strategy: 'optimize-preferences',
+        },
+        progressionInput: {
+          status: 'configured',
+          configuration: progressionConfiguration,
+        },
+      }
+      const payload: CandidateBuildPayload = {
+        configuration,
+        candidateIndex: 0,
+        rows: 4,
+        columns: 4,
+        totalCandidates: 1,
+      }
+      const candidate = builtCandidate(payload)
+      if (requiredObjectiveIsBehindItsGate(candidate)) {
+        deadlockedCandidate = candidate
+        deadlockedSnapshot = configuration
+      }
+    }
+    if (!deadlockedCandidate || !deadlockedSnapshot) {
+      throw new Error('Expected the deterministic seed fixtures to include a spatial deadlock.')
+    }
+
+    const harness = makeHarness(1)
+    const job = harness.pipeline.generate(deadlockedSnapshot)
+    const request = harness.workers[0].requests[0]
+    if (!request) throw new Error('The spatial deadlock fixture should be scheduled.')
+    harness.workers[0].complete(request, deadlockedCandidate)
+
+    const outcome = await job
+
+    expect(outcome).toMatchObject({ status: 'no-qualifying-candidate' })
+    expect(outcome.status === 'no-qualifying-candidate' ? outcome.message : '')
+      .toContain('exhaustively verified as unsolvable')
+    expect(harness.published).toHaveLength(0)
+  })
+
+  it('rejects a candidate with an unresolved anchor and continues with another candidate', async () => {
+    const harness = makeHarness(2)
+    const snapshot = useConfigurationStore.getState().snapshotPending()
+    const job = harness.pipeline.generate({
+      ...snapshot,
+      config: { ...snapshot.config, strategy: 'optimize-preferences' },
+      progressionInput: {
+        status: 'configured',
+        configuration: {
+          schemaVersion: 1,
+          mode: 'unordered',
+          anchors: [{ id: 'goal-anchor', kind: 'objective-location' }],
+          objectives: [{
+            id: 'goal',
+            anchorId: 'goal-anchor',
+            required: true,
+            dependencies: [],
+          }],
+          portals: [],
+          exitDependencies: ['goal'],
+        },
+      },
+    })
+    const firstRequest = harness.workers[0].requests[0]
+    const secondRequest = harness.workers[1].requests[0]
+    if (!firstRequest || !secondRequest) {
+      throw new Error('Both candidates should be scheduled for anchor-isolation testing.')
+    }
+    const first = builtCandidate(firstRequest.payload)
+    const firstMapping = first.anchorMappings[0]
+    if (!first.geometry || !firstMapping || firstMapping.kind !== 'objective-location') {
+      throw new Error('The first candidate should have a resolvable objective mapping.')
+    }
+    const invalidMappings = [{ ...firstMapping, regionId: 'missing-region' }]
+    const invalidCandidateId = deriveCandidateId(
+      firstRequest.payload.configuration,
+      0,
+      first.algorithmVersion,
+      invalidMappings,
+    )
+    harness.workers[0].complete(firstRequest, {
+      ...first,
+      anchorMappings: invalidMappings,
+      geometry: { ...first.geometry, levelId: invalidCandidateId },
+    })
+    harness.workers[1].complete(secondRequest, builtCandidate(secondRequest.payload))
+
+    const outcome = await job
+
+    expect(outcome, outcome.status === 'failed' ? outcome.message : '').toMatchObject({
+      status: 'complete',
+    })
+    if (outcome.status !== 'complete') return
+    expect(outcome.candidate.metadata.id).toBe(
+      deriveCandidateId(
+        secondRequest.payload.configuration,
+        1,
+        outcome.candidate.metadata.algorithmVersion,
+        builtCandidate(secondRequest.payload).anchorMappings,
+      ),
+    )
+    expect(harness.published).toHaveLength(1)
   })
 
   it('reports hard-constraint infeasibility without starting worker generation', async () => {
@@ -263,16 +710,23 @@ describe('production candidate pipeline', () => {
 
   it('supersedes older jobs and publishes only the newer request', async () => {
     const harness = makeHarness()
-    const oldJob = harness.pipeline.generate(useConfigurationStore.getState().snapshotPending())
+    const oldJob = harness.pipeline.generate(
+      optimizationSnapshot(useConfigurationStore.getState().snapshotPending()),
+    )
     const oldWorkers = harness.workers.slice(0, 2)
     const oldRequests = oldWorkers.map((worker) => worker.requests[0])
 
     useConfigurationStore.getState().setPending({ seed: 'new-seed' })
-    const newJob = harness.pipeline.generate(useConfigurationStore.getState().snapshotPending())
+    const newJob = harness.pipeline.generate(
+      optimizationSnapshot(useConfigurationStore.getState().snapshotPending()),
+    )
     const oldOutcome = await oldJob
     const newWorkers = harness.workers.slice(2)
 
     expect(oldOutcome).toMatchObject({ status: 'incomplete', reason: 'superseded' })
+    expect(harness.progress.filter((progress) =>
+      progress.jobRevision === oldOutcome.jobRevision,
+    ).pop()).toMatchObject({ candidateStatus: 'incomplete' })
     expect(oldRequests.every((request) => request.revision !== newWorkers[0].requests[0].revision))
       .toBe(true)
     oldWorkers.forEach((worker, index) => {
@@ -292,12 +746,16 @@ describe('production candidate pipeline', () => {
 
   it('does not let an invalid newer request leave an older job publishable', async () => {
     const harness = makeHarness()
-    const oldJob = harness.pipeline.generate(useConfigurationStore.getState().snapshotPending())
+    const oldJob = harness.pipeline.generate(
+      optimizationSnapshot(useConfigurationStore.getState().snapshotPending()),
+    )
     const oldWorkers = harness.workers.slice(0, 2)
     const oldRequests = oldWorkers.map((worker) => worker.requests[0])
 
     useConfigurationStore.getState().setPending({ geometry: 'mixed' })
-    const invalidJob = harness.pipeline.generate(useConfigurationStore.getState().snapshotPending())
+    const invalidJob = harness.pipeline.generate(
+      optimizationSnapshot(useConfigurationStore.getState().snapshotPending()),
+    )
     const invalidOutcome = await invalidJob
     const oldOutcome = await oldJob
     oldWorkers.forEach((worker, index) => {
@@ -319,28 +777,41 @@ describe('production candidate pipeline', () => {
       renderedDesignId: 'previous-design',
       feedback: 'Generation complete',
     })
-    const job = harness.pipeline.generate(useConfigurationStore.getState().snapshotPending())
+    const job = harness.pipeline.generate(
+      optimizationSnapshot(useConfigurationStore.getState().snapshotPending()),
+    )
     const lateRequests = harness.workers.slice(0, 2).map((worker) => worker.requests[0])
+    const completedResult = builtCandidate(lateRequests[0].payload)
+    harness.workers[0].complete(lateRequests[0], completedResult)
+    await Promise.resolve()
 
     expect(harness.pipeline.cancel()).toBe(true)
     const outcome = await job
-    lateRequests.forEach((request, index) => {
-      harness.workers[index].complete(request, builtCandidate(request.payload))
-    })
+    harness.workers[1].complete(lateRequests[1], builtCandidate(lateRequests[1].payload))
 
     expect(outcome).toMatchObject({ status: 'incomplete', reason: 'cancelled' })
+    expect(outcome.status === 'incomplete' ? outcome.bestCandidate?.metadata.id : null)
+      .toBe(completedResult.geometry?.levelId)
     expect(harness.published).toHaveLength(0)
     expect(useApplicationStore.getState().renderedDesignId).toBe('previous-design')
     expect(useConfigurationStore.getState().renderedSnapshot?.config.widthMeters).toBe(40)
     expect(useConfigurationStore.getState().pending.widthMeters).toBe(80)
+    expect(harness.progress[harness.progress.length - 1]).toMatchObject({
+      candidateStatus: 'cancelled',
+    })
   })
 
   it('surfaces resource exhaustion as incomplete instead of leaving the UI running', async () => {
     const harness = makeHarness()
-    const job = harness.pipeline.generate(useConfigurationStore.getState().snapshotPending())
-    harness.workers.forEach((worker) => {
-      worker.exhaust(worker.requests[0], 'Candidate worker resource limit reached.')
-    })
+    const job = harness.pipeline.generate(
+      optimizationSnapshot(useConfigurationStore.getState().snapshotPending()),
+    )
+    const firstRequest = harness.workers[0].requests[0]
+    const secondRequest = harness.workers[1].requests[0]
+    if (!firstRequest || !secondRequest) throw new Error('Both candidates should be in flight.')
+    const bestResult = builtCandidate(firstRequest.payload)
+    harness.workers[0].complete(firstRequest, bestResult)
+    harness.workers[1].exhaust(secondRequest, 'Candidate worker resource limit reached.')
 
     const outcome = await job
 
@@ -348,13 +819,21 @@ describe('production candidate pipeline', () => {
       status: 'incomplete',
       reason: 'resource-exhausted',
     })
+    expect(outcome.status === 'incomplete' ? outcome.bestCandidate?.metadata : null)
+      .toMatchObject({ fullyVerified: true })
+    expect(outcome.status === 'incomplete' ? outcome.bestCandidate?.metadata.id : null)
+      .toBe(bestResult.geometry?.levelId)
     expect(useApplicationStore.getState().jobStatus).toBe('incomplete')
     expect(useApplicationStore.getState().feedback).toContain('resource limit')
+    expect(harness.progress[harness.progress.length - 1]).toMatchObject({
+      candidateStatus: 'exhausted',
+      candidateCounts: { screened: 1, selected: 0 },
+    })
   })
 
   it('reports real worker progress and selects the same candidate under permuted completion orders', async () => {
     const harness = makeHarness()
-    const snapshot = useConfigurationStore.getState().snapshotPending()
+    const snapshot = optimizationSnapshot(useConfigurationStore.getState().snapshotPending())
     const firstRun = harness.pipeline.generate(snapshot)
     const firstRequests = harness.workers.slice(0, 2).map((worker) => worker.requests[0])
     harness.workers[0].reportProgress(firstRequests[0], {
@@ -388,6 +867,37 @@ describe('production candidate pipeline', () => {
     if (firstOutcome.status !== 'complete' || secondOutcome.status !== 'complete') return
     expect(firstOutcome.candidate.metadata.id).toBe(secondOutcome.candidate.metadata.id)
     expect(firstOutcome.candidate.geometry).toEqual(secondOutcome.candidate.geometry)
+  })
+
+  it('validates completed candidates immediately while keeping worker slots bounded', async () => {
+    const harness = makeHarness(3)
+    const snapshot = optimizationSnapshot(useConfigurationStore.getState().snapshotPending())
+    const job = harness.pipeline.generate(snapshot)
+    const firstRequest = harness.workers[0].requests[0]
+    const secondRequest = harness.workers[1].requests[0]
+    if (!firstRequest || !secondRequest) {
+      throw new Error('The bounded optimization should start two candidate builds.')
+    }
+    expect(firstRequest?.payload.candidateIndex).toBe(0)
+    expect(secondRequest?.payload.candidateIndex).toBe(1)
+    expect(harness.workers.every((worker) => worker.requests.length <= 1)).toBe(true)
+
+    harness.workers[0].complete(firstRequest, builtCandidate(firstRequest.payload))
+    await Promise.resolve()
+
+    expect(harness.progress.some((progress) =>
+      progress.stage === 'geometry-validation' && progress.completedCandidates >= 1,
+    )).toBe(true)
+    expect(harness.workers[0].requests[1]?.payload.candidateIndex).toBe(2)
+    expect(harness.workers[1].requests).toHaveLength(1)
+
+    const thirdRequest = harness.workers[0].requests[1]
+    if (!thirdRequest) throw new Error('The freed worker slot should receive candidate index 2.')
+    harness.workers[1].complete(secondRequest, builtCandidate(secondRequest.payload))
+    harness.workers[0].complete(thirdRequest, builtCandidate(thirdRequest.payload))
+
+    expect(await job).toMatchObject({ status: 'complete' })
+    expect(harness.published).toHaveLength(1)
   })
 
   it('derives candidate identity from configuration, stable index, and generator version', () => {

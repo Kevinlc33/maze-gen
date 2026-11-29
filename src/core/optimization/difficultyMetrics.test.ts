@@ -210,6 +210,57 @@ describe('difficulty metrics', () => {
     })
   })
 
+  it('derives mandatory objective closure from all valid completion states without joining alternatives', () => {
+    const forcedOptional = resultFor({
+      locations: ['S', 'J', 'X'],
+      passages: [
+        { id: 's-j', from: 'S', to: 'J', lengthMeters: 1 },
+        { id: 'gate-x', from: 'J', to: 'X', lengthMeters: 2, dependencies: ['x'] },
+      ],
+      objectives: [{ id: 'x', locationId: 'J', required: false, dependencies: [] }],
+    })
+    expect(forcedOptional.progression).toEqual({
+      mandatoryObjectiveClosure: 1,
+      typedPrerequisiteArcs: 1,
+      gatedPassages: 1,
+      repeatedPassageTraversals: 0,
+    })
+    expect(forcedOptional.raw.progressionComplexity).toBe(3)
+
+    const alternatives = resultFor({
+      locations: ['S', 'J', 'X'],
+      passages: [
+        { id: 's-j', from: 'S', to: 'J', lengthMeters: 1 },
+        { id: 'gate-x', from: 'J', to: 'X', lengthMeters: 2, dependencies: ['x'] },
+        { id: 'gate-y', from: 'J', to: 'X', lengthMeters: 2, dependencies: ['y'] },
+      ],
+      objectives: [
+        { id: 'x', locationId: 'J', required: false, dependencies: [] },
+        { id: 'y', locationId: 'J', required: false, dependencies: [] },
+      ],
+    })
+    expect(alternatives.progression).toEqual({
+      mandatoryObjectiveClosure: 0,
+      typedPrerequisiteArcs: 0,
+      gatedPassages: 1,
+      repeatedPassageTraversals: 0,
+    })
+    expect(alternatives.raw).toEqual({
+      distanceMeters: 3,
+      decisionComplexityBits: 0,
+      requiredBacktrackingMeters: 0,
+      misleadingBranches: 0,
+      progressionComplexity: 1,
+    })
+    expect(alternatives.normalized).toEqual({
+      distanceMeters: 3 / 103,
+      decisionComplexityBits: 0,
+      requiredBacktrackingMeters: 0,
+      misleadingBranches: 0,
+      progressionComplexity: 1 / 17,
+    })
+  })
+
   it('counts a multi-attachment loop once and chooses the least-backtracking exact shortest route', () => {
     const loop = resultFor({
       locations: ['S', 'A', 'X', 'B', 'C'],

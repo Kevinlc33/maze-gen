@@ -1,5 +1,9 @@
 import type { CandidateMetadata, MazeConfig } from '../domain/types'
 import type { ConfigurationSnapshot } from '../config/configurationStore'
+import {
+  cloneProgressionConfigurationInput,
+  validateProgressionConfiguration,
+} from '../config/progressionConfiguration'
 import { deriveCandidateId, deriveCandidateSeed } from '../config/seed'
 import { validateChambers, validateMazeConfig } from '../config/validation'
 import type { MazeGeometry } from '../geometry/models'
@@ -9,11 +13,25 @@ import {
 } from '../navigation/physicalNavigation'
 import type { IntendedTopology } from '../topology/generator'
 import { deriveTopologyDimensions } from '../topology/topologySizing'
+import { resolveCandidateAnchorMappings } from './progressionAnchors'
 import {
   isFullProgressionRankingEligible,
   verifySolvability,
+  type ProgressionVerificationConfig,
   type SolvabilityResult,
 } from '../verification/finiteStateVerifier'
+import { analyzeDifficultyMetrics } from '../optimization/difficultyMetrics'
+import {
+  compareDifficultyRankEntries,
+  scoreDifficulty,
+} from '../optimization/difficultyScoring'
+import { buildValidatedDifficultyEvidence } from '../optimization/validatedDifficultyEvidence'
+import {
+  analyzeStructuralComplexity,
+  createStructuralComplexityCacheKey,
+  StructuralComplexityCache,
+  type StructuralComplexityResult,
+} from '../optimization/structuralComplexity'
 import {
   StaleWorkerJobError,
   WorkerExecutionError,
@@ -33,6 +51,7 @@ export interface VerifiedCandidate {
   topology: IntendedTopology
   navigation: ValidatedNavigationArtifact
   verification: Extract<SolvabilityResult, { status: 'solvable' }>
+  structuralComplexity: StructuralComplexityResult
 }
 
 export type CandidatePipelineOutcome =
@@ -43,9 +62,15 @@ export type CandidatePipelineOutcome =
     jobRevision: number
   }
   | {
+    status: 'no-qualifying-candidate'
+    message: string
+    jobRevision: number
+  }
+  | {
     status: 'incomplete'
     reason: 'cancelled' | 'superseded' | 'resource-exhausted'
     message?: string
+    bestCandidate?: VerifiedCandidate
     jobRevision: number
   }
   | {
@@ -68,11 +93,20 @@ export interface CandidatePipelineOptions {
 
 export interface CandidatePipelineProgress extends WorkerProgress {
   jobRevision: number
+  candidateStatus: NonNullable<WorkerProgress['candidateStatus']>
+  candidateCounts: NonNullable<WorkerProgress['candidateCounts']>
 }
 
 interface ActiveRun {
   revision: number
   terminalReason: 'cancelled' | 'superseded' | 'failed' | null
+  candidateStatus: NonNullable<WorkerProgress['candidateStatus']>
+  candidateCounts: {
+    screened: number
+    scopeProvenanceVerified: number
+    selected: number
+  }
+  latestProgress: WorkerProgress | null
 }
 
 type IncompleteReason = Extract<
@@ -82,9 +116,9 @@ type IncompleteReason = Extract<
 
 function candidateCountFor(config: MazeConfig): number {
   if (config.strategy === 'generate-once') return 1
-  if (config.effort === 'fast') return 3
-  if (config.effort === 'thorough') return 16
-  return 8
+  if (config.effort === 'fast') return 10
+  if (config.effort === 'thorough') return 200
+  return 50
 }
 
 function snapshotConfiguration(snapshot: ConfigurationSnapshot): ConfigurationSnapshot {
@@ -92,6 +126,7 @@ function snapshotConfiguration(snapshot: ConfigurationSnapshot): ConfigurationSn
     config: Object.freeze({ ...snapshot.config }),
     chambers: Object.freeze(snapshot.chambers.map((chamber) => Object.freeze({ ...chamber }))),
     wallPlacementPreference: snapshot.wallPlacementPreference,
+    progressionInput: cloneProgressionConfigurationInput(snapshot.progressionInput),
     editRevision: snapshot.editRevision,
   })
 }
@@ -101,6 +136,28 @@ function invalidConfigurationMessage(snapshot: ConfigurationSnapshot): string | 
     ...validateMazeConfig(snapshot.config),
     ...validateChambers(snapshot.chambers.map((chamber) => ({ ...chamber }))),
   ]
+  if (snapshot.progressionInput.status === 'invalid') {
+    issues.push({
+      field: 'progression',
+      message: snapshot.progressionInput.message,
+    })
+  } else if (snapshot.progressionInput.status === 'configured') {
+    issues.push(...validateProgressionConfiguration(snapshot.progressionInput.configuration))
+  } else if (snapshot.progressionInput.status !== 'absent') {
+    issues.push({
+      field: 'progression',
+      message: 'Progression input must be absent, configured, or explicitly invalid.',
+    })
+  }
+  if (
+    snapshot.config.strategy === 'optimize-preferences'
+    && snapshot.progressionInput.status === 'absent'
+  ) {
+    issues.push({
+      field: 'progression',
+      message: 'Optimize for Preferences requires explicit progression configuration; use Generate Once for navigation-only generation.',
+    })
+  }
   if (
     snapshot.config.topology !== 'maze'
     && snapshot.config.topology !== 'labyrinth'
@@ -167,13 +224,21 @@ function incompleteOutcome(
   reason: IncompleteReason,
   jobRevision: number,
   message?: string,
+  bestCandidate?: VerifiedCandidate,
 ): CandidatePipelineOutcome {
   return {
     status: 'incomplete',
     reason,
     ...(message ? { message } : {}),
+    ...(bestCandidate ? { bestCandidate } : {}),
     jobRevision,
   }
+}
+
+function cancellationReason(run: ActiveRun): 'cancelled' | 'superseded' | null {
+  return run.terminalReason === 'cancelled' || run.terminalReason === 'superseded'
+    ? run.terminalReason
+    : null
 }
 
 function cloneGeometry(geometry: MazeGeometry): MazeGeometry {
@@ -214,14 +279,46 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
   let activeRun: ActiveRun | null = null
   let hasSubmitted = false
   let disposed = false
+  const structuralComplexityCache = new StructuralComplexityCache()
 
-  const resourceExhausted = (run: ActiveRun, message: string): CandidatePipelineOutcome => {
+  const resourceExhausted = (
+    run: ActiveRun,
+    message: string,
+    bestCandidate?: VerifiedCandidate,
+  ): CandidatePipelineOutcome => {
+    reportStatus(run, 'exhausted')
     options.onIncomplete(message)
-    return incompleteOutcome('resource-exhausted', run.revision, message)
+    return incompleteOutcome('resource-exhausted', run.revision, message, bestCandidate)
   }
 
   const report = (progress: WorkerProgress, jobRevision: number) => {
-    options.onProgress?.({ ...progress, jobRevision })
+    const run = activeRun?.revision === jobRevision ? activeRun : null
+    if (run) run.latestProgress = progress
+    options.onProgress?.({
+      ...progress,
+      jobRevision,
+      candidateStatus: run?.candidateStatus ?? 'evaluating',
+      candidateCounts: run?.candidateCounts ?? {
+        screened: 0,
+        scopeProvenanceVerified: 0,
+        selected: 0,
+      },
+    })
+  }
+
+  const reportStatus = (
+    run: ActiveRun,
+    status: NonNullable<WorkerProgress['candidateStatus']>,
+  ) => {
+    run.candidateStatus = status
+    if (run.latestProgress) {
+      options.onProgress?.({
+        ...run.latestProgress,
+        jobRevision: run.revision,
+        candidateStatus: run.candidateStatus,
+        candidateCounts: { ...run.candidateCounts },
+      })
+    }
   }
 
   async function execute(
@@ -229,6 +326,7 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
     run: ActiveRun,
     totalCandidates: number,
   ): Promise<CandidatePipelineOutcome> {
+    let bestCandidate: VerifiedCandidate | undefined
     try {
       report({
         stage: 'candidate-generation',
@@ -243,53 +341,34 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
       }
       if (dimensions.status === 'infeasible') {
         options.onFailure?.(dimensions.message)
+        reportStatus(run, 'failed')
         return { status: 'failed', message: dimensions.message, jobRevision: run.revision }
       }
       const completedBuilds = { count: 0 }
-      const requests = Array.from({ length: totalCandidates }, (_, candidateIndex) => ({
-        configuration,
-        candidateIndex,
-        rows: dimensions.rows,
-        columns: dimensions.columns,
-        totalCandidates,
-      }))
-      const built = await Promise.all(requests.map((payload) =>
-        scheduler.submit(payload, (progress) => {
-          report({
-            ...progress,
-            completedCandidates: completedBuilds.count,
-            totalCandidates,
-          }, run.revision)
-        }).then((outcome) => {
-          completedBuilds.count += 1
-          report({
-            stage: 'topology-screening',
-            completedCandidates: completedBuilds.count,
-            totalCandidates,
-            completedWork: null,
-            totalWork: null,
-          }, run.revision)
-          return outcome
-        }),
-      ))
-
-      if (run.terminalReason === 'cancelled' || run.terminalReason === 'superseded') {
-        return incompleteOutcome(run.terminalReason, run.revision)
-      }
-
+      const evaluatedCandidates = { count: 0 }
       const rejectionReasons: string[] = []
-      for (let index = 0; index < built.length; index += 1) {
-        const outcome = built[index]
+      const optimizing = configuration.config.strategy === 'optimize-preferences'
+      const rankedCandidates: Array<{ candidate: VerifiedCandidate; score: number }> = []
+      let bestRankedCandidate: { candidate: VerifiedCandidate; score: number } | null = null
+      let nextCandidateIndex = 0
+      let resourceLimitMessage: string | null = null
+      let generatedCandidate: VerifiedCandidate | null = null
+
+      const evaluateBuiltCandidate = (
+        index: number,
+        outcome: Awaited<ReturnType<typeof scheduler.submit>>,
+      ): void => {
         if (outcome.status === 'incomplete') {
-          return resourceExhausted(
-            run,
-            outcome.message ?? 'Candidate construction exhausted its available resources.',
-          )
+          resourceLimitMessage = outcome.message
+            ?? 'Candidate construction exhausted its available resources.'
+          return
         }
         const result = outcome.result
+        run.candidateCounts.screened += 1
+        run.candidateStatus = 'screened'
         report({
           stage: 'geometry-validation',
-          completedCandidates: index,
+          completedCandidates: evaluatedCandidates.count,
           totalCandidates,
           completedWork: null,
           totalWork: null,
@@ -304,10 +383,11 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
             configuration,
             index,
             CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+            result.anchorMappings,
           )
         ) {
           rejectionReasons.push(result.issues[0] ?? `Candidate ${index} returned inconsistent identity or geometry data.`)
-          continue
+          return
         }
 
         const geometry = cloneGeometry(result.geometry)
@@ -317,10 +397,8 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
           configuration.config.minimumPassageWidthMeters,
         )
         if (physical.status === 'incomplete') {
-          return resourceExhausted(
-            run,
-            'Physical navigation reconstruction exhausted its resource limit.',
-          )
+          resourceLimitMessage = 'Physical navigation reconstruction exhausted its resource limit.'
+          return
         }
         if (physical.status !== 'valid' || !physical.validatedNavigation) {
           rejectionReasons.push(
@@ -328,7 +406,23 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
             ?? physical.navigation.issues[0]?.message
             ?? `Candidate ${index} failed physical navigation validation.`,
           )
-          continue
+          return
+        }
+
+        let progression: ProgressionVerificationConfig | null = null
+        if (configuration.progressionInput.status === 'configured') {
+          const resolution = resolveCandidateAnchorMappings(
+            configuration.progressionInput.configuration,
+            result.anchorMappings,
+            physical.validatedNavigation,
+          )
+          if (resolution.status !== 'resolved') {
+            rejectionReasons.push(
+              `Candidate ${index} anchor ${resolution.anchorId ?? '(unknown)'} could not be resolved: ${resolution.reason}.`,
+            )
+            return
+          }
+          progression = resolution.progression
         }
 
         report({
@@ -340,10 +434,11 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
         }, run.revision)
         const verification = verifySolvability(
           physical.validatedNavigation,
-          null,
+          progression,
         )
         if (verification.status === 'verification-incomplete') {
-          return resourceExhausted(run, 'Formal solvability verification did not complete.')
+          resourceLimitMessage = 'Formal solvability verification did not complete.'
+          return
         }
         if (verification.status !== 'solvable') {
           rejectionReasons.push(
@@ -351,8 +446,33 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
               ? `Candidate ${index} was exhaustively verified as unsolvable.`
               : `Candidate ${index} could not be formally verified.`,
           )
-          continue
+          return
         }
+        if (
+          verification.provenance
+          && isFullProgressionRankingEligible(verification, verification.provenance)
+        ) {
+          run.candidateCounts.scopeProvenanceVerified += 1
+          reportStatus(run, 'scope-provenance-verified')
+        }
+
+        const semanticBoundaryRegionIds = progression?.objectives.map(
+          ({ regionId }) => regionId,
+        ) ?? []
+        const cacheKey = createStructuralComplexityCacheKey(
+          physical.validatedNavigation,
+          semanticBoundaryRegionIds,
+        )
+        const cachedStructuralMetrics = cacheKey
+          ? structuralComplexityCache.get(cacheKey)
+          : undefined
+        const structuralComplexity: StructuralComplexityResult = cachedStructuralMetrics
+          ? { status: 'complete', metrics: cachedStructuralMetrics }
+          : analyzeStructuralComplexity(
+              physical.validatedNavigation,
+              semanticBoundaryRegionIds,
+            )
+        if (cacheKey) structuralComplexityCache.set(cacheKey, structuralComplexity)
 
         const candidate: VerifiedCandidate = {
           metadata: {
@@ -372,19 +492,189 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
           topology: result.topology,
           navigation: physical.validatedNavigation,
           verification,
+          structuralComplexity,
+        }
+        if (optimizing) {
+          if (!progression) {
+            rejectionReasons.push(
+              `Candidate ${index} has no configured progression for preference optimization.`,
+            )
+            return
+          }
+          report({
+            stage: 'difficulty-optimization',
+            completedCandidates: evaluatedCandidates.count,
+            totalCandidates,
+            completedWork: null,
+            totalWork: null,
+          }, run.revision)
+          const evidence = buildValidatedDifficultyEvidence(
+            physical.validatedNavigation,
+            progression,
+            verification,
+            { isCancelled: () => run.terminalReason === 'cancelled' || run.terminalReason === 'superseded' },
+          )
+          if (evidence.status === 'incomplete') {
+            if (evidence.reason === 'cancelled') {
+              const terminalReason = cancellationReason(run)
+              if (terminalReason) {
+                return
+              }
+            }
+            resourceLimitMessage = 'Validated difficulty evidence did not complete.'
+            return
+          }
+          if (evidence.status !== 'complete') {
+            rejectionReasons.push(
+              `Candidate ${index} could not produce validated difficulty evidence: ${evidence.reason}.`,
+            )
+            return
+          }
+          const metrics = analyzeDifficultyMetrics(evidence.evidence, {
+            isCancelled: () => run.terminalReason === 'cancelled' || run.terminalReason === 'superseded',
+          })
+          if (metrics.status === 'incomplete') {
+            if (metrics.reason === 'cancelled') {
+              const terminalReason = cancellationReason(run)
+              if (terminalReason) {
+                return
+              }
+            }
+            resourceLimitMessage = 'Difficulty analysis did not complete.'
+            return
+          }
+          if (metrics.status !== 'complete') {
+            rejectionReasons.push(
+              `Candidate ${index} difficulty analysis was ${metrics.status}.`,
+            )
+            return
+          }
+          const score = scoreDifficulty(metrics.raw)
+          if (score.status !== 'scored') {
+            rejectionReasons.push(
+              `Candidate ${index} produced invalid difficulty scores: ${score.field}/${score.reason}.`,
+            )
+            return
+          }
+          const rankedCandidate = { candidate, score: score.score }
+          rankedCandidates.push(rankedCandidate)
+          if (
+            !bestRankedCandidate
+            || compareDifficultyRankEntries(
+              { candidateId: candidate.metadata.id, score: score.score },
+              {
+                candidateId: bestRankedCandidate.candidate.metadata.id,
+                score: bestRankedCandidate.score,
+              },
+            ) < 0
+          ) {
+            bestRankedCandidate = rankedCandidate
+            bestCandidate = candidate
+          }
+          return
         }
         report({
           stage: 'final-rendering',
-          completedCandidates: index + 1,
+          completedCandidates: evaluatedCandidates.count + 1,
           totalCandidates,
           completedWork: 1,
           totalWork: 1,
         }, run.revision)
+        run.candidateCounts.selected = 1
+        reportStatus(run, 'selected')
         options.onPublish(candidate, configuration)
+        generatedCandidate = candidate
+      }
+
+      const runWorkerSlot = async (): Promise<void> => {
+        while (
+          nextCandidateIndex < totalCandidates
+          && resourceLimitMessage === null
+          && generatedCandidate === null
+          && cancellationReason(run) === null
+        ) {
+          const index = nextCandidateIndex
+          nextCandidateIndex += 1
+          const payload: CandidateBuildPayload = {
+            configuration,
+            candidateIndex: index,
+            rows: dimensions.rows,
+            columns: dimensions.columns,
+            totalCandidates,
+          }
+          const outcome = await scheduler.submit(payload, (progress) => {
+            report({
+              ...progress,
+              completedCandidates: completedBuilds.count,
+              totalCandidates,
+            }, run.revision)
+          })
+          completedBuilds.count += 1
+          report({
+            stage: 'topology-screening',
+            completedCandidates: completedBuilds.count,
+            totalCandidates,
+            completedWork: null,
+            totalWork: null,
+          }, run.revision)
+          evaluatedCandidates.count += 1
+          evaluateBuiltCandidate(index, outcome)
+        }
+      }
+
+      const activeSlots = Math.min(totalCandidates, options.maximumWorkers)
+      await Promise.all(Array.from({ length: activeSlots }, () => runWorkerSlot()))
+
+      const terminalReason = cancellationReason(run)
+      if (terminalReason) {
+        reportStatus(run, terminalReason === 'cancelled' ? 'cancelled' : 'incomplete')
+        return incompleteOutcome(terminalReason, run.revision, undefined, bestCandidate)
+      }
+      if (resourceLimitMessage) {
+        return resourceExhausted(run, resourceLimitMessage, bestCandidate)
+      }
+      if (generatedCandidate) {
         return {
           status: 'complete',
-          candidate,
+          candidate: generatedCandidate,
           configuration,
+          jobRevision: run.revision,
+        }
+      }
+
+      if (optimizing) {
+        rankedCandidates.sort((left, right) => compareDifficultyRankEntries(
+          { candidateId: left.candidate.metadata.id, score: left.score },
+          { candidateId: right.candidate.metadata.id, score: right.score },
+        ))
+        const selected = rankedCandidates[0]?.candidate
+        if (selected) {
+          run.candidateCounts.selected = 1
+          reportStatus(run, 'selected')
+          report({
+            stage: 'final-rendering',
+            completedCandidates: totalCandidates,
+            totalCandidates,
+            completedWork: 1,
+            totalWork: 1,
+          }, run.revision)
+          options.onPublish(selected, configuration)
+          return {
+            status: 'complete',
+            candidate: selected,
+            configuration,
+            jobRevision: run.revision,
+          }
+        }
+        const reason = rejectionReasons.find((entry) => entry.length > 0)
+        const message = reason
+          ? `No candidate qualified for preference optimization. ${reason}`
+          : 'No candidate qualified for preference optimization.'
+        options.onFailure?.(message)
+        reportStatus(run, 'no-qualifying-candidate')
+        return {
+          status: 'no-qualifying-candidate',
+          message,
           jobRevision: run.revision,
         }
       }
@@ -394,12 +684,15 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
         ? `No candidate passed physical navigation validation and formal solvability verification. ${reason}`
         : 'No candidate passed physical navigation validation and formal solvability verification.'
       options.onFailure?.(message)
+      reportStatus(run, 'failed')
       return { status: 'failed', message, jobRevision: run.revision }
     } catch (error) {
       if (run.terminalReason === 'cancelled' || run.terminalReason === 'superseded') {
-        return incompleteOutcome(run.terminalReason, run.revision)
+        reportStatus(run, run.terminalReason === 'cancelled' ? 'cancelled' : 'incomplete')
+        return incompleteOutcome(run.terminalReason, run.revision, undefined, bestCandidate)
       }
       run.terminalReason = 'failed'
+      reportStatus(run, 'failed')
       if (!disposed) scheduler.advanceRevision()
       const message = error instanceof Error ? error.message : 'Candidate generation failed.'
       options.onFailure?.(message)
@@ -437,9 +730,18 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
       const run: ActiveRun = {
         revision: scheduler.currentRevision,
         terminalReason: null,
+        candidateStatus: 'evaluating',
+        candidateCounts: {
+          screened: 0,
+          scopeProvenanceVerified: 0,
+          selected: 0,
+        },
+        latestProgress: null,
       }
       activeRun = run
-      const totalCandidates = configuredCandidateCount ?? candidateCountFor(configuration.config)
+      const totalCandidates = configuration.config.strategy === 'generate-once'
+        ? 1
+        : configuredCandidateCount ?? candidateCountFor(configuration.config)
       options.onStart?.()
       return execute(configuration, run, totalCandidates)
     },
