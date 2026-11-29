@@ -34,6 +34,25 @@ Reference mazes SHALL have connectivity and verification expectations establishe
 - **WHEN** the reference geometry is validated
 - **THEN** reconstructed connectivity SHALL match the independent expected result
 
+### Requirement: Orthogonal remediation acceptance evidence
+Independent orthogonal geometric fixtures SHALL cover all 42 cases in section 21 of `docs/maze-geometry-architecture.md`. Their expected results SHALL be independently specified.
+
+#### Scenario: A straight corridor spans logical cells
+- **WHEN** independent surface-to-surface measurements are taken across a multi-cell straight passage
+- **THEN** the intended clear width SHALL hold through cell interfaces without intermediate constrictions
+
+#### Scenario: Default orthogonal geometry is accepted
+- **WHEN** the complete default configuration is generated through the production pipeline
+- **THEN** independent assertions SHALL establish its active-node target, chamber areas and connections, enclosure, authoritative navigation and applicable verification scope
+
+#### Scenario: Visual acceptance is requested
+- **WHEN** representative seeded designs are inspected in the production viewport
+- **THEN** the ten representative configurations in section 22 of `docs/maze-geometry-architecture.md`, their seeds, applicable versions, dimensions, topology count, chamber areas and verification status SHALL be recorded and supported by independent physical assertions
+
+#### Scenario: Performance is assessed
+- **WHEN** the revised geometry is benchmarked
+- **THEN** section 23's representative configurations, relevant processing stages, environment and resource outcomes SHALL be reported without reducing budgets or weakening correctness
+
 ### Requirement: Sharing verification matrix
 Sharing tests SHALL cover URL creation, compatible reconstruction, configuration preservation, candidate identity, generator compatibility, malformed and oversized payloads, resource safeguards, direct reconstruction, copy controls, and worker completion-order independence.
 

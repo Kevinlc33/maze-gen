@@ -70,6 +70,32 @@ Equivalent subdivisions of one valid corridor SHALL not produce false topology m
 - **WHEN** a valid corridor is decomposed into different planar regions across runs
 - **THEN** the navigation comparison SHALL preserve equivalent connectivity
 
+### Requirement: Explicit perimeter and chamber verification
+Physical validation SHALL verify actual perimeter and chamber walls, intended openings and usable chamber floor areas independently of the intended graph and design bounds.
+
+#### Scenario: A perimeter has an unintended breach
+- **WHEN** a path crosses the occupied perimeter away from the entrance or exit
+- **THEN** the candidate SHALL be invalid even if the configured rectangular bounds would otherwise constrain navigation
+
+#### Scenario: The exterior is reachable at both endpoints
+- **WHEN** physical entrance and exit openings are valid
+- **THEN** leaving the maze SHALL NOT provide a legal exterior path bypassing its interior
+
+#### Scenario: A chamber admits an unexpected connection
+- **WHEN** its physical boundary permits an unconfigured passage or progression bypass
+- **THEN** the candidate SHALL be invalid even if intended and actual connected-component counts match
+
+### Requirement: Meaningful physical correspondence
+Independent reconstruction SHALL compare meaningful passage adjacency and identities, not require a one-to-one mapping between logical cells and geometric decomposition regions.
+
+#### Scenario: A shortcut does not change component count
+- **WHEN** an unintended physical passage joins already connected regions
+- **THEN** correspondence validation SHALL detect the shortcut
+
+#### Scenario: A chamber is traversed
+- **WHEN** a route crosses between distinct chamber entrances or objective locations
+- **THEN** its evidence SHALL retain the physical movement distance rather than collapsing traversal to zero
+
 ### Requirement: Candidate anchors resolve against authoritative navigation
 The production adapter SHALL resolve configured logical anchors to locations present in independently reconstructed, validated physical navigation.
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_CHAMBERS, DEFAULT_MAZE_CONFIG } from '../config/defaults'
+import { DEFAULT_CHAMBERS, DEFAULT_DIFFICULTY_WEIGHTS, DEFAULT_MAZE_CONFIG } from '../config/defaults'
 import { deriveCandidateId, deriveCandidateSeed } from '../config/seed'
 import type { ConfigurationSnapshot } from '../config/configurationStore'
 import type { ProgressionConfigurationV1 } from '../domain/types'
@@ -36,6 +36,7 @@ function snapshot(indexSeed = 'anchor-seed'): ConfigurationSnapshot {
   return {
     config: { ...DEFAULT_MAZE_CONFIG, seed: indexSeed },
     chambers: DEFAULT_CHAMBERS.map((chamber) => ({ ...chamber })),
+    difficultyWeights: { ...DEFAULT_DIFFICULTY_WEIGHTS },
     wallPlacementPreference: 'automatic',
     progressionInput: { status: 'configured', configuration: progression },
     editRevision: 0,

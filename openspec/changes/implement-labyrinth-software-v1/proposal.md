@@ -11,6 +11,7 @@ The existing project is a Vite/React starter and has no implementation of the ma
 - Add chambers, objectives, doors, progression dependencies, and formal finite-state solvability verification.
 - Model objective completion as explicit actions at objective locations, and distinguish navigation-only results from full-progression verification.
 - Add independent physical-geometry validation and navigable-connectivity reconstruction.
+- Remediate orthogonal construction with continuous corridors, genuine chambers, explicit physical perimeter walls, and independently validated topology correspondence.
 - Add seeded candidate generation, a configurable structural-complexity target, difficulty metrics, and bounded, incremental, deterministic candidate evaluation.
 - Add a read-only SVG viewport with zoom, pan, fit, overlays, progress, and cancellation.
 - Add PNG/SVG export, versioned project JSON, and versioned, safety-validated share links.
@@ -42,5 +43,5 @@ None.
 - Adds React-independent domain, geometry, navigation, verification, generation, optimization, rendering, persistence, and sharing modules.
 - Adds dependencies for state management, geometry support, tests, and export as justified by the implementation design.
 - Requires Web Workers and static-hosting-compatible browser APIs.
-- The PRD in [storyDetails.md](/C:/Users/kevin/coding/maze/maze/storyDetails.md) remains the requirement source.
-- PRD FR-025 and FR-030–031 govern explicit objective actions, required progression data, and full-progression verification; the structural target's scale and topology-sizing policy require a documented design approval before implementation.
+- The PRD in `docs/storyDetails.md` and the approved `docs/maze-geometry-architecture.md` provide product intent; reconciled OpenSpec requirements govern implementation and acceptance. The approved geometry architecture supersedes conflicting prior perimeter and topology-sizing assumptions.
+- PRD FR-025 and FR-030–031 govern explicit objective actions, required progression data, and full-progression verification.

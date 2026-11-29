@@ -143,6 +143,7 @@ export interface ValidatedNavigationArtifact {
     readonly fromLocationId: string
     readonly toLocationId: string
     readonly distanceMeters: number
+    readonly waypoints: readonly Readonly<Point2D>[]
   }[]
   readonly routePassages: readonly {
     readonly connectionId: string
@@ -1201,6 +1202,7 @@ interface RouteTravel {
   fromLocationId: string
   toLocationId: string
   distanceMeters: number
+  waypoints: Point2D[]
 }
 
 interface RoutePassage {
@@ -1268,7 +1270,7 @@ function shortestVisibilityDistances(
   obstacles: readonly Rectangle[],
   locations: readonly RouteLocation[],
   work: { count: number },
-): number[][] | null {
+): Array<Array<{ distanceMeters: number; waypoints: Point2D[] } | null>> | null {
   work.count += obstacles.length
   if (work.count > MAX_ROUTE_VISIBILITY_WORK) return null
   const clippedObstacles = obstacles.flatMap((obstacle) => {
@@ -1335,9 +1337,10 @@ function shortestVisibilityDistances(
     }
   }
 
-  const results: number[][] = []
+  const results: Array<Array<{ distanceMeters: number; waypoints: Point2D[] } | null>> = []
   for (let source = 0; source < locations.length; source += 1) {
     const distances = points.map(() => Number.POSITIVE_INFINITY)
+    const predecessors = points.map(() => -1)
     const visited = points.map(() => false)
     distances[source] = 0
     for (let step = 0; step < points.length; step += 1) {
@@ -1351,10 +1354,19 @@ function shortestVisibilityDistances(
         const candidateDistance = distances[next] + edge.distance
         if (candidateDistance < distances[edge.index]) {
           distances[edge.index] = candidateDistance
+          predecessors[edge.index] = next
         }
       }
     }
-    results.push(distances.slice(0, locations.length))
+    results.push(locations.map((_, target) => {
+      if (!Number.isFinite(distances[target])) return null
+      const waypoints: Point2D[] = []
+      for (let index = target; index !== -1; index = predecessors[index]) {
+        waypoints.push({ ...points[index] })
+        if (index === source) break
+      }
+      return { distanceMeters: distances[target], waypoints: waypoints.reverse() }
+    }))
   }
   return results
 }
@@ -1485,15 +1497,16 @@ function buildRouteMetricData(
     for (let fromIndex = 0; fromIndex < regionLocations.length; fromIndex += 1) {
       for (let toIndex = 0; toIndex < regionLocations.length; toIndex += 1) {
         if (fromIndex === toIndex) continue
-        const distanceMeters = distances[fromIndex][toIndex]
-        if (!Number.isFinite(distanceMeters)) {
+        const route = distances[fromIndex][toIndex]
+        if (!route) {
           status = 'incomplete'
           continue
         }
         travel.push({
           fromLocationId: regionLocations[fromIndex].id,
           toLocationId: regionLocations[toIndex].id,
-          distanceMeters,
+          distanceMeters: route.distanceMeters,
+          waypoints: route.waypoints,
         })
       }
     }
@@ -1576,7 +1589,10 @@ function mintValidatedNavigationArtifact(
         position: Object.freeze({ ...location.position }),
       }),
     )),
-    routeTravel: Object.freeze(routeMetrics.travel.map((route) => Object.freeze(route))),
+    routeTravel: Object.freeze(routeMetrics.travel.map((route) => Object.freeze({
+      ...route,
+      waypoints: Object.freeze(route.waypoints.map((point) => Object.freeze({ ...point }))),
+    }))),
     routePassages: Object.freeze(routeMetrics.passages.map((passage) => Object.freeze(passage))),
   })
   validatedNavigationArtifacts.add(artifact)

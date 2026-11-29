@@ -107,6 +107,10 @@ The optimization pipeline SHALL analyze a candidate wall addition or removal usi
 - **WHEN** a physical wall is added or removed
 - **THEN** both geometry states SHALL be validated against their matching intended topology and the specified passage SHALL change as configured
 
+#### Scenario: A modification affects more than its intended passage
+- **WHEN** a single-wall change alters unrelated meaningful physical connectivity
+- **THEN** the modification SHALL be rejected even if only one wall entity was added or removed
+
 ### Requirement: Physical door modification candidates
 An existing portal MAY become permanently inaccessible or dependency-gated. A new door SHALL be placed on an authoritative validated physical passage. Dependencies SHALL reference configured objectives.
 
@@ -168,9 +172,9 @@ The application SHALL report screened, scope/provenance-verified, and selected c
 ### Requirement: Effort candidate budgets
 Fast SHALL target 10 candidates, Balanced SHALL target 50, and Thorough SHALL target 200 initially.
 
-#### Scenario: A benchmark changes the budget
-- **WHEN** implementation benchmarking adjusts provisional budgets
-- **THEN** the effective budgets SHALL be documented and SHALL still apply deterministically
+#### Scenario: Benchmarking identifies excessive cost
+- **WHEN** a supported budget cannot complete within available technical resources
+- **THEN** the search SHALL report an explicit incomplete or resource-limited outcome without silently reducing the configured budget
 
 ### Requirement: Candidate selection and metadata
 Only fully verified candidates SHALL be selected, and selected metadata SHALL identify the candidate and algorithm configuration.

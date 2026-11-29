@@ -111,6 +111,14 @@ A designated toggle wall SHALL be physically valid, completely block a traversab
 - **WHEN** a wall is designated for wall-removal mode
 - **THEN** the wall-present unsolvable state and wall-removed solvable state SHALL be formally verified
 
+#### Scenario: A wall modifies unrelated passages
+- **WHEN** removing or adding the designated physical wall changes unrelated meaningful physical adjacency
+- **THEN** the toggle pair SHALL be rejected even if the geometry difference contains only one wall entity
+
+#### Scenario: A removal toggle is ranked and published
+- **WHEN** a valid wall-present unsolvable baseline and wall-removed solvable state form a matching-provenance pair
+- **THEN** ranking SHALL use complete eligible wall-removed difficulty evidence, while publication SHALL identify the baseline as unsolvable and SHALL NOT mark it fully verified as solvable
+
 ### Requirement: Door accessibility types
 Doors SHALL distinguish ordinary, secret, permanently inaccessible, and subgoal-dependent accessibility.
 

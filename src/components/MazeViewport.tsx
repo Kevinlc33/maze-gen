@@ -1,0 +1,164 @@
+import { useId, useState } from 'react'
+import type { MazeGeometry, StraightWall } from '../core/geometry/models'
+import { buildSvgScene } from '../core/geometry/svgScene'
+import type { CompletionRouteResult } from '../core/verification/verifiedCompletionRoute'
+
+interface MazeViewportProps {
+  geometry: MazeGeometry
+  objectives?: readonly { id: string; required: boolean; position: { x: number; y: number } }[]
+  designatedWall?: StraightWall | null
+  completionRoute?: CompletionRouteResult | null
+  candidateOverlays?: readonly { id: string; geometry: MazeGeometry }[]
+}
+
+export function MazeViewport({
+  geometry, objectives = [], designatedWall = null, completionRoute = null, candidateOverlays = [],
+}: MazeViewportProps) {
+  const scene = buildSvgScene(geometry)
+  const patternId = useId()
+  const [zoom, setZoom] = useState(1)
+  const [pan, setPan] = useState({ x: 0, y: 0 })
+  const [grid, setGrid] = useState(false)
+  const [scale, setScale] = useState(false)
+  const [dimensions, setDimensions] = useState(false)
+  const [entranceExit, setEntranceExit] = useState(true)
+  const [chambers, setChambers] = useState(true)
+  const [objectiveMarkers, setObjectiveMarkers] = useState(true)
+  const [secretDoors, setSecretDoors] = useState(false)
+  const [restrictedDoors, setRestrictedDoors] = useState(false)
+  const [showDesignatedWall, setShowDesignatedWall] = useState(false)
+  const [showRoute, setShowRoute] = useState(false)
+  const [showCandidates, setShowCandidates] = useState(false)
+  const [candidateIndex, setCandidateIndex] = useState(0)
+  const width = scene.widthMeters / zoom
+  const depth = scene.depthMeters / zoom
+  const x = (scene.widthMeters - width) / 2 + pan.x
+  const y = (scene.depthMeters - depth) / 2 + pan.y
+  const markerSize = Math.min(scene.widthMeters, scene.depthMeters) / 80
+  const scaleLength = 10 ** Math.floor(Math.log10(width / 4))
+  const designatedScene = designatedWall
+    ? buildSvgScene({ ...geometry, walls: [designatedWall] }).walls[0]
+    : null
+  const candidateGeometry = candidateOverlays[candidateIndex]?.geometry
+  const candidateScene = candidateGeometry ? buildSvgScene(candidateGeometry) : null
+  const addedWalls = candidateScene?.walls.filter((wall) =>
+    !scene.walls.some(({ id }) => id === wall.id),
+  ) ?? []
+  const removedWalls = candidateScene ? scene.walls.filter((wall) =>
+    !candidateScene.walls.some(({ id }) => id === wall.id),
+  ) : []
+  const changedPortals = candidateScene?.portals.filter((portal) => {
+    const original = geometry.portals.find(({ id }) => id === portal.id)
+    const modified = candidateGeometry?.portals.find(({ id }) => id === portal.id)
+    return JSON.stringify(original) !== JSON.stringify(modified)
+  }) ?? []
+
+  const fit = () => {
+    setZoom(1)
+    setPan({ x: 0, y: 0 })
+  }
+
+  return (
+    <>
+      <div className="viewport-toolbar" aria-label="Viewport controls">
+        <button type="button" onClick={fit}>Fit</button>
+        <button type="button" onClick={() => setZoom((value) => Math.min(16, value * 1.25))}>Zoom in</button>
+        <button type="button" onClick={() => setZoom((value) => Math.max(1, value / 1.25))}>Zoom out</button>
+        <button type="button" onClick={() => setPan((value) => ({ ...value, x: value.x - width / 10 }))}>Pan left</button>
+        <button type="button" onClick={() => setPan((value) => ({ ...value, x: value.x + width / 10 }))}>Pan right</button>
+        <button type="button" onClick={() => setPan((value) => ({ ...value, y: value.y - depth / 10 }))}>Pan up</button>
+        <button type="button" onClick={() => setPan((value) => ({ ...value, y: value.y + depth / 10 }))}>Pan down</button>
+        <label><input type="checkbox" checked={grid} onChange={(event) => setGrid(event.currentTarget.checked)} /> Grid</label>
+        <label><input type="checkbox" checked={scale} onChange={(event) => setScale(event.currentTarget.checked)} /> Scale</label>
+        <label><input type="checkbox" checked={dimensions} onChange={(event) => setDimensions(event.currentTarget.checked)} /> Dimensions</label>
+        <label><input type="checkbox" checked={entranceExit} onChange={(event) => setEntranceExit(event.currentTarget.checked)} /> Entrance and exit</label>
+        <label><input type="checkbox" checked={chambers} onChange={(event) => setChambers(event.currentTarget.checked)} /> Chambers</label>
+        <label><input type="checkbox" checked={objectiveMarkers} onChange={(event) => setObjectiveMarkers(event.currentTarget.checked)} /> Objectives</label>
+        <label><input type="checkbox" checked={secretDoors} onChange={(event) => setSecretDoors(event.currentTarget.checked)} /> Secret doors</label>
+        <label><input type="checkbox" checked={restrictedDoors} onChange={(event) => setRestrictedDoors(event.currentTarget.checked)} /> Restricted doors</label>
+        <label><input type="checkbox" checked={showDesignatedWall} disabled={!designatedWall} onChange={(event) => setShowDesignatedWall(event.currentTarget.checked)} /> Designated wall</label>
+        <label><input type="checkbox" checked={showRoute} disabled={completionRoute?.status !== 'complete'} onChange={(event) => setShowRoute(event.currentTarget.checked)} /> Completion route</label>
+        <label><input type="checkbox" checked={showCandidates} disabled={candidateOverlays.length === 0} onChange={(event) => setShowCandidates(event.currentTarget.checked)} /> Difficulty candidates</label>
+        {candidateOverlays.length > 0 && (
+          <label>
+            Candidate overlay
+            <select aria-label="Candidate overlay" value={candidateIndex} onChange={(event) => setCandidateIndex(Number(event.currentTarget.value))}>
+              {candidateOverlays.map((candidate, index) => <option key={candidate.id} value={index}>{candidate.id}</option>)}
+            </select>
+          </label>
+        )}
+      </div>
+      <svg
+        role="img"
+        aria-label="Read-only maze viewport"
+        viewBox={`${x} ${y} ${width} ${depth}`}
+        preserveAspectRatio="xMidYMid meet"
+      >
+        {grid && (
+          <>
+            <defs>
+              <pattern id={patternId} width="1" height="1" patternUnits="userSpaceOnUse">
+                <path d="M 1 0 L 0 0 0 1" fill="none" stroke="#d5d9e2" strokeWidth="0.03" />
+              </pattern>
+            </defs>
+            <rect role="img" aria-label="Grid overlay" x="0" y="0" width={scene.widthMeters} height={scene.depthMeters} fill={`url(#${patternId})`} />
+          </>
+        )}
+        {chambers && scene.chambers.map((chamber) => (
+          <polygon key={chamber.id} points={chamber.points.map(({ x: px, y: py }) => `${px},${py}`).join(' ')} fill="#e2ecff" stroke="none" />
+        ))}
+        {scene.walls.map((wall) => wall.kind === 'line'
+          ? <line key={wall.id} data-testid={`wall-${wall.id}`} x1={wall.x1} y1={wall.y1} x2={wall.x2} y2={wall.y2} stroke="#171a21" strokeWidth={wall.width} strokeLinecap="square" />
+          : <path key={wall.id} data-testid={`wall-${wall.id}`} d={wall.d} fill="none" stroke="#171a21" strokeWidth={wall.width} />)}
+        {scene.portals.map((portal) => (
+          <circle key={portal.id} cx={portal.position.x} cy={portal.position.y} r={markerSize * (
+            (portal.type === 'secret' && secretDoors)
+            || ((portal.type === 'permanently-inaccessible' || portal.type === 'subgoal-dependent') && restrictedDoors)
+              ? 2 : 1
+          )} fill="#7b3fa0"><title>{portal.type} door</title></circle>
+        ))}
+        {entranceExit && <>
+          <circle cx={scene.entrance.position.x} cy={scene.entrance.position.y} r={markerSize} fill="#137333"><title>Entrance</title></circle>
+          <circle cx={scene.exit.position.x} cy={scene.exit.position.y} r={markerSize} fill="#a4262c"><title>Exit</title></circle>
+        </>}
+        {objectiveMarkers && objectives.map((objective) => (
+          <circle key={objective.id} cx={objective.position.x} cy={objective.position.y} r={markerSize * 1.5} fill={objective.required ? '#005ea8' : '#654300'}>
+            <title>{objective.required ? 'Required' : 'Optional'} objective: {objective.id}</title>
+          </circle>
+        ))}
+        {showDesignatedWall && designatedScene && (
+          <g role="group" aria-label="Designated wall overlay">
+            {designatedScene.kind === 'line'
+              ? <line x1={designatedScene.x1} y1={designatedScene.y1} x2={designatedScene.x2} y2={designatedScene.y2} stroke="#b10e1e" strokeWidth={designatedScene.width} strokeLinecap="square" />
+              : <path d={designatedScene.d} fill="none" stroke="#b10e1e" strokeWidth={designatedScene.width} />}
+          </g>
+        )}
+        {showRoute && completionRoute?.status === 'complete' && (
+          <g role="group" aria-label="Verified completion route">
+            {completionRoute.steps.map((step, index) => step.kind === 'objective-action'
+              ? <circle key={index} cx={step.position.x} cy={step.position.y} r={markerSize} fill="#005ea8"><title>Complete objective: {step.objectiveId}</title></circle>
+              : <polyline key={index} points={step.waypoints.map(({ x: px, y: py }) => `${px},${py}`).join(' ')} fill="none" stroke="#005ea8" strokeWidth={markerSize / 3} />)}
+          </g>
+        )}
+        {showCandidates && candidateScene && (
+          <g role="group" aria-label="Difficulty candidate overlay">
+            {addedWalls.map((wall) => wall.kind === 'line'
+              ? <line key={wall.id} x1={wall.x1} y1={wall.y1} x2={wall.x2} y2={wall.y2} stroke="#b10e1e" strokeWidth={wall.width} strokeLinecap="square"><title>Added wall: {wall.id}</title></line>
+              : <path key={wall.id} d={wall.d} fill="none" stroke="#b10e1e" strokeWidth={wall.width}><title>Added wall: {wall.id}</title></path>)}
+            {removedWalls.map((wall) => wall.kind === 'line'
+              ? <line key={wall.id} x1={wall.x1} y1={wall.y1} x2={wall.x2} y2={wall.y2} stroke="#b10e1e" strokeWidth={wall.width} strokeLinecap="square" strokeDasharray={`${wall.width * 2} ${wall.width}`}><title>Removed wall: {wall.id}</title></line>
+              : <path key={wall.id} d={wall.d} fill="none" stroke="#b10e1e" strokeWidth={wall.width} strokeDasharray={`${wall.width * 2} ${wall.width}`}><title>Removed wall: {wall.id}</title></path>)}
+            {changedPortals.map((portal) => <circle key={portal.id} cx={portal.position.x} cy={portal.position.y} r={markerSize * 2} fill="#b10e1e"><title>Candidate {portal.type} door: {portal.id}</title></circle>)}
+          </g>
+        )}
+        {scale && (
+          <g role="group" aria-label="Scale indicator">
+            <line x1={x + width * 0.05} y1={y + depth * 0.9} x2={x + width * 0.05 + scaleLength} y2={y + depth * 0.9} stroke="#171a21" strokeWidth={depth / 150} />
+            <text x={x + width * 0.05} y={y + depth * 0.87} fontSize={depth / 30} fill="#171a21">{scaleLength} m</text>
+          </g>
+        )}
+      </svg>
+      {dimensions && <p aria-label="Dimension annotations">Dimensions: {scene.widthMeters} m × {scene.depthMeters} m</p>}
+    </>
+  )
+}

@@ -57,11 +57,16 @@ export interface VerificationOptions {
   isCancelled?: () => boolean
 }
 
+export type VerifiedRouteStep =
+  | { kind: 'movement'; connectionId: string; fromRegionId: string; toRegionId: string }
+  | { kind: 'objective-action'; objectiveId: string; regionId: string }
+
 type SolvabilityOutcome =
   | {
     status: 'solvable'
     regionPath: string[]
     completedObjectiveIds: string[]
+    routeSteps: VerifiedRouteStep[]
     exploredStates: number
   }
   | { status: 'unsolvable'; exploredStates: number }
@@ -85,6 +90,7 @@ interface SearchNode {
   regionId: string
   state: ProgressionState
   previousKey: string | null
+  step: VerifiedRouteStep | null
 }
 
 function invalidGeometry(reason: string): SolvabilityOutcome {
@@ -210,6 +216,7 @@ function verificationProvenance(
         travel.fromLocationId,
         travel.toLocationId,
         travel.distanceMeters,
+        travel.waypoints.map(({ x, y }) => [x, y]),
       ])
       .sort((left, right) =>
         compareStrings(String(left[0]), String(right[0]))
@@ -433,6 +440,16 @@ function regionPath(nodes: ReadonlyMap<string, SearchNode>, key: string): string
   return path.reverse()
 }
 
+function routeSteps(nodes: ReadonlyMap<string, SearchNode>, key: string): VerifiedRouteStep[] {
+  const steps: VerifiedRouteStep[] = []
+  let current = nodes.get(key)
+  while (current) {
+    if (current.step) steps.push(current.step)
+    current = current.previousKey ? nodes.get(current.previousKey) : undefined
+  }
+  return steps.reverse()
+}
+
 function validateAnchorProvenance(
   navigation: ValidatedNavigationArtifact,
   progression: ProgressionVerificationConfig,
@@ -608,6 +625,7 @@ function verifyValidatedGraph(
     regionId: graph.entranceRegionId!,
     state: initialState,
     previousKey: null,
+    step: null,
   }
   const nodes = new Map([[initialKey, initialNode]])
   const queue = [initialNode]
@@ -632,6 +650,7 @@ function verifyValidatedGraph(
         status: 'solvable',
         regionPath: regionPath(nodes, node.key),
         completedObjectiveIds,
+        routeSteps: routeSteps(nodes, node.key),
         exploredStates,
       }
     }
@@ -661,6 +680,12 @@ function verifyValidatedGraph(
         regionId: neighborRegionId,
         state: node.state,
         previousKey: node.key,
+        step: {
+          kind: 'movement',
+          connectionId: connection.id,
+          fromRegionId: node.regionId,
+          toRegionId: neighborRegionId,
+        },
       }
       nodes.set(key, nextNode)
       queue.push(nextNode)
@@ -680,6 +705,7 @@ function verifyValidatedGraph(
         regionId: node.regionId,
         state: nextState,
         previousKey: node.key,
+        step: { kind: 'objective-action', objectiveId, regionId: node.regionId },
       }
       nodes.set(key, nextNode)
       queue.push(nextNode)

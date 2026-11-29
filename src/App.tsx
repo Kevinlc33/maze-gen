@@ -1,5 +1,7 @@
 import './App.css'
 import { GenerationProgress } from './components/GenerationProgress'
+import { DifficultyScorePanel, SubmittedDifficultySummary } from './components/DifficultyScorePanel'
+import { MazeViewport } from './components/MazeViewport'
 import { createBrowserCandidateWorker } from './core/generation/browserCandidateWorker'
 import { createCandidatePipeline } from './core/generation/candidatePipeline'
 import { useConfigurationStore } from './core/config/configurationStore'
@@ -61,13 +63,17 @@ function App() {
   const {
     jobStatus,
     renderedDesignId,
+    renderedCandidate,
     feedback,
     progress,
-    reportSuccess,
     reportFailure,
   } = useApplicationStore()
   const pending = useConfigurationStore((state) => state.pending)
   const setPending = useConfigurationStore((state) => state.setPending)
+  const wallPlacementPreference = useConfigurationStore((state) => state.wallPlacementPreference)
+  const setWallPlacementPreference = useConfigurationStore((state) => state.setWallPlacementPreference)
+  const difficultyWeights = useConfigurationStore((state) => state.difficultyWeights)
+  const setDifficultyWeights = useConfigurationStore((state) => state.setDifficultyWeights)
   const progressionInput = useConfigurationStore((state) => state.progressionInput)
   const setProgressionInput = useConfigurationStore((state) => state.setProgressionInput)
   const progressionIssues = progressionInput.status === 'invalid'
@@ -76,6 +82,11 @@ function App() {
       ? validateProgressionConfiguration(progressionInput.configuration)
       : []
   const hasRenderedDesign = renderedDesignId !== null
+  const candidateOverlays = renderedCandidate?.modificationCandidates.entries.flatMap((entry, index) =>
+    entry.impact.status === 'complete' && entry.impact.modified.physicalValidation.status === 'valid'
+      ? [{ id: `${index + 1}: ${entry.modification.kind} ${entry.modification.action}`, geometry: entry.impact.candidateOverlay.geometry }]
+      : [],
+  ) ?? []
 
   return (
     <main className="app-shell">
@@ -96,10 +107,10 @@ function App() {
           </button>
           <button type="button" disabled={!hasRenderedDesign} onClick={() => reportFailure('PNG export unavailable until rendering is implemented')}>Export PNG</button>
           <button type="button" disabled={!hasRenderedDesign} onClick={() => reportFailure('SVG export unavailable until rendering is implemented')}>Export SVG</button>
-          <button type="button" onClick={() => reportSuccess('Project save requested')}>Save Project</button>
-          <button type="button" onClick={() => reportSuccess('Project load requested')}>Load Project</button>
-          <button type="button" disabled={!hasRenderedDesign} onClick={() => reportSuccess('Share link copied')}>Copy Share Link</button>
-          <button type="button" disabled={!hasRenderedDesign} onClick={() => reportSuccess('Share text copied')}>Copy Share Text</button>
+          <button type="button" disabled title="Not yet available">Save Project</button>
+          <button type="button" disabled title="Not yet available">Load Project</button>
+          <button type="button" disabled title="Not yet available">Copy Share Link</button>
+          <button type="button" disabled title="Not yet available">Copy Share Text</button>
         </div>
       </header>
 
@@ -162,6 +173,35 @@ function App() {
         </fieldset>
         <fieldset>
           <legend>Progression</legend>
+          <label>
+            Solvability mode
+            <select
+              aria-label="Solvability mode"
+              value={pending.solvabilityMode}
+              onChange={(event) => setPending({
+                solvabilityMode: event.currentTarget.value as typeof pending.solvabilityMode,
+              })}
+            >
+              <option value="standard-solvable">Standard solvable</option>
+              <option value="single-wall-addition">Single-wall addition</option>
+              <option value="single-wall-removal">Single-wall removal</option>
+            </select>
+          </label>
+          <label>
+            Designated-wall placement
+            <select
+              aria-label="Designated-wall placement"
+              value={wallPlacementPreference}
+              onChange={(event) => setWallPlacementPreference(
+                event.currentTarget.value as typeof wallPlacementPreference,
+              )}
+            >
+              <option value="automatic">Automatic</option>
+              <option value="early">Early</option>
+              <option value="middle">Middle</option>
+              <option value="late">Late</option>
+            </select>
+          </label>
           {progressionInput.status === 'absent' ? (
             <button
               type="button"
@@ -228,23 +268,80 @@ function App() {
             </select>
           </label>
         </fieldset>
+        <fieldset>
+          <legend>Generation</legend>
+          <label>
+            Generation strategy
+            <select
+              value={pending.strategy}
+              onChange={(event) => setPending({
+                strategy: event.currentTarget.value as typeof pending.strategy,
+              })}
+            >
+              <option value="generate-once">Generate Once</option>
+              <option value="optimize-preferences">Optimize for Preferences</option>
+            </select>
+          </label>
+          <label>
+            Optimization effort
+            <select
+              value={pending.effort}
+              onChange={(event) => setPending({
+                effort: event.currentTarget.value as typeof pending.effort,
+              })}
+            >
+              <option value="fast">Fast</option>
+              <option value="balanced">Balanced</option>
+              <option value="thorough">Thorough</option>
+            </select>
+          </label>
+        </fieldset>
+        <DifficultyScorePanel
+          rawMetrics={null}
+          weights={difficultyWeights}
+          onWeightsChange={setDifficultyWeights}
+        />
       </aside>
 
       <section className="viewport-panel" aria-label="Maze viewport">
-        <div className="viewport-toolbar" aria-label="Viewport controls">
-          <button type="button" disabled>Fit</button>
-          <button type="button" disabled>Zoom in</button>
-          <button type="button" disabled>Zoom out</button>
-        </div>
         <div className="viewport-empty">
           <p className="job-status" role="status">Status: {feedback}</p>
           {progress && <GenerationProgress progress={progress} />}
-          <svg viewBox="0 0 800 500" role="img" aria-label="Read-only maze viewport">
-            <rect x="1" y="1" width="798" height="498" rx="8" fill="none" stroke="currentColor" />
-            <text x="400" y="250" textAnchor="middle" fill="currentColor">
-              {renderedDesignId ? `Rendered maze: ${renderedDesignId}` : 'No rendered maze'}
-            </text>
-          </svg>
+          {renderedCandidate ? (
+            <>
+              <p>Rendered maze: {renderedCandidate.metadata.id}</p>
+              <p>
+                Verification: {renderedCandidate.metadata.verificationStatus} ({renderedCandidate.metadata.verificationScope})
+              </p>
+              {renderedCandidate.togglePair && (
+                <p>Toggle pair verified: wall present unsolvable; wall removed solvable.</p>
+              )}
+              {renderedCandidate.difficulty && (
+                <SubmittedDifficultySummary
+                  result={renderedCandidate.difficulty.score}
+                  scope={renderedCandidate.difficulty.scope}
+                />
+              )}
+              {renderedCandidate.completionRoute?.status === 'unavailable' && (
+                <p>Completion route unavailable: {renderedCandidate.completionRoute.reason}.</p>
+              )}
+              {renderedCandidate.modificationCandidates.status !== 'complete' && (
+                <p>Candidate analysis {renderedCandidate.modificationCandidates.status}: {renderedCandidate.modificationCandidates.reason}.</p>
+              )}
+              <MazeViewport
+                key={renderedCandidate.metadata.id}
+                geometry={renderedCandidate.geometry}
+                objectives={renderedCandidate.objectiveLocations}
+                designatedWall={renderedCandidate.togglePair?.wall}
+                completionRoute={renderedCandidate.completionRoute}
+                candidateOverlays={candidateOverlays}
+              />
+            </>
+          ) : (
+            <svg viewBox="0 0 800 500" role="img" aria-label="Read-only maze viewport">
+              <text x="400" y="250" textAnchor="middle" fill="currentColor">No rendered maze</text>
+            </svg>
+          )}
         </div>
       </section>
     </main>

@@ -58,7 +58,8 @@ button:disabled {
 
 button:focus-visible,
 input:focus-visible,
-select:focus-visible {
+select:focus-visible,
+textarea:focus-visible {
   outline: 3px solid #5b7cff;
   outline-offset: 2px;
 }
@@ -121,7 +122,7 @@ select:focus-visible {
   border: 1px solid #dde1ea;
   border-radius: 10px;
   background: #fff;
-  color: #8790a1;
+  color: #343b4a;
 }
 
 .viewport-empty svg {

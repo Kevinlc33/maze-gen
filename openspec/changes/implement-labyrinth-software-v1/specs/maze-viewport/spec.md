@@ -56,6 +56,14 @@ The SVG viewport SHALL display wall thickness, straight and curved walls, chambe
 - **WHEN** a selected candidate is rendered
 - **THEN** the viewport SHALL preserve physical proportions and SHALL prevent direct geometry editing
 
+#### Scenario: Physical perimeter or chamber is displayed
+- **WHEN** the viewport displays an orthogonal maze
+- **THEN** its walls and chambers SHALL come from authoritative constructed geometry rather than a fabricated border or decorative room outline
+
+#### Scenario: Straight wall endpoints are rendered
+- **WHEN** physical straight-wall footprints extend by half the wall thickness beyond each centerline endpoint
+- **THEN** the viewport and physical wall overlays SHALL render matching square end caps
+
 ### Requirement: Scale and annotation presentation
 The viewport SHALL support grid visibility, scale indicators, and dimension annotations.
 

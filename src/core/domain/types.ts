@@ -165,6 +165,7 @@ export interface MazeConfig {
   units: UnitSystem
   topology: TopologyMode
   geometry: GeometryMode
+  solvabilityMode: SolvabilityMode
   wallThicknessMeters: number
   minimumPassageWidthMeters: number
   constructionIncrementMeters: number | null

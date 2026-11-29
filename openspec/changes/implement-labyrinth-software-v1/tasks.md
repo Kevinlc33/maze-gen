@@ -57,11 +57,14 @@
 - [x] 6.5 Implement wall and door candidate impact analysis by mutating physical geometry, reconstructing validated navigation, and verifying both states; calculate impact from verified legal routes and physical distances, not caller-supplied routes or region-count proxies, and verify overlay tests pass.
 - [x] 6.6 Implement achieved structural-complexity metrics and cache compatibility keys; verify tests keep targets separate from achieved values and weighted difficulty, and reject stale cache entries.
 - [x] 6.7 Add candidate-status reporting for screened, scope/provenance-verified, selected, no-qualifying-candidate, exhausted, failed, incomplete, and cancelled cases; verify UI and worker tests distinguish candidate rejection from optimization-search completion.
+- [ ] 6.13 Wire solvability mode and designated-wall preference into configuration, immutable snapshots, candidate identity, and production generation; deterministically select a physically valid wall and formally verify both states, including explicit no-match and incomplete outcomes, with production-path regression tests.
+- [ ] 6.14 Produce bounded, deterministic wall and door modification-impact candidates from validated production designs and publish their provenance and informational overlays without changing the baseline; test both-state verification, unavailable results, and scheduling independence.
+- [ ] 6.15 Bind verified completion-route geometry and objective mappings to selected-candidate provenance and publish them without changing conclusive solvability when route geometry is unavailable; test clearance-aware waypoints, objective actions, repeat traversals, and resource exhaustion through production.
 
 ## 7. Read-Only Viewport and Overlays
 
-- [ ] 7.1 Implement authoritative geometry-to-SVG scene construction for straight walls and circular arcs; verify reference scene snapshots and physical proportions pass.
-- [ ] 7.2 Implement zoom, pan, fit-to-view, grid, scale, and dimension controls; verify component tests prevent geometry mutation.
+- [x] 7.1 Implement authoritative geometry-to-SVG scene construction for straight walls and circular arcs; verify reference scene snapshots and physical proportions pass.
+- [x] 7.2 Implement zoom, pan, fit-to-view, grid, scale, and dimension controls; verify component tests prevent geometry mutation.
 - [ ] 7.3 Implement entrance, exit, chamber, objective, secret-door, restricted-door, designated-wall, completion-route, and candidate overlays; verify toggles affect presentation only.
 - [ ] 7.4 Add verified-status and resource/error presentation in the viewport shell; verify accessibility and error-state component tests pass.
 - [ ] 7.5 Audit applicable controls for WCAG 2.2 AA keyboard, focus, and status semantics; verify automated accessibility checks and manual keyboard smoke tests pass.
@@ -91,6 +94,19 @@
 - [ ] 10.6 Add independent reference mazes and sharing reconstruction tests across compatible and unsupported generator versions; verify identical geometry and explicit incompatibility behavior.
 - [ ] 10.7 Add the complete unit, property, adversarial, independent-reference, sharing, integration, and end-to-end test matrix; verify every PRD test category has executable coverage or an explicit V1 limitation.
 
+## 11. Orthogonal Geometry Remediation (Architecture Section 25)
+
+- [x] 11.1 Reconcile the approved geometry architecture with existing OpenSpec contracts and preserve historical task IDs; validate the updated change strictly.
+- [ ] 11.2 Establish independently specified failing corridor, enclosure, chamber, sizing and connectivity fixtures and reproducible production-viewport configurations; record practical baseline measurements.
+- [ ] 11.3 Implement deterministic physical allocation and sizing with explicit perimeter, construction increments, active-node target accounting and nonoverlapping multi-cell chamber reservations; prove complete default feasibility or report its concrete conflicting constraints.
+- [ ] 11.4 Construct continuous corridors, genuine chamber boundaries and intentional entrance and exit openings; independently measure widths, usable areas, wall extents, turns, junctions and residual-space isolation.
+- [ ] 11.5 Reconstruct and validate authoritative physical navigation, perimeter enclosure, passage correspondence and physical routes against the revised geometry; reject shortcuts and preserve harmless subdivision equivalence.
+- [ ] 11.6 Adapt production anchor, progression, portal, designated-wall and modification paths to physical interfaces; independently validate each modified state, local connectivity and matching provenance.
+- [ ] 11.7 Adapt validated corridor grouping, physical difficulty and structural evidence, candidate identity, caching, scheduling, publication and viewport overlays; preserve ranking eligibility and deterministic worker-order-independent selection.
+- [ ] 11.8 Version every affected algorithm and document seed, candidate identity and persisted-geometry compatibility implications without changing unrelated versions.
+- [ ] 11.9 Run targeted, full behavioral, coverage, build, lint, strict OpenSpec, production integration, browser and diff checks; benchmark representative and resource-bound configurations and report failures and coverage delta accurately.
+- [ ] 11.10 Provide reproducible representative production designs and stop for live orthogonal geometry acceptance; do not resume unrelated Section 7 work or Sections 8–9 before acceptance.
+
 ## Dependency Graph and Review Gates
 
 - Task 1.7 is independent of task 6.1 and MUST be complete before Save/Load/Share integration tasks 8.1, 8.5, and 10.3.
@@ -99,9 +115,11 @@
 - Task 6.9 depends on 6.8 so provenance describes the explicit objective-action state model.
 - Task 6.11 defines and validates the complete immutable progression configuration and MUST precede task 6.12, task 6.3, persistence tasks 8.1 and 8.3, and production-path integration task 10.2.
 - Task 6.12 extends the already accepted task 6.9 provenance contract with stable anchor identities and validated candidate mappings; it does not reopen or change the accepted finite-state verifier algorithm. Task 6.3 and task 10.2 depend on 6.12.
-- Task 6.10 is blocked until the product owner approves both the structural-target representation and deterministic sizing policy. The interim 4×4 grid is not an acceptance criterion.
+- Historical task 6.10 used the previously approved structural-target and sizing policy; remediation Section 11 supersedes its 16-node, single-cell-chamber assumptions without erasing its completion history.
 - Tasks 6.3–6.7 are gated on tasks 6.8, 6.9, 6.10, 6.11, and 6.12. Task 6.3 also depends on 6.1 and 6.2; task 6.4 depends on 6.3; task 6.5 and 6.7 depend on 6.4 and 6.9; task 6.6 depends on 6.10.
 - Tasks 8.1 and 8.3 depend on 6.11 so persisted and shared payloads preserve the approved progression schema. Task 10.2 is the production-path integration gate: isolated unit tests do not satisfy progression-scope, anchor provenance, scheduler, or result-publication acceptance criteria.
+- Remediation 11.2 follows 11.1; 11.3 follows 11.2; 11.4 follows 11.3; 11.5 follows 11.4; 11.6 and 11.7 follow 11.5; 11.8 covers all changed algorithms before production evidence is accepted; 11.9 requires the applicable production integrations and versioning; 11.10 follows 11.9 and is a product-owner live acceptance gate. Earlier checked tasks retain their historical completion status but do not substitute for these revised acceptance criteria.
+- Unrelated remaining Section 7 tasks and Sections 8–9 remain blocked until the live orthogonal acceptance gate is reviewed.
 
 ## Workflow follow-up
 

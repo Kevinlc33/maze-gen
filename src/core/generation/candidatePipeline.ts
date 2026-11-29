@@ -24,6 +24,7 @@ import { analyzeDifficultyMetrics } from '../optimization/difficultyMetrics'
 import {
   compareDifficultyRankEntries,
   scoreDifficulty,
+  type DifficultyScoreResult,
 } from '../optimization/difficultyScoring'
 import { buildValidatedDifficultyEvidence } from '../optimization/validatedDifficultyEvidence'
 import {
@@ -44,14 +45,32 @@ import {
   type CandidateBuildResult,
 } from './candidateWorker'
 import { CANDIDATE_GENERATOR_ALGORITHM_VERSION } from '../algorithmVersions'
+import { selectProductionWallToggle, type VerifiedTogglePair } from './productionWallToggle'
+import {
+  buildProductionModificationCandidates,
+  type ModificationCandidates,
+} from './productionModificationCandidates'
+import {
+  buildVerifiedCompletionRoute,
+  type CompletionRouteResult,
+} from '../verification/verifiedCompletionRoute'
 
 export interface VerifiedCandidate {
   metadata: CandidateMetadata
   geometry: MazeGeometry
   topology: IntendedTopology
   navigation: ValidatedNavigationArtifact
-  verification: Extract<SolvabilityResult, { status: 'solvable' }>
+  verification: Extract<SolvabilityResult, { status: 'solvable' | 'unsolvable' }>
   structuralComplexity: StructuralComplexityResult
+  togglePair: VerifiedTogglePair | null
+  difficulty: {
+    scope: 'selected' | 'wall-removed'
+    score: Extract<DifficultyScoreResult, { status: 'scored' }>
+  } | null
+  progression: ProgressionVerificationConfig | null
+  objectiveLocations: Array<{ id: string; required: boolean; position: { x: number; y: number } }>
+  completionRoute: CompletionRouteResult | null
+  modificationCandidates: ModificationCandidates
 }
 
 export type CandidatePipelineOutcome =
@@ -125,6 +144,7 @@ function snapshotConfiguration(snapshot: ConfigurationSnapshot): ConfigurationSn
   return Object.freeze({
     config: Object.freeze({ ...snapshot.config }),
     chambers: Object.freeze(snapshot.chambers.map((chamber) => Object.freeze({ ...chamber }))),
+    difficultyWeights: Object.freeze({ ...snapshot.difficultyWeights }),
     wallPlacementPreference: snapshot.wallPlacementPreference,
     progressionInput: cloneProgressionConfigurationInput(snapshot.progressionInput),
     editRevision: snapshot.editRevision,
@@ -136,6 +156,16 @@ function invalidConfigurationMessage(snapshot: ConfigurationSnapshot): string | 
     ...validateMazeConfig(snapshot.config),
     ...validateChambers(snapshot.chambers.map((chamber) => ({ ...chamber }))),
   ]
+  const weightValidation = scoreDifficulty({
+    distanceMeters: 0,
+    decisionComplexityBits: 0,
+    requiredBacktrackingMeters: 0,
+    misleadingBranches: 0,
+    progressionComplexity: 0,
+  }, snapshot.difficultyWeights)
+  if (weightValidation.status === 'invalid') {
+    issues.push({ field: 'difficulty-weights', message: `Invalid difficulty weights: ${weightValidation.reason}.` })
+  }
   if (snapshot.progressionInput.status === 'invalid') {
     issues.push({
       field: 'progression',
@@ -185,6 +215,18 @@ function invalidConfigurationMessage(snapshot: ConfigurationSnapshot): string | 
     issues.push({
       field: 'geometry',
       message: `The ${snapshot.config.geometry} geometry generator is not implemented.`,
+    })
+  }
+  if (!['standard-solvable', 'single-wall-addition', 'single-wall-removal'].includes(snapshot.config.solvabilityMode)) {
+    issues.push({
+      field: 'solvability-mode',
+      message: 'A supported solvability mode is required.',
+    })
+  }
+  if (snapshot.config.solvabilityMode !== 'standard-solvable' && snapshot.progressionInput.status === 'absent') {
+    issues.push({
+      field: 'progression',
+      message: 'Single-wall toggle modes require explicit progression configuration.',
     })
   }
   if (
@@ -456,11 +498,41 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
           reportStatus(run, 'scope-provenance-verified')
         }
 
-        const semanticBoundaryRegionIds = progression?.objectives.map(
+        let togglePair: VerifiedTogglePair | null = null
+        if (configuration.config.solvabilityMode !== 'standard-solvable') {
+          if (!progression) {
+            rejectionReasons.push(`Candidate ${index} has no progression for wall-toggle verification.`)
+            return
+          }
+          const toggle = selectProductionWallToggle(
+            geometry,
+            result.topology,
+            progression,
+            configuration.config,
+            configuration.wallPlacementPreference,
+            () => run.terminalReason === 'cancelled' || run.terminalReason === 'superseded',
+          )
+          if (toggle.status === 'incomplete') {
+            if (toggle.reason === 'resource-limit') {
+              resourceLimitMessage = 'Wall-toggle candidate analysis exhausted its resource limit.'
+            }
+            return
+          }
+          if (toggle.status === 'no-match') {
+            rejectionReasons.push(`Candidate ${index} has no qualifying designated wall.`)
+            return
+          }
+          togglePair = toggle.pair
+        }
+        const selectedState = configuration.config.solvabilityMode === 'single-wall-removal'
+          ? togglePair!.withWall
+          : null
+        const selectedNavigation = selectedState?.navigation ?? physical.validatedNavigation
+        const semanticBoundaryRegionIds = [...new Set(progression?.objectives.map(
           ({ regionId }) => regionId,
-        ) ?? []
+        ) ?? [])]
         const cacheKey = createStructuralComplexityCacheKey(
-          physical.validatedNavigation,
+          selectedNavigation,
           semanticBoundaryRegionIds,
         )
         const cachedStructuralMetrics = cacheKey
@@ -468,31 +540,47 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
           : undefined
         const structuralComplexity: StructuralComplexityResult = cachedStructuralMetrics
           ? { status: 'complete', metrics: cachedStructuralMetrics }
-          : analyzeStructuralComplexity(
-              physical.validatedNavigation,
-              semanticBoundaryRegionIds,
-            )
+          : analyzeStructuralComplexity(selectedNavigation, semanticBoundaryRegionIds)
         if (cacheKey) structuralComplexityCache.set(cacheKey, structuralComplexity)
-
+        const publishedVerification = selectedState?.verification ?? verification
+        if (publishedVerification.status !== 'solvable' && publishedVerification.status !== 'unsolvable') {
+          rejectionReasons.push(`Candidate ${index} has no conclusive published-state verification.`)
+          return
+        }
         const candidate: VerifiedCandidate = {
           metadata: {
             id: geometry.levelId,
             algorithmVersion: result.algorithmVersion,
             seed: result.seed,
-            verificationStatus: 'solvable',
-            verificationScope: verification.scope,
-            verificationProvenance: verification.provenance,
-            fullyVerified: verification.provenance !== null
+            verificationStatus: publishedVerification.status,
+            verificationScope: publishedVerification.scope,
+            verificationProvenance: publishedVerification.provenance,
+            fullyVerified: publishedVerification.provenance !== null
               && isFullProgressionRankingEligible(
-                verification,
-                verification.provenance,
+                publishedVerification,
+                publishedVerification.provenance,
               ),
           },
-          geometry,
-          topology: result.topology,
-          navigation: physical.validatedNavigation,
-          verification,
+          geometry: selectedState?.geometry ?? geometry,
+          topology: selectedState?.topology ?? result.topology,
+          navigation: selectedNavigation,
+          verification: publishedVerification,
           structuralComplexity,
+          togglePair,
+          difficulty: null,
+          progression,
+          objectiveLocations: progression?.objectives.flatMap((objective) => {
+            const mapping = progression.provenance?.anchorMappings.find((entry) =>
+              entry.kind === 'objective-location' && entry.anchorId === objective.anchorId,
+            )
+            return mapping?.kind === 'objective-location'
+              ? [{ id: objective.id, required: objective.required, position: { ...mapping.position } }]
+              : []
+          }) ?? [],
+          completionRoute: null,
+          modificationCandidates: {
+            status: 'unavailable', entries: [], reason: 'Analysis has not run.',
+          },
         }
         if (optimizing) {
           if (!progression) {
@@ -549,12 +637,16 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
             )
             return
           }
-          const score = scoreDifficulty(metrics.raw)
+          const score = scoreDifficulty(metrics.raw, configuration.difficultyWeights)
           if (score.status !== 'scored') {
             rejectionReasons.push(
               `Candidate ${index} produced invalid difficulty scores: ${score.field}/${score.reason}.`,
             )
             return
+          }
+          candidate.difficulty = {
+            scope: togglePair ? 'wall-removed' : 'selected',
+            score,
           }
           const rankedCandidate = { candidate, score: score.score }
           rankedCandidates.push(rankedCandidate)
@@ -573,16 +665,6 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
           }
           return
         }
-        report({
-          stage: 'final-rendering',
-          completedCandidates: evaluatedCandidates.count + 1,
-          totalCandidates,
-          completedWork: 1,
-          totalWork: 1,
-        }, run.revision)
-        run.candidateCounts.selected = 1
-        reportStatus(run, 'selected')
-        options.onPublish(candidate, configuration)
         generatedCandidate = candidate
       }
 
@@ -633,13 +715,60 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
       if (resourceLimitMessage) {
         return resourceExhausted(run, resourceLimitMessage, bestCandidate)
       }
-      if (generatedCandidate) {
+      const publishSelected = async (candidate: VerifiedCandidate): Promise<CandidatePipelineOutcome> => {
+        report({
+          stage: 'final-rendering',
+          completedCandidates: evaluatedCandidates.count,
+          totalCandidates,
+          completedWork: null,
+          totalWork: null,
+        }, run.revision)
+        const isCancelled = () => cancellationReason(run) !== null
+        if (candidate.progression) {
+          candidate.completionRoute = buildVerifiedCompletionRoute(
+            candidate.navigation, candidate.progression, { isCancelled },
+          )
+          candidate.modificationCandidates = await buildProductionModificationCandidates(
+            candidate.geometry,
+            candidate.topology,
+            candidate.navigation,
+            candidate.progression,
+            configuration.config,
+            isCancelled,
+            candidate.togglePair,
+          )
+        } else {
+          candidate.modificationCandidates = {
+            status: 'unavailable',
+            entries: [],
+            reason: 'Explicit progression configuration is required.',
+          }
+        }
+        const reason = cancellationReason(run)
+        if (reason) {
+          reportStatus(run, reason === 'cancelled' ? 'cancelled' : 'incomplete')
+          return incompleteOutcome(reason, run.revision, undefined, bestCandidate)
+        }
+        run.candidateCounts.selected = 1
+        reportStatus(run, 'selected')
+        report({
+          stage: 'final-rendering',
+          completedCandidates: evaluatedCandidates.count,
+          totalCandidates,
+          completedWork: 1,
+          totalWork: 1,
+        }, run.revision)
+        options.onPublish(candidate, configuration)
         return {
           status: 'complete',
-          candidate: generatedCandidate,
+          candidate,
           configuration,
           jobRevision: run.revision,
         }
+      }
+
+      if (generatedCandidate) {
+        return await publishSelected(generatedCandidate)
       }
 
       if (optimizing) {
@@ -649,22 +778,7 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
         ))
         const selected = rankedCandidates[0]?.candidate
         if (selected) {
-          run.candidateCounts.selected = 1
-          reportStatus(run, 'selected')
-          report({
-            stage: 'final-rendering',
-            completedCandidates: totalCandidates,
-            totalCandidates,
-            completedWork: 1,
-            totalWork: 1,
-          }, run.revision)
-          options.onPublish(selected, configuration)
-          return {
-            status: 'complete',
-            candidate: selected,
-            configuration,
-            jobRevision: run.revision,
-          }
+          return await publishSelected(selected)
         }
         const reason = rejectionReasons.find((entry) => entry.length > 0)
         const message = reason

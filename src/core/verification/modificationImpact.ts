@@ -341,6 +341,9 @@ function applyModification(
   if (!validateDependencies(modification.dependencies, request.progression)) {
     return { error: 'Door dependencies must reference configured objective IDs.' }
   }
+  if (modification.type === 'permanently-inaccessible' && modification.dependencies.length > 0) {
+    return { error: 'Permanently inaccessible doors cannot declare objective dependencies.' }
+  }
   if (!baselineNavigation) {
     return { error: 'Door modifications require a validated physical baseline passage.' }
   }
@@ -359,9 +362,6 @@ function applyModification(
     }
     if (modification.type === 'subgoal-dependent' && modification.dependencies.length === 0) {
       return { error: 'A restricted door requires at least one configured objective dependency.' }
-    }
-    if (modification.type === 'permanently-inaccessible' && modification.dependencies.length > 0) {
-      return { error: 'Permanently inaccessible doors cannot declare objective dependencies.' }
     }
     modifiedGeometry.portals.push({
       id: modification.portalId,

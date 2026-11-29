@@ -6,6 +6,7 @@ export const DEFAULT_MAZE_CONFIG: MazeConfig = {
   units: 'meters',
   topology: 'maze',
   geometry: 'orthogonal',
+  solvabilityMode: 'standard-solvable',
   wallThicknessMeters: 1,
   minimumPassageWidthMeters: 1,
   constructionIncrementMeters: 0.5,

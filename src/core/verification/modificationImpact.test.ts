@@ -94,6 +94,35 @@ const curvedWall: CircularWall = {
 }
 
 describe('physical modification impact analysis', () => {
+  it('rejects objective dependencies when making an existing door permanently inaccessible', () => {
+    const door: MazeGeometry['portals'][number] = {
+      id: 'existing',
+      kind: 'portal',
+      type: 'ordinary',
+      position: { x: 10, y: 5 },
+      widthMeters: 1,
+      connectedRegionIds: ['node-0-0', 'node-0-1'],
+      dependencies: [],
+    }
+    const result = analyzePhysicalModificationImpact({
+      geometry: geometry([], [door]),
+      topology: topology(true),
+      progression: progression(),
+      minimumPassageWidthMeters: 1,
+      modification: {
+        kind: 'door',
+        action: 'modify',
+        portalId: 'existing',
+        type: 'permanently-inaccessible',
+        dependencies: ['goal'],
+      },
+    })
+    expect(result).toEqual({
+      status: 'invalid',
+      reason: 'Permanently inaccessible doors cannot declare objective dependencies.',
+    })
+  })
+
   it('adds a door to an independently validated passage and reports verified metric deltas', () => {
     const baselineGeometry = geometry()
     const originalGeometry = structuredClone(baselineGeometry)

@@ -13,6 +13,95 @@ describe('orthogonal geometry construction', () => {
     minimumPassageWidthMeters: 1,
   }
 
+  it('constructs an enclosed two-cell straight corridor with two metres of physical clearance', () => {
+    const topology: IntendedTopology = {
+      mode: 'maze',
+      seed: 'independent-straight-corridor',
+      nodes: [0, 1].map((column) => ({
+        id: `node-0-${column}`,
+        row: 0,
+        column,
+        kind: 'corridor',
+        region: 'branching',
+      })),
+      edges: [{
+        id: 'straight-connection',
+        from: 'node-0-0',
+        to: 'node-0-1',
+        kind: 'corridor',
+      }],
+    }
+    const result = constructOrthogonalGeometry(topology, {
+      ...config,
+      widthMeters: 7,
+      depthMeters: 4,
+      uniformCorridorWidthMeters: 2,
+      constructionIncrementMeters: null,
+    })
+
+    expect(result.issues).toEqual([])
+    const walls = result.geometry?.walls.filter((wall): wall is StraightWall =>
+      wall.kind === 'straight',
+    ) ?? []
+    const horizontalAt = (y: number) => walls.find((wall) =>
+      wall.start.y === y && wall.end.y === y
+      && Math.min(wall.start.x, wall.end.x) <= 1
+      && Math.max(wall.start.x, wall.end.x) >= 6,
+    )
+    const north = horizontalAt(0.5)
+    const south = horizontalAt(3.5)
+    expect(north).toBeDefined()
+    expect(south).toBeDefined()
+    if (!north || !south) throw new Error('Expected physical corridor boundary walls')
+    expect(south.start.y - north.start.y - (north.thicknessMeters + south.thicknessMeters) / 2)
+      .toBe(2)
+    expect(walls.some((wall) =>
+      wall.start.x === 3.5 && wall.end.x === 3.5
+      && Math.min(wall.start.y, wall.end.y) < 3
+      && Math.max(wall.start.y, wall.end.y) > 1,
+    )).toBe(false)
+    expect(result.geometry?.entrance.position).toEqual({ x: 0, y: 2 })
+    expect(result.geometry?.exit.position).toEqual({ x: 7, y: 2 })
+  })
+
+  it('does not leave a wall stub across an intended full-width cell interface', () => {
+    const topology: IntendedTopology = {
+      mode: 'maze',
+      seed: 'independent-interface',
+      nodes: [0, 1].flatMap((row) => [0, 1].map((column) => ({
+        id: `node-${row}-${column}`,
+        row,
+        column,
+        kind: 'corridor' as const,
+        region: 'branching' as const,
+      }))),
+      edges: [{
+        id: 'upper-horizontal-passage',
+        from: 'node-0-0',
+        to: 'node-0-1',
+        kind: 'corridor',
+      }],
+    }
+    const result = constructOrthogonalGeometry(topology, {
+      ...config,
+      widthMeters: 7,
+      depthMeters: 7,
+      uniformCorridorWidthMeters: 2,
+      constructionIncrementMeters: null,
+    })
+
+    expect(result.issues).toEqual([])
+    const walls = result.geometry?.walls.filter((wall): wall is StraightWall =>
+      wall.kind === 'straight',
+    ) ?? []
+    const obstruction = walls.find((wall) =>
+      wall.start.x === 3.5 && wall.end.x === 3.5
+      && Math.min(wall.start.y, wall.end.y) - wall.thicknessMeters / 2 < 3
+      && Math.max(wall.start.y, wall.end.y) + wall.thicknessMeters / 2 > 1,
+    )
+    expect(obstruction).toBeUndefined()
+  })
+
   it('builds bounded wall footprints and respects minimum passage clear width', () => {
     const topology = generateIntendedTopology({
       rows: 4,
@@ -141,6 +230,48 @@ describe('orthogonal geometry construction', () => {
           end: { x: 20 / 3, y: 9.5 },
           thicknessMeters: 1,
         },
+        {
+          id: 'perimeter-west-a',
+          kind: 'straight',
+          start: { x: 0.5, y: 0.5 },
+          end: { x: 0.5, y: 4 },
+          thicknessMeters: 1,
+        },
+        {
+          id: 'perimeter-west-b',
+          kind: 'straight',
+          start: { x: 0.5, y: 6 },
+          end: { x: 0.5, y: 9.5 },
+          thicknessMeters: 1,
+        },
+        {
+          id: 'perimeter-east-a',
+          kind: 'straight',
+          start: { x: 9.5, y: 0.5 },
+          end: { x: 9.5, y: 4 },
+          thicknessMeters: 1,
+        },
+        {
+          id: 'perimeter-east-b',
+          kind: 'straight',
+          start: { x: 9.5, y: 6 },
+          end: { x: 9.5, y: 9.5 },
+          thicknessMeters: 1,
+        },
+        {
+          id: 'perimeter-north',
+          kind: 'straight',
+          start: { x: 0.5, y: 0.5 },
+          end: { x: 9.5, y: 0.5 },
+          thicknessMeters: 1,
+        },
+        {
+          id: 'perimeter-south',
+          kind: 'straight',
+          start: { x: 0.5, y: 9.5 },
+          end: { x: 9.5, y: 9.5 },
+          thicknessMeters: 1,
+        },
       ],
       chambers: [],
       portals: [],
@@ -199,7 +330,7 @@ describe('orthogonal geometry construction', () => {
     }
   })
 
-  it('adds explicit perimeter walls only when requested', () => {
+  it('constructs explicit perimeter walls by default', () => {
     const topology = generateIntendedTopology({
       rows: 3,
       columns: 3,
@@ -207,10 +338,8 @@ describe('orthogonal geometry construction', () => {
       seed: 'perimeter',
     })
     const perimeterConfig = { ...config, constructionIncrementMeters: null }
-    const openBoundary = constructOrthogonalGeometry(topology, perimeterConfig)
-    const bounded = constructOrthogonalGeometry(topology, perimeterConfig, { includePerimeterWalls: true })
+    const bounded = constructOrthogonalGeometry(topology, perimeterConfig)
 
-    expect(openBoundary.geometry?.walls.some((wall) => wall.id.startsWith('perimeter-'))).toBe(false)
     expect(bounded.geometry?.walls.some((wall) => wall.id.startsWith('perimeter-'))).toBe(true)
     expect(bounded.issues).toEqual([])
   })

@@ -4,6 +4,7 @@ import { generateIntendedTopology, type IntendedTopology } from '../topology/gen
 import { constructOrthogonalGeometry } from '../geometry/orthogonalConstruction'
 import type { MazeGeometry, Wall } from '../geometry/models'
 import { verifySolvability } from '../verification/finiteStateVerifier'
+import { buildVerifiedCompletionRoute } from '../verification/verifiedCompletionRoute'
 import {
   compareIntendedTopologyToPhysicalGeometry,
   reconstructPhysicalNavigation,
@@ -57,6 +58,88 @@ function referenceTwoCellTopology(withConnection: boolean): IntendedTopology {
 }
 
 describe('physical navigation reconstruction', () => {
+  it('rejects a missing physical perimeter rather than relying on design bounds', () => {
+    const topology: IntendedTopology = {
+      mode: 'maze',
+      seed: 'independent-missing-perimeter',
+      nodes: [{
+        id: 'node-0-0',
+        row: 0,
+        column: 0,
+        kind: 'corridor',
+        region: 'branching',
+      }],
+      edges: [],
+    }
+    const geometry = referenceGeometry([])
+    geometry.entrance.connectedRegionId = 'node-0-0'
+    geometry.exit.connectedRegionId = 'node-0-0'
+
+    const validation = validatePhysicalCandidate(topology, geometry, 1)
+
+    expect(validation.status).toBe('invalid')
+    expect(validation.eligibleForVerification).toBe(false)
+  })
+
+  it('retains a deterministic clearance-valid path around an internal wall', () => {
+    const topology: IntendedTopology = {
+      mode: 'maze', seed: 'detour',
+      nodes: [{ id: 'node-0-0', row: 0, column: 0, kind: 'corridor', region: 'branching' }],
+      edges: [],
+    }
+    const geometry = referenceGeometry([{
+      id: 'obstacle', kind: 'straight',
+      start: { x: 3, y: 2 }, end: { x: 3, y: 8 }, thicknessMeters: 1,
+    }])
+    geometry.entrance.connectedRegionId = 'node-0-0'
+    geometry.exit.connectedRegionId = 'node-0-0'
+    const first = validatePhysicalCandidate(topology, geometry, 1)
+    const second = validatePhysicalCandidate(topology, geometry, 1)
+    expect(first.status).toBe('valid')
+    const travel = first.validatedNavigation?.routeTravel.find((item) =>
+      item.fromLocationId === 'route-entrance' && item.toLocationId === 'route-exit',
+    )
+    expect(travel?.waypoints).toHaveLength(4)
+    const expected = [{ x: 1, y: 5 }, { x: 2, y: 1 }, { x: 4, y: 1 }, { x: 9, y: 5 }]
+    travel?.waypoints.forEach((point, index) => {
+      expect(point.x).toBeCloseTo(expected[index].x, 6)
+      expect(point.y).toBeCloseTo(expected[index].y, 6)
+    })
+    expect(travel?.distanceMeters).toBeCloseTo(Math.sqrt(17) + 2 + Math.sqrt(41))
+    expect(second.validatedNavigation?.routeTravel).toEqual(first.validatedNavigation?.routeTravel)
+    expect(Object.isFrozen(travel?.waypoints)).toBe(true)
+    expect(Object.isFrozen(travel?.waypoints[1])).toBe(true)
+  })
+
+  it('keeps solvability conclusive when physical route geometry exceeds its work limit', () => {
+    const topology: IntendedTopology = {
+      mode: 'maze', seed: 'route-budget',
+      nodes: [{ id: 'node-0-0', row: 0, column: 0, kind: 'corridor', region: 'branching' }],
+      edges: [],
+    }
+    const geometry = referenceGeometry(Array.from({ length: 60 }, (_, index) => ({
+      id: `wall-${index}`,
+      kind: 'straight' as const,
+      start: { x: 2 + index * 2, y: 1 },
+      end: { x: 2 + index * 2, y: 20 },
+      thicknessMeters: 1,
+    })))
+    geometry.boundsWidthMeters = 160
+    geometry.boundsDepthMeters = 80
+    geometry.entrance.position = { x: 1, y: 40 }
+    geometry.exit.position = { x: 159, y: 40 }
+    geometry.entrance.connectedRegionId = 'node-0-0'
+    geometry.exit.connectedRegionId = 'node-0-0'
+    const physical = validatePhysicalCandidate(topology, geometry, 1)
+    expect(physical.status).toBe('valid')
+    if (!physical.validatedNavigation) throw new Error('Expected valid navigation')
+    expect(physical.validatedNavigation.routeMetricStatus).toBe('incomplete')
+    const progression = { progressionMode: 'unordered' as const, objectives: [], exitDependencies: [] }
+    expect(verifySolvability(physical.validatedNavigation, progression).status).toBe('solvable')
+    expect(buildVerifiedCompletionRoute(physical.validatedNavigation, progression))
+      .toEqual({ status: 'unavailable', reason: 'route-metrics-incomplete' })
+  })
+
   it('rejects a wall-end shortcut in the independently specified 20 by 10 m fixture', () => {
     const topology = referenceTwoCellTopology(false)
     const geometry = referenceGeometry([{

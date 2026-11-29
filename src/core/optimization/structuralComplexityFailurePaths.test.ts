@@ -145,8 +145,8 @@ describe('structural complexity failure paths', () => {
         { id: 'location-a', regionId: 'exit', position: { x: 1, y: 1 }, kind: 'exit' },
       ],
       routeTravel: [
-        { fromLocationId: 'b', toLocationId: 'a', distanceMeters: 1 },
-        { fromLocationId: 'a', toLocationId: 'b', distanceMeters: 1 },
+        { fromLocationId: 'b', toLocationId: 'a', distanceMeters: 1, waypoints: [{ x: 2, y: 1 }, { x: 1, y: 1 }] },
+        { fromLocationId: 'a', toLocationId: 'b', distanceMeters: 1, waypoints: [{ x: 1, y: 1 }, { x: 2, y: 1 }] },
       ],
       routePassages: [
         { connectionId: 'b', fromLocationId: 'b1', toLocationId: 'b2', distanceMeters: 1, encounterOffsetMeters: 0 },

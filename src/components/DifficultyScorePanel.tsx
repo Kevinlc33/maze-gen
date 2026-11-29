@@ -1,6 +1,6 @@
 import type { DifficultyWeights } from '../core/domain/types'
 import type { DifficultyMetricValues } from '../core/optimization/difficultyMetrics'
-import { scoreDifficulty } from '../core/optimization/difficultyScoring'
+import { scoreDifficulty, type DifficultyScoreResult } from '../core/optimization/difficultyScoring'
 
 const METRIC_ROWS: ReadonlyArray<{
   key: keyof DifficultyMetricValues
@@ -69,7 +69,9 @@ export function DifficultyScorePanel({
           </label>
         ))}
       </fieldset>
-      {result.status === 'invalid' ? (
+      {rawMetrics === null ? (
+        <p>Completed-design difficulty, when available, appears with the viewport.</p>
+      ) : result.status === 'invalid' ? (
         <p role="status">
           Score unavailable: invalid {result.field} ({result.reason}).
         </p>
@@ -117,6 +119,43 @@ export function DifficultyScorePanel({
           </p>
         </>
       )}
+    </section>
+  )
+}
+
+export function SubmittedDifficultySummary({
+  result,
+  scope,
+}: {
+  result: Extract<DifficultyScoreResult, { status: 'scored' }>
+  scope: 'selected' | 'wall-removed'
+}) {
+  return (
+    <section aria-label="Submitted difficulty">
+      <h2>Submitted-weight difficulty ({scope})</h2>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Metric</th>
+            <th scope="col">Raw value</th>
+            <th scope="col">Normalized value</th>
+            <th scope="col">Submitted weight (%)</th>
+            <th scope="col">Weighted contribution</th>
+          </tr>
+        </thead>
+        <tbody>
+          {METRIC_ROWS.map(({ key, weightKey, label }) => (
+            <tr key={key}>
+              <th scope="row">{label}</th>
+              <td><output aria-label={`Submitted ${label} raw value`}>{result.rawMetrics[key]}</output></td>
+              <td>{result.normalizedMetrics[key]}</td>
+              <td>{result.normalizedWeights[weightKey]}</td>
+              <td>{result.weightedContributions[key]}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p>Composite difficulty score: <output aria-label="Submitted composite difficulty score">{result.score}</output></p>
     </section>
   )
 }

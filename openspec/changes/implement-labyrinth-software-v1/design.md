@@ -2,7 +2,7 @@
 
 ## Context
 
-See `proposal.md` for motivation and scope. The repository is a React 19, TypeScript, and Vite starter with no generation domain or established application architecture. The implementation must introduce React-independent correctness modules and keep the PRD requirements in `storyDetails.md` authoritative.
+See `proposal.md` for motivation and scope. The application uses React, TypeScript and Vite with React-independent correctness modules. Product intent is recorded in `docs/storyDetails.md` and the approved `docs/maze-geometry-architecture.md`; reconciled OpenSpec contracts govern implementation where the newer geometry architecture supersedes earlier assumptions.
 
 ## Goals / Non-Goals
 
@@ -33,6 +33,8 @@ Rationale: core logic remains unit-testable and can run identically in a worker 
 
 Represent generated geometry using metric coordinates, explicit wall footprints, straight segments, circular arcs, chamber regions, stable IDs, entrance, exit, doors, and objectives. Centralize tolerances and construction-increment quantization.
 
+For circular walls, the x-axis points right and the y-axis points down. Angle zero points right and increasing angles turn clockwise. The signed sweep is `endAngleRadians - startAngleRadians`, without independently normalizing either angle. A finite, nonzero sweep of magnitude at most `2π` is valid; `±2π` denotes a complete circle, rendered with two arcs or equivalent circle geometry.
+
 Rationale: rendering, clearance, JSON, and sharing need one representation with deterministic predicates. Alternative unit-specific geometry would duplicate conversion and precision behavior.
 
 ### 3. Independent navigation reconstruction
@@ -47,7 +49,9 @@ Represent verification state as the validated navigable region and permanent obj
 
 Rationale: explicit actions preserve a stable extension point for future mechanisms and puzzles while keeping V1 distance metrics physical. Alternative automatic region-entry completion conflates location with interaction; route heuristics would not prove absence of a completion sequence.
 
-The explicit objective-action state transitions are versioned as `finite-state-verifier-v2`. Because this token participates in the combined candidate algorithm version and candidate identity, outputs produced under verifier v1 intentionally have different identities from v2 outputs.
+The explicit objective-action state transitions were introduced in `finite-state-verifier-v2`. Version `finite-state-verifier-v3` additionally retains the verified movement and objective-action sequence without changing the state-search rules. `physical-navigation-v4` retains deterministic clearance-aware visibility-path waypoints and includes them in verification provenance. Both version changes participate in the combined candidate algorithm version and intentionally change candidate identities relative to prior versions even when physical geometry is unchanged.
+
+A completion-route overlay must be constructed from the verified ordered transitions and authoritative navigation waypoints, including objective-action locations and repeated passages. It is bound to the candidate and progression verification provenance. Missing or incomplete route geometry makes the overlay unavailable and does not invalidate a conclusive solvability result. The UI must not infer route geometry from endpoint positions or scalar distances.
 
 ### 5. Three-tier worker pipeline
 
@@ -58,6 +62,10 @@ Rationale: expensive work is avoided for low-quality topology, completed constru
 ### 6. Bounded and deterministic optimization
 
 Derive candidate seeds from the base seed and candidate index, use initial effort budgets of 10/50/200, cache only parameter- and geometry-compatible calculations, and resolve ties by a stable key. Generate Once evaluates one candidate. Preference optimization does not stop at the first valid result; it evaluates its budget unless cancelled, resource-limited, or a deterministic proof establishes optimality. A partial search is explicitly incomplete even when it preserves the best fully verified candidate evaluated so far.
+
+For either designated-wall toggle, configuration must include explicit progression. Construct and independently validate both physical states, require exactly the designated wall difference, and verify the wall-present state as conclusively full-progression unsolvable and the wall-removed state as conclusively full-progression solvable with state-specific matching provenance. Rank toggle pairs using only the verified wall-removed state's difficulty metrics. In removal mode publish the wall-present unsolvable baseline and separately label the verified pair and wall-removed difficulty; the existing solvable-only `fullyVerified` flag remains false for that baseline. An incomplete or invalid pair cannot qualify.
+
+Designated-wall selection and informational modification enumeration are versioned as `designated-wall-selection-v1` and `modification-candidates-v1` in candidate algorithm identity. Candidates are considered in stable physical-connection order; exhausting a technical bound reports incomplete analysis rather than claiming no qualifying candidate. Solvability mode is part of candidate identity.
 
 Rationale: reproducibility remains independent of worker scheduling and incomplete search cannot be mistaken for completed optimization. Alternative first-success stopping would produce completion-order-dependent selection and overstate search completeness.
 
@@ -77,15 +85,27 @@ Rationale: Zustand is already specified and keeps UI state small. Alternative Re
 
 ### 9. Structural-complexity target and topology sizing
 
-Expose `targetTopologyNodes`, an integer minimum topology-cell count, distinct from achieved structural measurements and the weighted difficulty score. Its minimum is 4 and its default is 16, preserving the current default 4×4 topology size for a 40 m × 40 m design. A target requests at least that many nodes; it is not a difficulty score, and the selected rectangular grid may contain more nodes.
+Expose `targetTopologyNodes`, an integer minimum active logical topology-node count, distinct from grid capacity, achieved structural measurements and weighted difficulty. The minimum is 4 and the approved provisional default is 100, contingent on proving feasibility with all other default settings. A multi-cell chamber counts according to its actual logical representation, not its number of construction modules; its subdivisions cannot artificially satisfy the target.
 
-Enumerate full rectangular grids with at least two rows and two columns, bounded by physically feasible dimensions. A grid is feasible only when its cell spans, wall thickness, passage clearance, configured chambers, and construction-increment quantization are valid. Select the feasible grid with the smallest node count at or above the target; break ties by minimizing `abs(columns × depthMeters − rows × widthMeters)`, then by ascending row and column counts. If no feasible grid meets the target, report infeasibility and do not relax constraints or choose a smaller grid. Existing technical resource safeguards produce explicit resource-limit outcomes, not product-level size limits. Final generated geometry remains subject to independent physical validation.
+Select the feasible allocation with the fewest active logical nodes at or above the target. Account for physical perimeter thickness, chamber reservations, corridor interiors, openings, topology mode, bounds and construction increments. Break equivalent layout ties deterministically by occupied-footprint aspect difference and then stable row, column and reservation ordering. Candidate-specific chamber placement failure is distinct from proven configuration-wide infeasibility; bounded searches report resource limits rather than infeasibility when not exhaustive.
 
-Include the target in canonical candidate identity and include `topology-sizing-v1` in candidate algorithm metadata. The default 16-node target selects 4×4 under the default 40 m × 40 m configuration.
+Uniform width specifies actual wall-surface clearance in ordinary straight corridor interiors. Without uniform width, prefer a single common width in both axes; select the smallest physically feasible width no smaller than the configured minimum, subject to all allocation and quantization constraints. Break equivalent placement ties by the smallest feasible occupied origin coordinates. Preserve unused area as inaccessible residual space rather than stretching constrained corridors. Quantization applies to physical construction dimensions and wall surfaces, not necessarily wall centerlines offset by half the wall thickness. Do not round away hard constraints.
+
+Include the target and all applicable sizing, allocation and construction versions in canonical candidate identity. The old 16-node, single-cell-chamber, `topology-sizing-v1` assumptions do not establish compatibility with revised geometry. Document version changes and do not claim seed-only reproduction across incompatible algorithms.
+
+The initial explicit-enclosure change uses `orthogonal-construction-v3` and `topology-sizing-v2`, since sizing invokes construction to assess feasibility. These versions intentionally change candidate identities and do not imply that the remaining corridor, chamber or independent-perimeter acceptance criteria have been met.
 
 Derive achieved structural measurements from authoritative validated physical navigation after validated semantic corridor-group contraction. Preserve parallel edges and self-loops; count a self-loop twice toward vertex degree. For graph `G=(V,E)`, junction density is the fraction of vertices of degree at least 3; branching degree is the mean degree of those vertices; dead-end density is the fraction of degree-1 nonterminal vertices among all nonterminal vertices; total corridor length is the sum of physical corridor-group lengths; loop structure is cycle rank `|E| − |V| + components(G)`; and alternative-route availability is `max(0, edgeDisjointPathCount(entrance, exit) − 1)`. Empty denominators yield zero. The structural graph excludes permanently inaccessible passages but includes gated passages as potential physical structure; alternative-route availability is not proof of progression legality. These measurements remain distinct from weighted difficulty.
 
 Rationale: fixed dimensions prevent meaningful complexity configuration, while conflating target and achieved difficulty would make preference ranking ambiguous.
+
+### 9a. Orthogonal geometry remediation
+
+The approved physical construction contract is recorded in `docs/maze-geometry-architecture.md` and made normative by the corresponding specs. Generate continuous ordinary corridors, real chamber boundaries and explicit perimeter walls with intentional entrance and exit openings. Prefer omitting the complete shared divider on traversable ordinary-cell interfaces, but independently validate widths, corners, connectivity and physical obstacles rather than assuming this construction is sufficient. Reserve chamber space before or in deterministic coordination with topology construction; chamber interiors preserve actual usable area and movement distance.
+
+The design rectangle constrains geometry but is not an invisible perimeter or a navigable exterior bypass. Independently validate the physical enclosure and the intended openings. Reconstruct physical navigation from actual geometry; compare meaningful adjacency and passage identities rather than requiring identical subdivisions. Retain explicit objective actions, authoritative navigation and corridor-group provenance, state-specific wall-toggle verification, configured ranking weights and deterministic scheduling. Adapt directly affected production paths and keep incomplete evidence explicit.
+
+The existing completed task history describes the prior implementation; Section 11 remediation tasks track the revised acceptance obligations. Stop at live orthogonal product acceptance before unrelated Section 7 or Sections 8–9 work.
 
 ### 10. Truthful unavailable actions
 

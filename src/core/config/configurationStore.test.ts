@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { DEFAULT_CHAMBERS, DEFAULT_MAZE_CONFIG } from './defaults'
+import { DEFAULT_CHAMBERS, DEFAULT_DIFFICULTY_WEIGHTS, DEFAULT_MAZE_CONFIG } from './defaults'
 import { useConfigurationStore } from './configurationStore'
 
 beforeEach(() => {
@@ -9,12 +9,34 @@ beforeEach(() => {
     renderedSnapshot: null,
     editRevision: 0,
     chambers: DEFAULT_CHAMBERS.map((chamber) => ({ ...chamber })),
+    difficultyWeights: { ...DEFAULT_DIFFICULTY_WEIGHTS },
     wallPlacementPreference: 'automatic',
     progressionInput: { status: 'absent' },
   })
 })
 
 describe('configuration snapshots', () => {
+  it('freezes submitted difficulty weights independently of later edits', () => {
+    const store = useConfigurationStore.getState()
+    store.setDifficultyWeights({
+      minimumCompletionDistance: 100,
+      decisionComplexity: 0,
+      requiredBacktracking: 0,
+      misleadingBranches: 0,
+      progressionComplexity: 0,
+    })
+    const snapshot = useConfigurationStore.getState().snapshotPending()
+    useConfigurationStore.getState().setDifficultyWeights({
+      minimumCompletionDistance: 0,
+      decisionComplexity: 100,
+      requiredBacktracking: 0,
+      misleadingBranches: 0,
+      progressionComplexity: 0,
+    })
+    expect(snapshot.difficultyWeights.minimumCompletionDistance).toBe(100)
+    expect(Object.isFrozen(snapshot.difficultyWeights)).toBe(true)
+  })
+
   it('deeply freezes and isolates the submitted progression configuration', () => {
     const configuration = {
       schemaVersion: 1 as const,

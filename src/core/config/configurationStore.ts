@@ -1,16 +1,18 @@
 import { create } from 'zustand'
 import type {
   ChamberConfig,
+  DifficultyWeights,
   MazeConfig,
   ProgressionConfigurationInput,
   WallPlacementPreference,
 } from '../domain/types'
-import { DEFAULT_CHAMBERS, DEFAULT_MAZE_CONFIG } from './defaults'
+import { DEFAULT_CHAMBERS, DEFAULT_DIFFICULTY_WEIGHTS, DEFAULT_MAZE_CONFIG } from './defaults'
 import { cloneProgressionConfigurationInput } from './progressionConfiguration'
 
 export interface ConfigurationSnapshot {
   readonly config: Readonly<MazeConfig>
   readonly chambers: readonly Readonly<ChamberConfig>[]
+  readonly difficultyWeights: Readonly<DifficultyWeights>
   readonly wallPlacementPreference: WallPlacementPreference
   readonly progressionInput: ProgressionConfigurationInput
   readonly editRevision: number
@@ -22,9 +24,11 @@ interface ConfigurationState {
   renderedSnapshot: ConfigurationSnapshot | null
   editRevision: number
   chambers: ChamberConfig[]
+  difficultyWeights: DifficultyWeights
   wallPlacementPreference: WallPlacementPreference
   progressionInput: ProgressionConfigurationInput
   setPending: (patch: Partial<MazeConfig>) => void
+  setDifficultyWeights: (weights: DifficultyWeights) => void
   setWallPlacementPreference: (preference: WallPlacementPreference) => void
   setProgressionInput: (input: ProgressionConfigurationInput) => void
   snapshotPending: () => ConfigurationSnapshot
@@ -37,10 +41,15 @@ export const useConfigurationStore = create<ConfigurationState>((set, get) => ({
   renderedSnapshot: null,
   editRevision: 0,
   chambers: DEFAULT_CHAMBERS.map((chamber) => ({ ...chamber })),
+  difficultyWeights: { ...DEFAULT_DIFFICULTY_WEIGHTS },
   wallPlacementPreference: 'automatic',
   progressionInput: { status: 'absent' },
   setPending: (patch) => set((state) => ({
     pending: { ...state.pending, ...patch },
+    editRevision: state.editRevision + 1,
+  })),
+  setDifficultyWeights: (weights) => set((state) => ({
+    difficultyWeights: { ...weights },
     editRevision: state.editRevision + 1,
   })),
   setWallPlacementPreference: (preference) => set((state) => ({
@@ -56,6 +65,7 @@ export const useConfigurationStore = create<ConfigurationState>((set, get) => ({
     return Object.freeze({
       config: Object.freeze({ ...state.pending }),
       chambers: Object.freeze(state.chambers.map((chamber) => Object.freeze({ ...chamber }))),
+      difficultyWeights: Object.freeze({ ...state.difficultyWeights }),
       wallPlacementPreference: state.wallPlacementPreference,
       progressionInput: cloneProgressionConfigurationInput(state.progressionInput),
       editRevision: state.editRevision,

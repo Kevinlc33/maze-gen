@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import { DEFAULT_CHAMBERS, DEFAULT_MAZE_CONFIG } from './core/config/defaults'
+import { DEFAULT_CHAMBERS, DEFAULT_DIFFICULTY_WEIGHTS, DEFAULT_MAZE_CONFIG } from './core/config/defaults'
 import { useConfigurationStore } from './core/config/configurationStore'
 import { buildCandidate, type CandidateBuildPayload, type CandidateBuildResult } from './core/generation/candidateWorker'
 import { useApplicationStore } from './core/state/applicationStore'
@@ -83,6 +83,7 @@ describe('Maze application shell', () => {
       renderedSnapshot: null,
       editRevision: 0,
       chambers: DEFAULT_CHAMBERS.map((chamber) => ({ ...chamber })),
+      difficultyWeights: { ...DEFAULT_DIFFICULTY_WEIGHTS },
       wallPlacementPreference: 'automatic',
       progressionInput: { status: 'absent' },
     })
@@ -116,6 +117,59 @@ describe('Maze application shell', () => {
 
     expect(useConfigurationStore.getState().pending.targetTopologyNodes).toBe(20)
     expect(useConfigurationStore.getState().renderedSnapshot).toBeNull()
+  })
+
+  it('submits the selected optimization effort and preserves submitted score details after weight edits', async () => {
+    render(<App />)
+    fireEvent.change(screen.getByLabelText('Generation strategy'), {
+      target: { value: 'optimize-preferences' },
+    })
+    fireEvent.change(screen.getByLabelText('Optimization effort'), {
+      target: { value: 'fast' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Configure progression' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
+    await waitFor(() => {
+      expect(useApplicationStore.getState().jobStatus).toBe('complete')
+    }, { timeout: 15000 })
+    const candidate = useApplicationStore.getState().renderedCandidate
+    if (!candidate?.difficulty) throw new Error('Expected scored candidate')
+    expect(useConfigurationStore.getState().renderedSnapshot?.config).toMatchObject({
+      strategy: 'optimize-preferences', effort: 'fast',
+    })
+    expect(screen.getByLabelText('Submitted Minimum completion distance (m) raw value'))
+      .toHaveTextContent(String(candidate.difficulty.score.rawMetrics.distanceMeters))
+    const score = screen.getByLabelText('Submitted composite difficulty score').textContent
+    fireEvent.change(screen.getByLabelText('Minimum completion distance (m) input weight'), {
+      target: { value: '90' },
+    })
+    expect(screen.getByLabelText('Submitted composite difficulty score')).toHaveTextContent(score!)
+  }, 20000)
+
+  it('snapshots solvability mode and designated-wall preference from the sidebar', () => {
+    render(<App />)
+    fireEvent.change(screen.getByLabelText('Solvability mode'), {
+      target: { value: 'single-wall-removal' },
+    })
+    fireEvent.change(screen.getByLabelText('Designated-wall placement'), {
+      target: { value: 'late' },
+    })
+    const snapshot = useConfigurationStore.getState().snapshotPending()
+    fireEvent.change(screen.getByLabelText('Solvability mode'), {
+      target: { value: 'standard-solvable' },
+    })
+    expect(snapshot.config.solvabilityMode).toBe('single-wall-removal')
+    expect(snapshot.wallPlacementPreference).toBe('late')
+  })
+
+  it('explains why preference optimization without progression cannot start', async () => {
+    render(<App />)
+    fireEvent.change(screen.getByLabelText('Generation strategy'), {
+      target: { value: 'optimize-preferences' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('progression'))
+    expect(TestCandidateWorker.instances.flatMap((worker) => worker.requests)).toHaveLength(0)
   })
 
   it('edits complete progression JSON while keeping invalid input distinct from absence', () => {
@@ -224,16 +278,14 @@ describe('Maze application shell', () => {
     expect(useConfigurationStore.getState().renderedSnapshot?.config.widthMeters).toBe(60)
   })
 
-  it('exposes save/load and copy controls with rendered-design restrictions', () => {
+  it('keeps unimplemented persistence and sharing actions unavailable', () => {
     render(<App />)
 
-    expect(screen.getByRole('button', { name: 'Save Project' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Load Project' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Save Project' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Load Project' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Copy Share Link' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Copy Share Text' })).toBeDisabled()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Save Project' }))
-    expect(screen.getByRole('status')).toHaveTextContent('Project save requested')
+    expect(screen.getByRole('status')).toHaveTextContent('Ready')
   })
 
   it('distinguishes determinate and indeterminate generation progress', () => {
@@ -277,10 +329,17 @@ describe('Maze application shell', () => {
     const previousDesignId = previousCandidate?.metadata.id
     expect(previousDesignId).toBeTruthy()
     expect(screen.getByText(`Rendered maze: ${previousDesignId}`)).toBeInTheDocument()
+    const firstWall = previousCandidate?.geometry.walls[0]
+    expect(firstWall).toBeDefined()
+    expect(screen.getByTestId(`wall-${firstWall!.id}`)).toHaveAttribute(
+      'stroke-width',
+      String(firstWall!.thicknessMeters),
+    )
     expect(screen.getByRole('button', { name: 'Export SVG' })).toBeEnabled()
 
     fireEvent.change(screen.getByLabelText('Design width'), { target: { value: '80' } })
     fireEvent.click(screen.getByRole('button', { name: /^Generate$/ }))
+    expect(screen.getByTestId(`wall-${firstWall!.id}`)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.getByText(`Rendered maze: ${previousDesignId}`)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Export SVG' })).toBeEnabled()

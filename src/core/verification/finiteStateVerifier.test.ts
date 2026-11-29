@@ -8,6 +8,7 @@ import {
   verifySolvability,
   type ProgressionVerificationConfig,
 } from './finiteStateVerifier'
+import { buildVerifiedCompletionRoute } from './verifiedCompletionRoute'
 
 function createReferenceCase(
   disconnectedExit = false,
@@ -133,7 +134,7 @@ describe('finite-state solvability verification', () => {
       scope: 'navigation-reachability',
       provenance: {
         candidateId: navigation.candidateId,
-        algorithmVersion: 'finite-state-verifier-v2',
+        algorithmVersion: 'finite-state-verifier-v3',
         progressionFingerprint: null,
         progressionSchemaVersion: null,
         anchorMappingFingerprint: null,
@@ -145,7 +146,7 @@ describe('finite-state solvability verification', () => {
       scope: 'full-progression',
       provenance: {
         candidateId: navigation.candidateId,
-        algorithmVersion: 'finite-state-verifier-v2',
+        algorithmVersion: 'finite-state-verifier-v3',
       },
     })
     expect(fullProgression.provenance?.progressionFingerprint).toMatch(/^[a-f0-9]{16}$/)
@@ -395,7 +396,63 @@ describe('finite-state solvability verification', () => {
       status: 'solvable',
       regionPath: ['node-0-0', 'node-0-1', 'node-0-0', 'node-0-1', 'node-0-2'],
       completedObjectiveIds: ['first', 'second'],
+      routeSteps: [
+        { kind: 'movement', fromRegionId: 'node-0-0', toRegionId: 'node-0-1' },
+        { kind: 'objective-action', regionId: 'node-0-1', objectiveId: 'first' },
+        { kind: 'movement', fromRegionId: 'node-0-1', toRegionId: 'node-0-0' },
+        { kind: 'objective-action', regionId: 'node-0-0', objectiveId: 'second' },
+        { kind: 'movement', fromRegionId: 'node-0-0', toRegionId: 'node-0-1' },
+        { kind: 'movement', fromRegionId: 'node-0-1', toRegionId: 'node-0-2' },
+      ],
     })
+  })
+
+  it('builds a provenance-bound physical route preserving action order and repeated passages', () => {
+    const { navigation } = createReferenceCase(false, false)
+    const progression: ProgressionVerificationConfig = {
+      progressionMode: 'ordered',
+      objectives: [
+        { id: 'first', required: true, dependencies: [], regionId: 'node-0-1' },
+        { id: 'second', required: true, dependencies: [], regionId: 'node-0-0' },
+      ],
+      exitDependencies: ['second'],
+    }
+    const result = buildVerifiedCompletionRoute(navigation, progression)
+    expect(result.status).toBe('complete')
+    if (result.status !== 'complete') throw new Error('Expected physical route')
+    expect(result.provenance.candidateId).toBe(navigation.candidateId)
+    expect(result.steps.filter((step) => step.kind === 'objective-action')).toEqual([
+      { kind: 'objective-action', objectiveId: 'first', position: { x: 15, y: 5 } },
+      { kind: 'objective-action', objectiveId: 'second', position: { x: 5, y: 5 } },
+    ])
+    const crossings = result.steps.filter((step) => step.kind === 'passage')
+    expect(crossings).toHaveLength(4)
+    expect(crossings[0].connectionId).toBe(crossings[1].connectionId)
+    expect(crossings[0].connectionId).toBe(crossings[2].connectionId)
+    expect(result.steps[0]).toMatchObject({
+      kind: 'travel',
+      waypoints: expect.arrayContaining([{ x: 5, y: 5 }]),
+    })
+    expect(result.steps[result.steps.length - 1]).toMatchObject({
+      kind: 'travel',
+      waypoints: expect.arrayContaining([{ x: 25, y: 5 }]),
+    })
+    expect(result.distanceMeters).toBeCloseTo(
+      result.steps.reduce((sum, step) => sum + (step.kind === 'objective-action' ? 0 : step.distanceMeters), 0),
+    )
+    expect(buildVerifiedCompletionRoute(navigation, progression, { maximumStates: 1 }))
+      .toMatchObject({ status: 'unavailable', reason: 'resource-limit' })
+  })
+
+  it('does not present a route without validated, conclusive progression evidence', () => {
+    const { navigation, progression } = createReferenceCase()
+    expect(buildVerifiedCompletionRoute({}, progression))
+      .toEqual({ status: 'unavailable', reason: 'unvalidated-navigation' })
+    expect(buildVerifiedCompletionRoute(navigation, progression, { isCancelled: () => true }))
+      .toEqual({ status: 'unavailable', reason: 'cancelled' })
+    const disconnected = createReferenceCase(true)
+    expect(buildVerifiedCompletionRoute(disconnected.navigation, disconnected.progression))
+      .toEqual({ status: 'unavailable', reason: 'not-solvable' })
   })
 
   it('completes multiple co-located objectives through zero-distance actions', () => {

@@ -51,7 +51,7 @@ The sidebar SHALL expose design area and units, topology, geometry mode, wall th
 
 #### Scenario: Structural target is configured
 - **WHEN** the user changes the structural-complexity target
-- **THEN** it SHALL update pending configuration as an integer minimum topology-node count (minimum 4, default 16), separately from achieved structural measurements and difficulty score
+- **THEN** it SHALL update pending configuration as an integer minimum active logical topology-node count (minimum 4, provisional default 100), separately from grid capacity, achieved structural measurements and difficulty score; chamber subdivisions SHALL NOT inflate the count
 
 ### Requirement: Primary controls retain operation boundaries
 The application SHALL provide Generate, Regenerate, Cancel, Copy Share Link, Copy Share Text, Export PNG, Export SVG, Save Project, and Load Project controls; each operation SHALL be functional or visibly unavailable.

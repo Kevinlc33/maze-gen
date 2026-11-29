@@ -18,7 +18,6 @@ export interface OrthogonalPortalAssignment {
 }
 
 export interface OrthogonalConstructionOptions {
-  includePerimeterWalls?: boolean
   chambers?: ChamberAssignment[]
   portals?: OrthogonalPortalAssignment[]
 }
@@ -301,7 +300,7 @@ export function constructOrthogonalGeometry(
     }
   }
 
-  if (options.includePerimeterWalls && rows > 0 && columns > 0) {
+  if (rows > 0 && columns > 0) {
     const entranceY = cellDepthMeters / 2
     const exitY = config.depthMeters - cellDepthMeters / 2
     addWallWithOpening(

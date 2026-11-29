@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_CHAMBERS, DEFAULT_MAZE_CONFIG } from '../config/defaults'
+import { DEFAULT_CHAMBERS, DEFAULT_DIFFICULTY_WEIGHTS, DEFAULT_MAZE_CONFIG } from '../config/defaults'
 import type { ConfigurationSnapshot } from '../config/configurationStore'
 import { deriveTopologyDimensions } from './topologySizing'
 
@@ -10,6 +10,7 @@ function configurationSnapshot(
   return {
     config: { ...DEFAULT_MAZE_CONFIG, ...config },
     chambers,
+    difficultyWeights: { ...DEFAULT_DIFFICULTY_WEIGHTS },
     wallPlacementPreference: 'automatic',
     progressionInput: { status: 'absent' },
     editRevision: 0,
@@ -21,6 +22,23 @@ function noChambers() {
 }
 
 describe('deterministic topology sizing', () => {
+  it('provides at least 100 active topology nodes with both default chambers enabled', () => {
+    expect(DEFAULT_MAZE_CONFIG.targetTopologyNodes).toBe(100)
+    const result = deriveTopologyDimensions(configurationSnapshot())
+
+    expect(result.status).toBe('selected')
+    if (result.status !== 'selected') throw new Error(result.message)
+    expect(result.nodeCount).toBeGreaterThanOrEqual(100)
+  })
+
+  it('finds a 100-node allocation with the unchanged default physical and chamber settings', () => {
+    const result = deriveTopologyDimensions(configurationSnapshot({ targetTopologyNodes: 100 }))
+
+    expect(result.status).toBe('selected')
+    if (result.status !== 'selected') throw new Error(result.message)
+    expect(result.nodeCount).toBeGreaterThanOrEqual(100)
+  })
+
   it('preserves the default 16-node target as a feasible 4-by-4 grid', () => {
     expect(deriveTopologyDimensions(configurationSnapshot())).toMatchObject({
       status: 'selected',

@@ -33,15 +33,27 @@ The generator SHALL keep generated geometry inside the configured maximum area a
 - **THEN** the candidate SHALL be excluded from successful selection
 
 ### Requirement: Corridor and chamber geometry
-The generator SHALL distinguish ordinary corridors from exempt chambers and SHALL apply uniform corridor width only when enabled.
+The generator SHALL construct continuous ordinary corridors and physically bounded chambers. Corridor width SHALL be the clear distance between opposing physical wall surfaces, not an opening width or cell pitch.
 
 #### Scenario: Uniform corridor width is enabled
 - **WHEN** uniform width is enabled
-- **THEN** ordinary corridors SHALL use the configured width while chambers, halls, and intersections remain exempt
+- **THEN** straight ordinary corridor interiors SHALL have the configured clear width without periodic bottlenecks; necessary turns, junctions, portals and chamber transitions MAY expand locally but SHALL preserve minimum clearance
+
+#### Scenario: An ordinary passage joins adjacent cells
+- **WHEN** an intended ordinary connection is traversable
+- **THEN** the physical construction SHALL provide a continuous corridor without an artificial intermediate doorway or diagonal shortcut
+
+#### Scenario: Uniform width is disabled
+- **WHEN** ordinary corridors are allocated without a uniform-width constraint
+- **THEN** their widths SHALL be chosen consistently and deterministically, meet the configured minimum and not create oversized cells connected by narrow openings
 
 #### Scenario: Chamber areas are constrained
 - **WHEN** a chamber is generated
-- **THEN** its traversable area SHALL exclude wall footprints and SHALL satisfy the configured permitted range
+- **THEN** its physically bounded usable interior SHALL exclude wall footprints, satisfy the requested area and permitted range, and have exactly its intended connections
+
+#### Scenario: A chamber spans construction modules
+- **WHEN** a chamber occupies several grid positions
+- **THEN** its reservation SHALL not overlap another chamber, its internal subdivisions SHALL not inflate topology target counts, and navigation SHALL retain real travel distances between its anchors
 
 ### Requirement: Geometry mode support
 The generator SHALL support orthogonal, circular-arc, and mixed geometry.
@@ -51,15 +63,15 @@ The generator SHALL support orthogonal, circular-arc, and mixed geometry.
 - **THEN** arc defining dimensions and endpoints SHALL satisfy the construction increment and physical clearance rules
 
 ### Requirement: Design area and perimeter walls
-The maximum rectangular design area SHALL be an explicit spatial constraint, not an automatically assumed perimeter wall.
+The maximum rectangular design area SHALL constrain physical geometry and SHALL NOT act as an invisible physical wall. Generated orthogonal mazes SHALL have explicit perimeter walls inside the bounds and intentional entrance and exit openings.
 
-#### Scenario: Perimeter wall is unnecessary
-- **WHEN** the topology does not require a physical perimeter wall
-- **THEN** the design SHALL remain within the area without assuming unconfigured walls
+#### Scenario: Physical perimeter is constructed
+- **WHEN** an orthogonal candidate is generated
+- **THEN** its physical walls SHALL enclose the occupied maze except at its valid entrance and exit openings, and residual space SHALL NOT provide an exterior bypass
 
-#### Scenario: Perimeter wall is generated
-- **WHEN** perimeter walls are necessary
-- **THEN** their physical footprints SHALL be explicit and SHALL remain inside the maximum area
+#### Scenario: Perimeter geometry is missing or breached
+- **WHEN** a perimeter wall or required opening is missing, malformed, or unintentionally breached
+- **THEN** independent physical validation SHALL reject the candidate rather than relying on the design bounds
 
 ### Requirement: Physical construction values
 The default wall thickness SHALL be 1.0 meter and the default minimum passage width SHALL be 1.0 meter.
@@ -90,8 +102,8 @@ Chambers SHALL support general, subgoal, and final-goal types with independent e
 - **WHEN** a nonrectangular chamber is generated
 - **THEN** its actual traversable floor area SHALL exclude wall footprints and satisfy the configured range
 
-### Requirement: Topology-first construction
-Generation SHALL construct intended topology, assign objectives and doors, construct physical geometry, validate geometry, reconstruct physical navigation, compare connectivity, and verify progression.
+### Requirement: Topology and allocation construction
+Generation SHALL reserve chamber space before topology generation or deterministically coordinate allocation and topology, assign objectives and doors, construct physical geometry, validate geometry, reconstruct physical navigation, compare meaningful connectivity, and verify progression.
 
 #### Scenario: Generation sequence reaches verification
 - **WHEN** a candidate has valid intended topology and physical geometry
@@ -127,19 +139,30 @@ Wall footprints SHALL be valid, intersections SHALL resolve during construction,
 - **THEN** construction SHALL resolve the result consistently without gaps or unintended overlap
 
 ### Requirement: Configurable structural-complexity target
-The generator SHALL use an integer minimum topology-node target, defaulting to 16 and no lower than 4, to derive deterministic rectangular topology dimensions under physical constraints, independently of measured difficulty and achieved complexity.
+The generator SHALL use an integer minimum active logical topology-node target, provisionally defaulting to 100 and no lower than 4, independently of grid capacity, measured difficulty and achieved complexity. The default SHALL be adopted only after the complete default configuration is proven feasible.
 
 #### Scenario: Target and physical constraints determine topology size
 - **WHEN** a candidate is generated from a structural target and validated physical parameters
-- **THEN** a versioned policy SHALL select the physically feasible grid with the fewest nodes at or above the target, with deterministic aspect-ratio and row/column tie-breaking
+- **THEN** a versioned policy SHALL select a physically feasible allocation with the fewest active logical nodes at or above the target, with deterministic aspect-ratio, row/column and reservation tie-breaking
 
 #### Scenario: Target conflicts with hard constraints
 - **WHEN** the requested target cannot fit the design area, wall thickness, passage width, and construction increments
 - **THEN** generation SHALL report infeasibility without relaxing a hard physical constraint
 
-#### Scenario: Chamber constraints limit grid sizing
-- **WHEN** enabled chamber dimensions cannot fit a candidate cell
-- **THEN** that grid SHALL be excluded before selection and the final geometry SHALL still undergo independent physical validation
+#### Scenario: Chamber reservations affect target accounting
+- **WHEN** a chamber occupies multiple construction modules
+- **THEN** only its actual logical representation SHALL count toward the target and candidate-specific reservations SHALL undergo independent physical validation
+
+#### Scenario: Sizing search is resource-limited
+- **WHEN** bounded allocation search stops before establishing feasibility or infeasibility
+- **THEN** generation SHALL report resource exhaustion rather than proven infeasibility or a relaxed target
+
+### Requirement: Physical construction increments
+Construction increments SHALL apply to physical construction dimensions and wall surfaces, while allowing half-thickness centerline offsets needed to represent those surfaces.
+
+#### Scenario: Quantized physical walls have offset centerlines
+- **WHEN** wall surfaces and required physical dimensions satisfy the configured increment but their centerlines require a half-thickness offset
+- **THEN** the construction SHALL NOT be rejected solely because those centerlines are off increment
 
 #### Scenario: Structural target is changed
 - **WHEN** the target changes while physical constraints remain fixed
