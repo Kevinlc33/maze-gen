@@ -435,8 +435,11 @@ function passageJoinsMappedComponents(
 }
 
 function topologyGridAxes(topology: IntendedTopology, geometry: MazeGeometry) {
-  const rows = topology.nodes.reduce((maximum, node) => Math.max(maximum, node.row), -1) + 1
-  const columns = topology.nodes.reduce((maximum, node) => Math.max(maximum, node.column), -1) + 1
+  const gridNodeIds = topology.gridNodeIds ?? geometry.gridAllocation?.gridNodeIds
+  const rows = gridNodeIds?.length
+    ?? topology.nodes.reduce((maximum, node) => Math.max(maximum, node.row), -1) + 1
+  const columns = gridNodeIds?.[0]?.length
+    ?? topology.nodes.reduce((maximum, node) => Math.max(maximum, node.column), -1) + 1
   if (rows < 1 || columns < 1) return null
   const axes = geometry.gridAllocation ?? {
     columnCenters: Array.from({ length: columns }, (_, index) =>
@@ -490,8 +493,19 @@ function topologyNodeAtPoint(
   if (!axes) return null
   const column = coordinateIndex(axes.columnBoundaries, point.x)
   const row = coordinateIndex(axes.rowBoundaries, point.y)
-  const nodeId = `node-${row}-${column}`
+  const gridNodeIds = topology.gridNodeIds ?? geometry.gridAllocation?.gridNodeIds
+  const nodeId = gridNodeIds ? gridNodeIds[row]?.[column] : `node-${row}-${column}`
+  if (!nodeId) return null
   return topology.nodes.some((node) => node.id === nodeId) ? nodeId : null
+}
+
+function topologyNodeCenter(
+  node: IntendedTopology['nodes'][number],
+  geometry: MazeGeometry,
+  axes: NonNullable<ReturnType<typeof topologyGridAxes>>,
+): Point2D {
+  return geometry.gridAllocation?.nodeCentersById?.[node.id]
+    ?? { x: axes.columnCenters[node.column], y: axes.rowCenters[node.row] }
 }
 
 function validateChamberBoundaries(
@@ -513,12 +527,36 @@ function validateChamberBoundaries(
     const maxX = Math.max(...chamber.points.map((point) => point.x))
     const minY = Math.min(...chamber.points.map((point) => point.y))
     const maxY = Math.max(...chamber.points.map((point) => point.y))
+    const chamberWidth = maxX - minX
+    const chamberDepth = maxY - minY
+    const chamberArea = chamberWidth * chamberDepth
+    const areaTolerance = EPSILON * Math.max(1, chamber.areaMetersSquared)
+    if (
+      Math.abs(chamberArea - chamber.areaMetersSquared) > areaTolerance
+      || Math.max(chamberWidth, chamberDepth) > 2 * Math.min(chamberWidth, chamberDepth) + EPSILON
+    ) {
+      issues.push({
+        code: 'invalid-geometry',
+        message: 'Chamber area and aspect ratio must preserve the configured usable footprint and 2:1 maximum.',
+        entityId: chamber.id,
+      })
+    }
     const center = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 }
     const nodeId = topologyNodeAtPoint(center, topology, geometry)
     const node = nodeId ? nodes.get(nodeId) : undefined
     if (!node) {
       issues.push({ code: 'invalid-geometry', message: 'Chamber has no allocated topology location.', entityId: chamber.id })
       continue
+    }
+    if (
+      geometry.entrance.connectedRegionId === node.id
+      || geometry.exit.connectedRegionId === node.id
+    ) {
+      issues.push({
+        code: 'invalid-endpoint',
+        message: 'Entrance and exit must connect to ordinary corridor nodes, not chambers.',
+        entityId: chamber.id,
+      })
     }
     const sides = [
       { axis: 'vertical' as const, coordinate: minX, start: minY, end: maxY, direction: 'west' },
@@ -543,14 +581,35 @@ function validateChamberBoundaries(
             : [Math.max(side.start, wall.minX), Math.min(side.end, wall.maxX)])
         }
       }
-      const hasPassage = topology.edges.some((edge) => {
-        const otherId = edge.from === node.id ? edge.to : edge.to === node.id ? edge.from : null
-        const other = otherId ? nodes.get(otherId) : undefined
-        if (!other) return false
-        return side.direction === 'west' ? other.row === node.row && other.column === node.column - 1
+      const gridNodeIds = topology.gridNodeIds ?? geometry.gridAllocation?.gridNodeIds
+      const passageIntervals = topology.edges.flatMap((edge): Array<[number, number]> => {
+        if (edge.from !== node.id && edge.to !== node.id) return []
+        if (edge.interface && gridNodeIds) {
+          const { first, second } = edge.interface
+          const firstId = gridNodeIds[first.row]?.[first.column]
+          const secondId = gridNodeIds[second.row]?.[second.column]
+          if (firstId !== node.id && secondId !== node.id) return []
+          const roomCell = firstId === node.id ? first : second
+          const otherCell = firstId === node.id ? second : first
+          const direction = roomCell.row === otherCell.row
+            ? roomCell.column < otherCell.column ? 'east' : 'west'
+            : roomCell.row < otherCell.row ? 'south' : 'north'
+          if (direction !== side.direction) return []
+          const along = side.axis === 'vertical'
+            ? geometry.gridAllocation?.rowCenters[roomCell.row]
+            : geometry.gridAllocation?.columnCenters[roomCell.column]
+          return along === undefined ? [] : [[along - width / 2, along + width / 2]]
+        }
+        const otherId = edge.from === node.id ? edge.to : edge.from
+        const other = nodes.get(otherId)
+        if (!other) return []
+        const matches = side.direction === 'west' ? other.row === node.row && other.column === node.column - 1
           : side.direction === 'east' ? other.row === node.row && other.column === node.column + 1
             : side.direction === 'north' ? other.column === node.column && other.row === node.row - 1
               : other.column === node.column && other.row === node.row + 1
+        if (!matches) return []
+        const along = side.axis === 'vertical' ? center.y : center.x
+        return [[along - width / 2, along + width / 2]]
       })
       const endpointOnSide = [geometry.entrance, geometry.exit].some((endpoint) =>
         endpoint.connectedRegionId === node.id
@@ -559,7 +618,8 @@ function validateChamberBoundaries(
             : side.direction === 'north' ? endpoint.position.y <= minY + EPSILON
               : endpoint.position.y >= maxY - EPSILON),
       )
-      if (hasPassage || endpointOnSide) {
+      intervals.push(...passageIntervals)
+      if (endpointOnSide) {
         const along = side.axis === 'vertical' ? center.y : center.x
         intervals.push([along - width / 2, along + width / 2])
       }
@@ -648,25 +708,61 @@ function canonicalEdge(from: string, to: string): string {
 }
 
 function topologyStructureIssue(topology: IntendedTopology): string | null {
-  const rows = topology.nodes.reduce((maximum, node) => Math.max(maximum, node.row), -1) + 1
-  const columns = topology.nodes.reduce((maximum, node) => Math.max(maximum, node.column), -1) + 1
+  const gridNodeIds = topology.gridNodeIds
+  const rows = gridNodeIds?.length
+    ?? topology.nodes.reduce((maximum, node) => Math.max(maximum, node.row), -1) + 1
+  const columns = gridNodeIds?.[0]?.length
+    ?? topology.nodes.reduce((maximum, node) => Math.max(maximum, node.column), -1) + 1
   const nodeIds = new Set(topology.nodes.map((node) => node.id))
   if (
     !Number.isInteger(rows)
     || !Number.isInteger(columns)
     || rows < 1
     || columns < 1
-    || topology.nodes.length !== rows * columns
     || nodeIds.size !== topology.nodes.length
+    || !gridNodeIds && topology.nodes.length !== rows * columns
+    || gridNodeIds && (
+      gridNodeIds.length !== rows
+      || gridNodeIds.some((row) => row.length !== columns)
+      || gridNodeIds.flat().some((id) => id !== null && !nodeIds.has(id))
+      || new Set(gridNodeIds.flat().filter((id): id is string => id !== null)).size !== nodeIds.size
+    )
   ) {
-    return 'Intended topology must contain a complete grid with unique node identifiers.'
+    return 'Intended topology must contain a complete physical-cell map with unique node identifiers.'
   }
-  for (let row = 0; row < rows; row += 1) {
-    for (let column = 0; column < columns; column += 1) {
-      if (!nodeIds.has(`node-${row}-${column}`)) {
-        return 'Intended topology must contain each canonical grid node.'
+  if (!gridNodeIds) {
+    for (let row = 0; row < rows; row += 1) {
+      for (let column = 0; column < columns; column += 1) {
+        if (!nodeIds.has(`node-${row}-${column}`)) {
+          return 'Intended topology must contain each canonical grid node.'
+        }
       }
     }
+  }
+  const cellIds = gridNodeIds ?? Array.from({ length: rows }, (_, row) =>
+    Array.from({ length: columns }, (_, column) => `node-${row}-${column}`))
+  const firstCellById = new Map<string, { row: number; column: number }>()
+  for (let row = 0; row < rows; row += 1) {
+    for (let column = 0; column < columns; column += 1) {
+      const id = cellIds[row]?.[column]
+      if (id && !firstCellById.has(id)) firstCellById.set(id, { row, column })
+    }
+  }
+  if (topology.nodes.some((node) => {
+    const first = firstCellById.get(node.id)
+    const mappedCells = cellIds.flatMap((row, rowIndex) =>
+      row.flatMap((id, columnIndex) => id === node.id ? [{ row: rowIndex, column: columnIndex }] : []),
+    )
+    const footprint = node.footprintCells
+    const footprintMatches = !footprint || (
+      footprint.length === mappedCells.length
+      && footprint.every((cell, index) =>
+        cell.row === mappedCells[index]?.row && cell.column === mappedCells[index]?.column,
+      )
+    )
+    return !first || node.row !== first.row || node.column !== first.column || !footprintMatches
+  })) {
+    return 'Intended topology nodes must identify the first physical cell in each reserved footprint.'
   }
   const seenEdges = new Set<string>()
   for (const edge of topology.edges) {
@@ -676,10 +772,26 @@ function topologyStructureIssue(topology: IntendedTopology): string | null {
     if (
       !from
       || !to
-      || Math.abs(from.row - to.row) + Math.abs(from.column - to.column) !== 1
       || seenEdges.has(key)
     ) {
-      return 'Intended topology connections must be unique and join adjacent grid nodes.'
+      return 'Intended topology connections must be unique and join allocated nodes.'
+    }
+    if (edge.interface) {
+      const { first, second } = edge.interface
+      const isInGrid = (cell: { row: number; column: number }) =>
+        cell.row >= 0 && cell.row < rows && cell.column >= 0 && cell.column < columns
+      if (
+        !isInGrid(first)
+        || !isInGrid(second)
+        || Math.abs(first.row - second.row) + Math.abs(first.column - second.column) !== 1
+        || cellIds[first.row]?.[first.column] === cellIds[second.row]?.[second.column]
+        || ![cellIds[first.row]?.[first.column], cellIds[second.row]?.[second.column]].includes(edge.from)
+        || ![cellIds[first.row]?.[first.column], cellIds[second.row]?.[second.column]].includes(edge.to)
+      ) {
+        return 'Intended topology passage interfaces must join the edge endpoints in adjacent allocated cells.'
+      }
+    } else if (Math.abs(from.row - to.row) + Math.abs(from.column - to.column) !== 1) {
+      return 'A contracted topology passage must identify its physical cell interface.'
     }
     seenEdges.add(key)
   }
@@ -691,7 +803,7 @@ function physicalObstacles(
   minimumPassageWidthMeters: number,
 ): Rectangle[] {
   const clearanceRadius = Math.max(0, minimumPassageWidthMeters / 2 - EPSILON)
-  return geometry.walls.flatMap((wall) => {
+  const wallObstacles = geometry.walls.flatMap((wall) => {
     if (
       wall.kind !== 'straight'
       || !Number.isFinite(wall.start.x)
@@ -705,6 +817,17 @@ function physicalObstacles(
     }
     return [inflated(wallFootprint(wall), clearanceRadius)]
   })
+  const solidObstacles = geometry.solidRegions.flatMap((region) => {
+    const { minX, maxX, minY, maxY } = region.bounds
+    if (
+      region.kind !== 'rectangle'
+      || !Number.isFinite(minX) || !Number.isFinite(maxX)
+      || !Number.isFinite(minY) || !Number.isFinite(maxY)
+      || maxX - minX <= EPSILON || maxY - minY <= EPSILON
+    ) return []
+    return [inflated(region.bounds, clearanceRadius)]
+  })
+  return [...wallObstacles, ...solidObstacles]
 }
 
 function boundaryWitnesses(
@@ -782,24 +905,44 @@ function buildTopologyBoundaryEvidence(
   minimumPassageWidthMeters: number,
 ): TopologyBoundaryEvidence[] {
   if (topologyStructureIssue(topology)) return []
-  const rows = topology.nodes.reduce((maximum, node) => Math.max(maximum, node.row), -1) + 1
-  const columns = topology.nodes.reduce((maximum, node) => Math.max(maximum, node.column), -1) + 1
-  if (rows < 1 || columns < 1 || topology.nodes.length !== rows * columns) return []
-
-  const intendedEdges = new Set(topology.edges.map((edge) => canonicalEdge(edge.from, edge.to)))
-  const nodeIds = new Set(topology.nodes.map((node) => node.id))
+  const gridNodeIds = topology.gridNodeIds
+    ?? geometry.gridAllocation?.gridNodeIds
+    ?? Array.from({ length: topology.nodes.reduce((maximum, node) => Math.max(maximum, node.row), -1) + 1 }, (_, row) =>
+      Array.from(
+        { length: topology.nodes.reduce((maximum, node) => Math.max(maximum, node.column), -1) + 1 },
+        (_, column) => `node-${row}-${column}`,
+      ))
+  const rows = gridNodeIds.length
+  const columns = gridNodeIds[0]?.length ?? 0
+  if (rows < 1 || columns < 1) return []
   const obstacles = physicalObstacles(geometry, minimumPassageWidthMeters)
   const axes = topologyGridAxes(topology, geometry)
   if (!axes) return []
+  const chamberBoundsByNodeId = new Map<string, Rectangle>()
+  for (const chamber of geometry.chambers) {
+    if (chamber.kind !== 'rectangle' || chamber.points.length !== 4) continue
+    const center = {
+      x: chamber.points.reduce((sum, point) => sum + point.x, 0) / chamber.points.length,
+      y: chamber.points.reduce((sum, point) => sum + point.y, 0) / chamber.points.length,
+    }
+    const nodeId = topologyNodeAtPoint(center, topology, geometry)
+    if (!nodeId) continue
+    chamberBoundsByNodeId.set(nodeId, {
+      minX: Math.min(...chamber.points.map((point) => point.x)),
+      maxX: Math.max(...chamber.points.map((point) => point.x)),
+      minY: Math.min(...chamber.points.map((point) => point.y)),
+      maxY: Math.max(...chamber.points.map((point) => point.y)),
+    })
+  }
   const evidence: TopologyBoundaryEvidence[] = []
 
   for (let row = 0; row < rows; row += 1) {
     for (let column = 0; column < columns; column += 1) {
-      const from = `node-${row}-${column}`
-      if (!nodeIds.has(from)) continue
+      const from = gridNodeIds[row]?.[column]
+      if (!from) continue
       const neighbors = [
         {
-          row,
+          row: row,
           column: column + 1,
           axis: 'vertical' as const,
           coordinate: axes.columnBoundaries[column + 1],
@@ -808,7 +951,7 @@ function buildTopologyBoundaryEvidence(
         },
         {
           row: row + 1,
-          column,
+          column: column,
           axis: 'horizontal' as const,
           coordinate: axes.rowBoundaries[row + 1],
           start: axes.columnBoundaries[column],
@@ -817,21 +960,44 @@ function buildTopologyBoundaryEvidence(
       ]
       for (const neighbor of neighbors) {
         if (neighbor.row >= rows || neighbor.column >= columns) continue
-        const to = `node-${neighbor.row}-${neighbor.column}`
-        if (!nodeIds.has(to)) continue
-        const edgeId = `edge-${from}-${to}`
+        const to = gridNodeIds[neighbor.row]?.[neighbor.column]
+        if (!to || to === from) continue
+        const edge = topology.edges.find((candidate) =>
+          canonicalEdge(candidate.from, candidate.to) === canonicalEdge(from, to)
+          && (!candidate.interface || (
+            candidate.interface.first.row === row
+            && candidate.interface.first.column === column
+            && candidate.interface.second.row === neighbor.row
+            && candidate.interface.second.column === neighbor.column
+          ) || (
+            candidate.interface.second.row === row
+            && candidate.interface.second.column === column
+            && candidate.interface.first.row === neighbor.row
+            && candidate.interface.first.column === neighbor.column
+          )),
+        )
+        const chamberBounds = chamberBoundsByNodeId.get(from) ?? chamberBoundsByNodeId.get(to)
+        const boundaryCoordinate = chamberBounds
+          ? neighbor.axis === 'vertical'
+            ? chamberBoundsByNodeId.has(from)
+              ? chamberBounds.maxX
+              : chamberBounds.minX
+            : chamberBoundsByNodeId.has(from)
+              ? chamberBounds.maxY
+              : chamberBounds.minY
+          : neighbor.coordinate
         const boundary = boundaryWitnesses(
           neighbor.axis,
-          neighbor.coordinate,
+          boundaryCoordinate,
           neighbor.start,
           neighbor.end,
           obstacles,
         )
         evidence.push({
-          edgeId,
+          edgeId: edge?.id ?? `boundary-${row}-${column}-${neighbor.row}-${neighbor.column}`,
           from,
           to,
-          expectedTraversable: intendedEdges.has(canonicalEdge(from, to)),
+          expectedTraversable: Boolean(edge),
           physicallyTraversable: boundary.passages.length > 0,
           passageWitnesses: boundary.passages,
           barrierWitness: boundary.barrier,
@@ -975,19 +1141,6 @@ export function compareIntendedTopologyToPhysicalGeometry(
       message: topologyIssue,
     }]
   }
-  const rows = topology.nodes.reduce((maximum, node) => Math.max(maximum, node.row), -1) + 1
-  const columns = topology.nodes.reduce((maximum, node) => Math.max(maximum, node.column), -1) + 1
-  if (rows < 1 || columns < 1 || topology.nodes.length !== rows * columns) {
-    return [{
-      edgeId: 'topology-grid',
-      from: '',
-      to: '',
-      expectedTraversable: false,
-      physicallyTraversable: false,
-      message: 'Intended topology is not a complete rectangular grid.',
-    }]
-  }
-
   return mismatchesFromEvidence(
     buildTopologyBoundaryEvidence(topology, geometry, minimumPassageWidthMeters),
   )
@@ -1107,6 +1260,63 @@ export function reconstructPhysicalNavigation(
     obstacles.push(inflated(footprint, clearanceRadius))
   }
 
+  const solidFootprints: Rectangle[] = []
+  const solidIds = new Set<string>()
+  const solidKeys = new Set<string>()
+  for (const region of geometry.solidRegions) {
+    const { minX, maxX, minY, maxY } = region.bounds
+    const validBounds = region.kind === 'rectangle'
+      && [minX, maxX, minY, maxY].every(Number.isFinite)
+      && maxX - minX > EPSILON
+      && maxY - minY > EPSILON
+      && minX >= -EPSILON
+      && minY >= -EPSILON
+      && maxX <= geometry.boundsWidthMeters + EPSILON
+      && maxY <= geometry.boundsDepthMeters + EPSILON
+    if (!region.id.trim() || solidIds.has(region.id) || !validBounds) {
+      issues.push({
+        code: 'invalid-geometry',
+        message: 'A solid region must have a unique identity and positive finite bounds inside the design area.',
+        entityId: region.id,
+      })
+      continue
+    }
+    solidIds.add(region.id)
+    const footprint = { minX, maxX, minY, maxY }
+    const footprintKey = [minX, maxX, minY, maxY].map((value) => value.toFixed(7)).join('|')
+    if (solidKeys.has(footprintKey)) {
+      issues.push({
+        code: 'invalid-geometry',
+        message: 'Duplicate solid-region footprints overlap exactly.',
+        entityId: region.id,
+      })
+      continue
+    }
+    solidKeys.add(footprintKey)
+    if (wallFootprints.some((wall) =>
+      Math.min(wall.maxX, maxX) - Math.max(wall.minX, minX) > EPSILON
+      && Math.min(wall.maxY, maxY) - Math.max(wall.minY, minY) > EPSILON,
+    )) {
+      issues.push({
+        code: 'invalid-geometry',
+        message: 'A solid region overlaps a removable wall footprint.',
+        entityId: region.id,
+      })
+    }
+    if (solidFootprints.some((other) =>
+      Math.min(other.maxX, maxX) - Math.max(other.minX, minX) > EPSILON
+      && Math.min(other.maxY, maxY) - Math.max(other.minY, minY) > EPSILON,
+    )) {
+      issues.push({
+        code: 'invalid-geometry',
+        message: 'Solid regions must not overlap.',
+        entityId: region.id,
+      })
+    }
+    solidFootprints.push(footprint)
+    obstacles.push(inflated(footprint, clearanceRadius))
+  }
+
   const rectangularChambers: Array<Rectangle & { id: string }> = []
   let chamberIntersectionChecks = 0
   for (const chamber of geometry.chambers) {
@@ -1185,6 +1395,17 @@ export function reconstructPhysicalNavigation(
       rectangularChambers.push({ id: chamber.id, minX, maxX, minY, maxY })
     }
   }
+  for (const solid of solidFootprints) {
+    if (rectangularChambers.some((chamber) =>
+      Math.min(chamber.maxX, solid.maxX) - Math.max(chamber.minX, solid.minX) > EPSILON
+      && Math.min(chamber.maxY, solid.maxY) - Math.max(chamber.minY, solid.minY) > EPSILON,
+    )) {
+      issues.push({
+        code: 'invalid-geometry',
+        message: 'A solid region overlaps a declared usable chamber interior.',
+      })
+    }
+  }
 
   let overlappingChambers = false
   for (let first = 0; first < rectangularChambers.length; first += 1) {
@@ -1231,13 +1452,72 @@ export function reconstructPhysicalNavigation(
       entityId: 'topology-grid',
     })
   }
+  if (topology && geometry.gridAllocation) {
+    const allocation = geometry.gridAllocation
+    const topologyGrid = topology.gridNodeIds
+    const allocationGrid = allocation.gridNodeIds ?? topologyGrid
+    const rows = topologyGrid?.length ?? allocationGrid?.length ?? 0
+    const columns = topologyGrid?.[0]?.length ?? allocationGrid?.[0]?.length ?? 0
+    const mapsMatch = !topologyGrid || (
+      Boolean(allocationGrid)
+      && topologyGrid.length === allocationGrid?.length
+      && topologyGrid.every((row, rowIndex) =>
+        row.length === allocationGrid?.[rowIndex]?.length
+        && row.every((id, columnIndex) => id === allocationGrid?.[rowIndex]?.[columnIndex]),
+      )
+    )
+    const validGrid = !allocationGrid || (
+      allocationGrid.length === rows
+      && allocationGrid.every((row) => row.length === columns)
+      && new Set(allocationGrid.flat().filter((id): id is string => id !== null)).size === topology.nodes.length
+    )
+    const hasNodeBounds = Boolean(allocation.nodeCentersById && allocation.nodeBoundsById)
+    const validNodeBounds = !hasNodeBounds || topology.nodes.every((node) => {
+      const center = allocation.nodeCentersById?.[node.id]
+      const bounds = allocation.nodeBoundsById?.[node.id]
+      return center && bounds
+        && Number.isFinite(center.x) && Number.isFinite(center.y)
+        && center.x >= bounds.minX - EPSILON && center.x <= bounds.maxX + EPSILON
+        && center.y >= bounds.minY - EPSILON && center.y <= bounds.maxY + EPSILON
+        && bounds.minX >= -EPSILON && bounds.maxX <= geometry.boundsWidthMeters + EPSILON
+        && bounds.minY >= -EPSILON && bounds.maxY <= geometry.boundsDepthMeters + EPSILON
+    })
+    const validMappings = mapsMatch && validGrid && validNodeBounds
+    if (!validMappings) {
+      issues.push({
+        code: 'invalid-geometry',
+        message: 'Allocated cell reservations and topology node footprints must agree and remain inside the design bounds.',
+        entityId: 'topology-grid',
+      })
+    }
+    const chamberNodeIds = new Set(topology.nodes.filter((node) => node.kind === 'chamber').map((node) => node.id))
+    const geometryChamberNodeIds = new Set(geometry.chambers.flatMap((chamber) => {
+      const center = {
+        x: chamber.points.reduce((sum, point) => sum + point.x, 0) / chamber.points.length,
+        y: chamber.points.reduce((sum, point) => sum + point.y, 0) / chamber.points.length,
+      }
+      const id = topologyNodeAtPoint(center, topology, geometry)
+      return id ? [id] : []
+    }))
+    if (
+      chamberNodeIds.size !== geometry.chambers.length
+      || chamberNodeIds.size !== geometryChamberNodeIds.size
+      || [...chamberNodeIds].some((id) => !geometryChamberNodeIds.has(id))
+    ) {
+      issues.push({
+        code: 'invalid-geometry',
+        message: 'Every internal chamber must correspond to exactly one contracted chamber topology node.',
+        entityId: 'topology-grid',
+      })
+    }
+  }
   let exterior: Rectangle[] = []
   let enclosureIssues: NavigationIssue[] = []
   let endpointProbes = [geometry.entrance.position, geometry.exit.position]
   if (topology && topologyAxes && issues.length === 0) {
     const anchors = topology.nodes.map((node) => ({
       nodeId: node.id,
-      anchor: { x: topologyAxes.columnCenters[node.column], y: topologyAxes.rowCenters[node.row] },
+      anchor: topologyNodeCenter(node, geometry, topologyAxes),
       physicalComponentId: null,
     }))
     const enclosure = validateExteriorEnclosure(
@@ -1370,10 +1650,7 @@ export function reconstructPhysicalNavigation(
     issues.push(...validateChamberBoundaries(topology, geometry, wallFootprints, minimumPassageWidthMeters))
   }
   const nodeMappings = topology && topologyAxes ? topology.nodes.map((node) => {
-    const anchor = {
-      x: topologyAxes.columnCenters[node.column],
-      y: topologyAxes.rowCenters[node.row],
-    }
+    const anchor = topologyNodeCenter(node, geometry, topologyAxes)
     return {
       nodeId: node.id,
       anchor,
@@ -1396,7 +1673,7 @@ export function reconstructPhysicalNavigation(
       ),
     )
     for (const region of regions) {
-      if (!mappedPhysicalComponents.has(region.id) && !geometry.gridAllocation) {
+      if (!mappedPhysicalComponents.has(region.id)) {
         issues.push({
           code: 'invalid-geometry',
           message: 'A physical free-space region has no intended topology mapping.',
@@ -1428,11 +1705,13 @@ export function reconstructPhysicalNavigation(
     ? topologyNodeAtPoint(geometry.exit.position, topology, geometry)
     : null
   const nodeMappingById = new Map(nodeMappings.map((mapping) => [mapping.nodeId, mapping]))
+  const topologyNodesById = new Map((topology?.nodes ?? []).map((node) => [node.id, node]))
   if (
     topology
     && (
       !entranceTopologyRegionId
       || geometry.entrance.connectedRegionId !== entranceTopologyRegionId
+      || topologyNodesById.get(entranceTopologyRegionId)?.kind !== 'corridor'
       || nodeMappingById.get(entranceTopologyRegionId)?.physicalComponentId !== entranceRegionId
     )
   ) {
@@ -1447,6 +1726,7 @@ export function reconstructPhysicalNavigation(
     && (
       !exitTopologyRegionId
       || geometry.exit.connectedRegionId !== exitTopologyRegionId
+      || topologyNodesById.get(exitTopologyRegionId)?.kind !== 'corridor'
       || nodeMappingById.get(exitTopologyRegionId)?.physicalComponentId !== exitRegionId
     )
   ) {
@@ -1460,7 +1740,6 @@ export function reconstructPhysicalNavigation(
     ? buildTopologyBoundaryEvidence(topology, geometry, minimumPassageWidthMeters)
     : []
   const nodeMappingsById = new Map(nodeMappings.map((mapping) => [mapping.nodeId, mapping]))
-  const topologyNodesById = new Map((topology?.nodes ?? []).map((node) => [node.id, node]))
   const boundaryObstacles = physicalObstacles(geometry, minimumPassageWidthMeters)
   const crossingOffset = Math.min(
     1e-4,
@@ -1952,12 +2231,21 @@ function buildRouteMetricData(
       encounterOffsetMeters: crossingOffset,
       ...(connection.portalId ? { portalId: connection.portalId } : {}),
     })
-    if (
-      (connection.witness.axis === 'vertical'
-        && (fromNode.row !== toNode.row || toNode.column - fromNode.column !== 1))
-      || (connection.witness.axis === 'horizontal'
-        && (fromNode.column !== toNode.column || toNode.row - fromNode.row !== 1))
-    ) {
+    const edge = topology.edges.find((candidate) =>
+      (candidate.from === connection.fromRegionId && candidate.to === connection.toRegionId)
+      || (candidate.to === connection.fromRegionId && candidate.from === connection.toRegionId),
+    )
+    const interfaceCells = edge?.interface
+    const interfaceIsAdjacent = interfaceCells
+      ? Math.abs(interfaceCells.first.row - interfaceCells.second.row)
+          + Math.abs(interfaceCells.first.column - interfaceCells.second.column) === 1
+        && (connection.witness.axis === 'vertical'
+          ? interfaceCells.first.row === interfaceCells.second.row
+          : interfaceCells.first.column === interfaceCells.second.column)
+      : connection.witness.axis === 'vertical'
+        ? fromNode.row === toNode.row && Math.abs(toNode.column - fromNode.column) === 1
+        : fromNode.column === toNode.column && Math.abs(toNode.row - fromNode.row) === 1
+    if (!interfaceIsAdjacent) {
       status = 'incomplete'
     }
   }
@@ -1968,6 +2256,35 @@ function buildRouteMetricData(
     ...physicalObstacles(geometry, minimumPassageWidthMeters),
     ...exterior,
   ]
+  const gridNodeIds = topology.gridNodeIds ?? geometry.gridAllocation?.gridNodeIds
+  const routeBoundsByRegion = new Map<string, Rectangle>()
+  if (gridNodeIds) {
+    for (let row = 0; row < gridNodeIds.length; row += 1) {
+      for (let column = 0; column < (gridNodeIds[row]?.length ?? 0); column += 1) {
+        const regionId = gridNodeIds[row][column]
+        const minX = axes.columnBoundaries[column]
+        const maxX = axes.columnBoundaries[column + 1]
+        const minY = axes.rowBoundaries[row]
+        const maxY = axes.rowBoundaries[row + 1]
+        if (
+          !regionId
+          || minX === undefined || maxX === undefined
+          || minY === undefined || maxY === undefined
+        ) continue
+        const cellBounds = { minX, maxX, minY, maxY }
+        const existing = routeBoundsByRegion.get(regionId)
+          ?? geometry.gridAllocation?.nodeBoundsById?.[regionId]
+        routeBoundsByRegion.set(regionId, existing
+          ? {
+              minX: Math.min(existing.minX, cellBounds.minX),
+              maxX: Math.max(existing.maxX, cellBounds.maxX),
+              minY: Math.min(existing.minY, cellBounds.minY),
+              maxY: Math.max(existing.maxY, cellBounds.maxY),
+            }
+          : cellBounds)
+      }
+    }
+  }
   const locationsByRegion = new Map<string, RouteLocation[]>()
   for (const location of locations) {
     const regionLocations = locationsByRegion.get(location.regionId) ?? []
@@ -1982,7 +2299,7 @@ function buildRouteMetricData(
       status = 'incomplete'
       continue
     }
-    const bounds = {
+    const bounds = routeBoundsByRegion.get(regionId) ?? {
       minX: axes.columnBoundaries[node.column],
       maxX: axes.columnBoundaries[node.column + 1],
       minY: axes.rowBoundaries[node.row],

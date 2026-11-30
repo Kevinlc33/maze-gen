@@ -336,10 +336,11 @@ describe('orthogonal geometry construction', () => {
     })
 
     expect(result.geometry).toEqual({
-      schemaVersion: '1',
+      schemaVersion: '2',
       levelId: 'level-1',
       boundsWidthMeters: 10,
       boundsDepthMeters: 10,
+      solidRegions: [],
       walls: [
         {
           id: 'wall-v-0-0',

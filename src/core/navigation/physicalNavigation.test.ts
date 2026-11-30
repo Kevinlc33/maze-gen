@@ -14,11 +14,12 @@ import {
 
 function referenceGeometry(wallList: Wall[]): MazeGeometry {
   return {
-    schemaVersion: '1',
+    schemaVersion: '2',
     levelId: 'reference',
     boundsWidthMeters: 10,
     boundsDepthMeters: 10,
     walls: wallList,
+    solidRegions: [],
     chambers: [],
     portals: [],
     entrance: {
@@ -357,7 +358,7 @@ describe('physical navigation reconstruction', () => {
     expect(validatePhysicalCandidate(chamberTopology, geometry, 1).status).toBe('invalid')
   })
 
-  it('accepts a physically bounded chamber with intentional one-metre entrances', () => {
+  it('rejects a chamber assigned to the entrance and exit topology nodes', () => {
     const geometry = enclosedReferenceGeometry()
     geometry.chambers = [{
       id: 'room',
@@ -370,7 +371,43 @@ describe('physical navigation reconstruction', () => {
       nodes: [{ ...singleCell.nodes[0], kind: 'chamber' }],
     }
 
-    expect(validatePhysicalCandidate(chamberTopology, geometry, 1).status).toBe('valid')
+    const result = validatePhysicalCandidate(chamberTopology, geometry, 1)
+    expect(result.status).toBe('invalid')
+    expect(result.navigation.issues).toContainEqual(expect.objectContaining({
+      code: 'invalid-endpoint',
+      message: 'Entrance and exit must connect to ordinary corridor nodes, not chambers.',
+    }))
+  })
+
+  it('treats a solid region as a non-traversable physical obstacle', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.solidRegions = [{
+      id: 'solid-divider',
+      kind: 'rectangle',
+      bounds: { minX: 4.5, maxX: 5.5, minY: 1, maxY: 9 },
+    }]
+
+    const result = validatePhysicalCandidate(singleCell, geometry, 1)
+
+    expect(result.status).toBe('invalid')
+    expect(result.eligibleForVerification).toBe(false)
+  })
+
+  it('rejects overlapping solid regions independently of navigation', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.solidRegions = [
+      { id: 'first-solid', kind: 'rectangle', bounds: { minX: 2, maxX: 5, minY: 2, maxY: 5 } },
+      { id: 'second-solid', kind: 'rectangle', bounds: { minX: 4, maxX: 7, minY: 4, maxY: 7 } },
+    ]
+
+    const result = validatePhysicalCandidate(singleCell, geometry, 1)
+
+    expect(result.status).toBe('invalid')
+    expect(result.navigation.issues).toContainEqual(expect.objectContaining({
+      code: 'invalid-geometry',
+      entityId: 'second-solid',
+      message: 'Solid regions must not overlap.',
+    }))
   })
 
   it('rejects a chamber whose declared area differs from its physical interior', () => {

@@ -404,6 +404,7 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
             index,
             CANDIDATE_GENERATOR_ALGORITHM_VERSION,
             result.anchorMappings,
+            result.geometry.solidRegions,
           )
         ) {
           rejectionReasons.push(result.issues[0] ?? `Candidate ${index} returned inconsistent identity or geometry data.`)

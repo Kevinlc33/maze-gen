@@ -70,7 +70,9 @@ describe('validated difficulty evidence adapter', () => {
     const branch = grouping?.groups.find((group) => group.connectionIds.length === 3)
     expect([branch?.fromRegionId, branch?.toRegionId].sort()).toEqual(['node-1-1', 'node-1-2'])
     expect(branch?.connectionIds).toEqual(expect.arrayContaining([
-      expect.stringContaining('node-0-1-node-0-2'),
+      'branch-start-passage-1',
+      'branch-middle-passage-1',
+      'branch-end-passage-1',
     ]))
   })
 

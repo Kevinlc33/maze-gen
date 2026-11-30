@@ -14,14 +14,14 @@ The application SHALL export rendered designs as PNG at a configurable resolutio
 - **THEN** PNG export SHALL remain available without changing project state
 
 ### Requirement: SVG export
-The application SHALL export rendered designs as SVG and SHALL preserve physical proportions and circular arcs.
+The application SHALL export rendered designs as SVG and SHALL preserve physical proportions, circular arcs, and authoritative solid-region geometry.
 
 #### Scenario: Export annotations are selected
 - **WHEN** the user enables optional grid, dimensions, objectives, doors, or candidate overlays
 - **THEN** the export SHALL include the selected presentation without altering the stored geometry
 
 ### Requirement: Versioned project JSON
-The application SHALL save and load a versioned native project containing parameters, geometry, metadata, and algorithm versions.
+The application SHALL save and load a versioned native project containing parameters, walls, solid regions, chambers, metadata, and algorithm versions.
 
 #### Scenario: Project loads successfully
 - **WHEN** a supported project file is loaded
@@ -116,6 +116,13 @@ The application SHALL use a bounded, compact, versioned URL-fragment payload and
 #### Scenario: Geometry algorithms change
 - **WHEN** a persisted design or reconstruction payload was produced by incompatible construction, sizing or navigation algorithms
 - **THEN** the application SHALL distinguish loading and revalidating explicit geometry from seed-based regeneration, SHALL reject incompatible evidence and SHALL NOT claim that the old seed reproduces new geometry
+
+### Requirement: Legacy geometry schema compatibility
+Explicit geometry without authoritative solid-region data SHALL NOT be interpreted as geometry schema version 2 by defaulting `solidRegions` to empty.
+
+#### Scenario: Version-1 geometry is loaded
+- **WHEN** a future project loader encounters version-1 geometry that predates required solid regions
+- **THEN** it SHALL explicitly migrate and revalidate the geometry under the supported compatibility policy or reject it without claiming seed-based reproduction
 
 ### Requirement: Share payload safety
 Encoded and decoded payload lengths SHALL be bounded, every value SHALL be schema-validated, resource safeguards SHALL remain active, and reconstruction SHALL not execute arbitrary code.

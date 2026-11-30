@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_CHAMBERS, DEFAULT_MAZE_CONFIG } from '../config/defaults'
 import { validatePhysicalCandidate } from '../navigation/physicalNavigation'
-import { generateIntendedTopology } from '../topology/generator'
+import { generateIntendedTopology, type IntendedTopology } from '../topology/generator'
 import { verifySolvability } from '../verification/finiteStateVerifier'
 import { constructAllocatedGeometry } from './allocatedConstruction'
-import { allocatePhysicalGrid, enumeratePhysicalGridAllocations } from './physicalAllocation'
+import { allocatePhysicalGrid, enumeratePhysicalGridAllocations, type PhysicalAllocation } from './physicalAllocation'
 import type { MazeGeometry } from './models'
 
 function wallContains(geometry: MazeGeometry, point: { x: number; y: number }): boolean {
@@ -15,6 +15,25 @@ function wallContains(geometry: MazeGeometry, point: { x: number; y: number }): 
     && point.y > Math.min(wall.start.y, wall.end.y) - wall.thicknessMeters / 2
     && point.y < Math.max(wall.start.y, wall.end.y) + wall.thicknessMeters / 2,
   )
+}
+
+function topologyForAllocation(
+  topology: IntendedTopology,
+  allocation: PhysicalAllocation,
+  loopChance?: number,
+): IntendedTopology {
+  return generateIntendedTopology({
+    rows: allocation.rows,
+    columns: allocation.columns,
+    mode: topology.mode,
+    seed: topology.seed,
+    ...(loopChance === undefined ? {} : { loopChance }),
+    gridNodeIds: allocation.gridNodeIds,
+    chamberNodeIds: allocation.chambers.map(({ nodeId }) => nodeId),
+    nodeCentersById: allocation.nodeCentersById,
+    nodeBoundsById: allocation.nodeBoundsById,
+    corridorWidthMeters: allocation.corridorWidthMeters,
+  })
 }
 
 function expectWallCoverage(
@@ -81,9 +100,12 @@ describe('physical grid allocation', () => {
     const dividers = geometry.walls.filter((wall) =>
       wall.kind === 'straight'
       && Math.abs(wall.start.x - x) < 1e-7 && Math.abs(wall.end.x - x) < 1e-7
-      && Math.abs(wall.start.y - y) < 1e-7 && Math.abs(wall.end.y - y) < 1e-7,
     )
     expect(dividers).toHaveLength(1)
+    const divider = dividers[0]
+    if (!divider || divider.kind !== 'straight') throw new Error('Expected one straight divider')
+    expect(divider.start.y).toBeLessThan(y)
+    expect(divider.end.y).toBeGreaterThan(y)
     expect(validatePhysicalCandidate(topology, geometry, 1).status).toBe('valid')
     const modified = { ...geometry, walls: geometry.walls.filter((wall) => wall.id !== dividers[0].id) }
     const connected = {
@@ -98,26 +120,26 @@ describe('physical grid allocation', () => {
   it('joins a perimeter opening near a corner without an undersized wall segment', () => {
     const config = { ...DEFAULT_MAZE_CONFIG, uniformCorridorWidthMeters: 3 }
     const topology = generateIntendedTopology({ rows: 1, columns: 1, mode: 'maze', seed: 'near-corner-opening' })
-    const allocation = allocatePhysicalGrid(topology, config, [
-      { nodeId: 'node-0-0', config: DEFAULT_CHAMBERS[0] },
-    ])
+    const nearCornerConfig = { ...config, widthMeters: 5, depthMeters: 5 }
+    const allocation = allocatePhysicalGrid(topology, nearCornerConfig, [])
     if (!allocation) throw new Error('Expected physical allocation')
-    const construction = constructAllocatedGeometry(topology, config, allocation, [])
+    const construction = constructAllocatedGeometry(topology, nearCornerConfig, allocation, [])
     const geometry = construction.geometry
     if (!geometry) throw new Error(JSON.stringify(construction.issues))
-    expectWallCoverage(geometry, 0, 1, 0, 1.5)
+    expectWallCoverage(geometry, 0, 1, 0, 1)
     expect(wallContains(geometry, { x: 0.5, y: 1.75 })).toBe(false)
     expect(validatePhysicalCandidate(topology, geometry, 1).status).toBe('valid')
   })
 
   it('covers the rectangular perimeter with physical wall footprints except at the two openings', () => {
-    const topology = generateIntendedTopology({ rows: 4, columns: 4, mode: 'maze', seed: 'rectangular-perimeter' })
+    const topology = generateIntendedTopology({ rows: 9, columns: 9, mode: 'maze', seed: 'rectangular-perimeter' })
     const allocation = allocatePhysicalGrid(topology, DEFAULT_MAZE_CONFIG, [
-      { nodeId: 'node-0-0', config: DEFAULT_CHAMBERS[0] },
-      { nodeId: 'node-3-3', config: DEFAULT_CHAMBERS[2] },
+      { nodeId: 'node-2-2', config: DEFAULT_CHAMBERS[0] },
+      { nodeId: 'node-6-6', config: DEFAULT_CHAMBERS[2] },
     ])
     if (!allocation) throw new Error('Expected physical allocation')
-    const geometry = constructAllocatedGeometry(topology, DEFAULT_MAZE_CONFIG, allocation, []).geometry
+    const allocatedTopology = topologyForAllocation(topology, allocation)
+    const geometry = constructAllocatedGeometry(allocatedTopology, DEFAULT_MAZE_CONFIG, allocation, []).geometry
     if (!geometry) throw new Error('Expected physical construction')
     const intervalsAt = (axis: 'x' | 'y', coordinate: number) => {
       const intervals: Array<[number, number]> = []
@@ -150,10 +172,10 @@ describe('physical grid allocation', () => {
       [allocation.rowCenters[0] + openingHalf, allocation.depthMeters],
     ])
     expect(intervalsAt('x', allocation.widthMeters - half)).toEqual([
-      [0, allocation.rowCenters[3] - openingHalf],
-      [allocation.rowCenters[3] + openingHalf, allocation.depthMeters],
+      [0, allocation.rowCenters[8] - openingHalf],
+      [allocation.rowCenters[8] + openingHalf, allocation.depthMeters],
     ])
-    expect(validatePhysicalCandidate(topology, geometry, 1).status).toBe('valid')
+    expect(validatePhysicalCandidate(allocatedTopology, geometry, 1).status).toBe('valid')
   })
 
   it.each([
@@ -174,7 +196,10 @@ describe('physical grid allocation', () => {
       ...DEFAULT_MAZE_CONFIG,
       constructionIncrementMeters: 1e-20,
     }, [{ nodeId: 'node-0-0', config: DEFAULT_CHAMBERS[0] }])
-    expect(search.next()).toEqual({ done: true, value: false })
+    expect(search.next()).toEqual({
+      done: true,
+      value: { complete: false, budgetExceeded: false },
+    })
   })
 
   it('rejects invalid topology, construction increments, and chamber areas', () => {
@@ -237,17 +262,20 @@ describe('physical grid allocation', () => {
   })
 
   it('does not propose an exact-aspect chamber narrower than the corridor', () => {
-    const topology = generateIntendedTopology({ rows: 2, columns: 2, mode: 'maze', seed: 'narrow-aspect' })
+    const topology = generateIntendedTopology({ rows: 5, columns: 5, mode: 'maze', seed: 'narrow-aspect' })
     const search = enumeratePhysicalGridAllocations(topology, {
-      ...DEFAULT_MAZE_CONFIG, widthMeters: 10, depthMeters: 1000, constructionIncrementMeters: null,
-    }, [{ nodeId: 'node-0-0', config: DEFAULT_CHAMBERS[0] }])
+      ...DEFAULT_MAZE_CONFIG, widthMeters: 11, depthMeters: 1000, constructionIncrementMeters: null,
+    }, [{ nodeId: 'node-2-2', config: DEFAULT_CHAMBERS[0] }])
     const first = search.next()
     expect(first.done).toBe(false)
     if (first.done) throw new Error('Expected square chamber allocation')
     const room = first.value.chambers[0]
     expect(room.maxX - room.minX).toBe(4)
     expect(room.maxY - room.minY).toBe(4)
-    expect(search.next()).toEqual({ done: true, value: false })
+    expect(search.next()).toEqual({
+      done: true,
+      value: { complete: false, budgetExceeded: false },
+    })
   })
 
   it('places a portal on a vertical allocated passage', () => {
@@ -299,7 +327,7 @@ describe('physical grid allocation', () => {
     const allocation = allocatePhysicalGrid(topology, config, [])
     expect(allocation).not.toBeNull()
     if (!allocation) throw new Error('Expected compact allocation.')
-    expect([allocation.widthMeters, allocation.depthMeters]).toEqual([7, 7])
+    expect([allocation.widthMeters, allocation.depthMeters]).toEqual([10, 10])
     const construction = constructAllocatedGeometry(topology, config, allocation, [])
     expect(construction.issues).toEqual([])
     if (!construction.geometry) throw new Error('Expected physical construction.')
@@ -313,8 +341,8 @@ describe('physical grid allocation', () => {
   it('reserves the complete default chamber areas without adding subdivision nodes', () => {
     const topology = generateIntendedTopology({ rows: 10, columns: 10, mode: 'maze', seed: 'default-allocation' })
     const assignments = [
-      { nodeId: 'node-0-0', config: DEFAULT_CHAMBERS[0] },
-      { nodeId: 'node-9-9', config: DEFAULT_CHAMBERS[2] },
+      { nodeId: 'node-2-2', config: DEFAULT_CHAMBERS[0] },
+      { nodeId: 'node-7-7', config: DEFAULT_CHAMBERS[2] },
     ]
     const allocation = allocatePhysicalGrid(topology, DEFAULT_MAZE_CONFIG, assignments)
     expect(allocation).not.toBeNull()
@@ -323,10 +351,13 @@ describe('physical grid allocation', () => {
     expect(allocation.chambers.map((room) => [
       (room.maxX - room.minX) * (room.maxY - room.minY),
       room.nodeId,
-    ])).toEqual([[16, 'node-0-0'], [36, 'node-9-9']])
+    ])).toEqual([[16, 'node-2-2'], [36, 'node-7-7']])
     expect(allocation.widthMeters).toBeLessThanOrEqual(40)
     expect(allocation.depthMeters).toBeLessThanOrEqual(40)
-    const construction = constructAllocatedGeometry(topology, DEFAULT_MAZE_CONFIG, allocation, [])
+    const allocatedTopology = topologyForAllocation(topology, allocation)
+    expect(allocatedTopology.nodes).toHaveLength(allocation.activeNodeCount)
+    expect(allocatedTopology.nodes.filter(({ kind }) => kind === 'chamber')).toHaveLength(2)
+    const construction = constructAllocatedGeometry(allocatedTopology, DEFAULT_MAZE_CONFIG, allocation, [])
     expect(construction.issues).toEqual([])
     if (!construction.geometry) throw new Error('Expected physical construction.')
     for (const wall of construction.geometry.walls) {
@@ -346,65 +377,79 @@ describe('physical grid allocation', () => {
       expect(surfaces[2]).toBeGreaterThanOrEqual(0)
       expect(surfaces[3]).toBeLessThanOrEqual(DEFAULT_MAZE_CONFIG.depthMeters)
     }
-    const physical = validatePhysicalCandidate(topology, construction.geometry, 1)
+    const physical = validatePhysicalCandidate(allocatedTopology, construction.geometry, 1)
     expect(physical.status, JSON.stringify({
       issues: physical.navigation.issues,
       mismatches: physical.connectivityMismatches,
     })).toBe('valid')
   })
 
-  it('extends the entrance corridor to the perimeter when another row widens its column', () => {
-    const topology = generateIntendedTopology({ rows: 2, columns: 2, mode: 'maze', seed: 'entrance-stub' })
+  it('keeps the perimeter entrance connected when an internal chamber is reserved', () => {
+    const topology = generateIntendedTopology({ rows: 7, columns: 7, mode: 'maze', seed: 'entrance-stub' })
     const allocation = allocatePhysicalGrid(topology, DEFAULT_MAZE_CONFIG, [
-      { nodeId: 'node-1-0', config: DEFAULT_CHAMBERS[2] },
+      { nodeId: 'node-3-3', config: DEFAULT_CHAMBERS[2] },
     ])
     if (!allocation) throw new Error('Expected physical allocation')
-    const construction = constructAllocatedGeometry(topology, DEFAULT_MAZE_CONFIG, allocation, [])
+    const withoutChamber = allocatePhysicalGrid(topology, DEFAULT_MAZE_CONFIG, [])
+    if (!withoutChamber) throw new Error('Expected corridor-only physical allocation')
+    expect(allocation.corridorWidthMeters).toBe(withoutChamber.corridorWidthMeters)
+    expect(allocation.rowCenters).toEqual(withoutChamber.rowCenters)
+    expect(allocation.columnCenters).toEqual(withoutChamber.columnCenters)
+    const allocatedTopology = topologyForAllocation(topology, allocation)
+    const construction = constructAllocatedGeometry(allocatedTopology, DEFAULT_MAZE_CONFIG, allocation, [])
     if (!construction.geometry) throw new Error('Expected physical construction')
-    const y = allocation.rowCenters[0]
-    expect(wallContains(construction.geometry, { x: 1.1, y })).toBe(false)
-    expect(wallContains(construction.geometry, { x: 1.1, y: y + 0.6 })).toBe(true)
-    const physical = validatePhysicalCandidate(topology, construction.geometry, 1)
+    expect(allocatedTopology.nodes.find(({ id }) =>
+      id === construction.geometry?.entrance.connectedRegionId,
+    )?.kind).toBe('corridor')
+    const physical = validatePhysicalCandidate(allocatedTopology, construction.geometry, 1)
     expect(physical.status, JSON.stringify(physical.navigation.issues)).toBe('valid')
     if (!physical.validatedNavigation) throw new Error('Expected verified physical navigation')
     expect(verifySolvability(physical.validatedNavigation, null).status).toBe('solvable')
   })
 
-  it('extends the exit corridor to the perimeter when another row widens its column', () => {
-    const topology = generateIntendedTopology({ rows: 2, columns: 2, mode: 'maze', seed: 'exit-stub' })
+  it('keeps the perimeter exit connected when an internal chamber is reserved', () => {
+    const topology = generateIntendedTopology({ rows: 7, columns: 7, mode: 'maze', seed: 'exit-stub' })
     const allocation = allocatePhysicalGrid(topology, DEFAULT_MAZE_CONFIG, [
-      { nodeId: 'node-0-1', config: DEFAULT_CHAMBERS[2] },
+      { nodeId: 'node-3-3', config: DEFAULT_CHAMBERS[2] },
     ])
     if (!allocation) throw new Error('Expected physical allocation')
-    const construction = constructAllocatedGeometry(topology, DEFAULT_MAZE_CONFIG, allocation, [])
+    const allocatedTopology = topologyForAllocation(topology, allocation)
+    const construction = constructAllocatedGeometry(allocatedTopology, DEFAULT_MAZE_CONFIG, allocation, [])
     if (!construction.geometry) throw new Error('Expected physical construction')
-    const y = allocation.rowCenters[1]
-    expect(wallContains(construction.geometry, { x: allocation.widthMeters - 1.1, y })).toBe(false)
-    expect(wallContains(construction.geometry, { x: allocation.widthMeters - 1.1, y: y + 0.6 })).toBe(true)
-    const physical = validatePhysicalCandidate(topology, construction.geometry, 1)
+    expect(allocatedTopology.nodes.find(({ id }) =>
+      id === construction.geometry?.exit.connectedRegionId,
+    )?.kind).toBe('corridor')
+    const physical = validatePhysicalCandidate(allocatedTopology, construction.geometry, 1)
     expect(physical.status, JSON.stringify(physical.navigation.issues)).toBe('valid')
     if (!physical.validatedNavigation) throw new Error('Expected verified physical navigation')
     expect(verifySolvability(physical.validatedNavigation, null).status).toBe('solvable')
   })
 
   it('constructs a chamber with four distinct, physically open corridor entrances', () => {
-    const topology = {
-      ...generateIntendedTopology({ rows: 3, columns: 3, mode: 'maze', seed: 'four-room-entrances' }),
-      edges: ['node-0-1', 'node-1-0', 'node-1-2', 'node-2-1'].map((neighbor, index) => ({
-        id: `room-edge-${index}`,
-        from: 'node-1-1',
-        to: neighbor,
-        kind: 'corridor' as const,
-      })),
+    const chamberConfig = {
+      ...DEFAULT_MAZE_CONFIG,
+      widthMeters: 15,
+      depthMeters: 15,
+      uniformCorridorWidthMeters: 1.5,
     }
-    const allocation = allocatePhysicalGrid(topology, DEFAULT_MAZE_CONFIG, [
-      { nodeId: 'node-1-1', config: DEFAULT_CHAMBERS[0] },
+    const topology = {
+      ...generateIntendedTopology({ rows: 5, columns: 5, mode: 'maze', seed: 'four-room-entrances' }),
+    }
+    const allocation = allocatePhysicalGrid(topology, chamberConfig, [
+      { nodeId: 'node-2-2', config: DEFAULT_CHAMBERS[0] },
     ])
     if (!allocation) throw new Error('Expected chamber allocation')
-    const construction = constructAllocatedGeometry(topology, DEFAULT_MAZE_CONFIG, allocation, [])
+    const mappedTopology = topologyForAllocation(topology, allocation, 1)
+    const room = allocation.chambers[0]
+    const chamberTopology = {
+      ...mappedTopology,
+      edges: mappedTopology.edges.filter((edge) =>
+        edge.from === room.nodeId || edge.to === room.nodeId,
+      ),
+    }
+    const construction = constructAllocatedGeometry(chamberTopology, chamberConfig, allocation, [])
     if (!construction.geometry) throw new Error('Expected physical construction')
     const geometry = construction.geometry
-    const room = allocation.chambers[0]
     const x = (room.minX + room.maxX) / 2
     const y = (room.minY + room.maxY) / 2
     for (const point of [
@@ -417,30 +462,27 @@ describe('physical grid allocation', () => {
       { x: x + 1, y: room.minY - 0.25 },
       { x: x + 1, y: room.maxY + 0.25 },
     ]) expect(wallContains(geometry, point)).toBe(true)
-    const physical = validatePhysicalCandidate(topology, geometry, 1)
+    const physical = validatePhysicalCandidate(chamberTopology, geometry, chamberConfig.minimumPassageWidthMeters)
     expect(physical.status, JSON.stringify(physical.navigation.issues)).toBe('valid')
     expect(physical.navigation.connections).toHaveLength(4)
   })
 
   it('proves blocked hybrid adjacencies across space reserved by distant chambers', () => {
-    const topology = generateIntendedTopology({ rows: 2, columns: 8, mode: 'hybrid', seed: DEFAULT_MAZE_CONFIG.seed })
+    const topology = generateIntendedTopology({ rows: 9, columns: 9, mode: 'hybrid', seed: DEFAULT_MAZE_CONFIG.seed })
     const allocation = allocatePhysicalGrid(topology, DEFAULT_MAZE_CONFIG, [
-      { nodeId: 'node-0-0', config: DEFAULT_CHAMBERS[0] },
-      { nodeId: 'node-1-7', config: DEFAULT_CHAMBERS[2] },
+      { nodeId: 'node-2-2', config: DEFAULT_CHAMBERS[0] },
+      { nodeId: 'node-6-6', config: DEFAULT_CHAMBERS[2] },
     ])
     if (!allocation) throw new Error('Expected physical allocation')
-    const construction = constructAllocatedGeometry(topology, DEFAULT_MAZE_CONFIG, allocation, [])
+    const allocatedTopology = topologyForAllocation(topology, allocation)
+    const construction = constructAllocatedGeometry(allocatedTopology, DEFAULT_MAZE_CONFIG, allocation, [])
     if (!construction.geometry) throw new Error('Expected physical construction')
-    const physical = validatePhysicalCandidate(topology, construction.geometry, 1)
+    const physical = validatePhysicalCandidate(allocatedTopology, construction.geometry, 1)
     expect(physical.status, JSON.stringify(physical.navigation.issues)).toBe('valid')
     expect(physical.connectivityMismatches).toEqual([])
-    expect(physical.boundaryEvidence).toContainEqual(expect.objectContaining({
-      from: 'node-0-1',
-      to: 'node-1-1',
-      expectedTraversable: false,
-      physicallyTraversable: false,
-      barrierWitness: expect.objectContaining({ axis: 'horizontal' }),
-    }))
+    expect(physical.boundaryEvidence.some((evidence) =>
+      evidence.expectedTraversable === false && evidence.physicallyTraversable === false,
+    )).toBe(true)
   })
 
   it('uses the configured width throughout ordinary corridor interiors', () => {
@@ -485,60 +527,65 @@ describe('physical grid allocation', () => {
   })
 
   it('reserves a non-square chamber using increment-aligned dimensions', () => {
-    const topology = generateIntendedTopology({ rows: 2, columns: 2, mode: 'maze', seed: 'rectangular-chamber' })
+    const topology = generateIntendedTopology({ rows: 9, columns: 9, mode: 'maze', seed: 'rectangular-chamber' })
     const chamber = { ...DEFAULT_CHAMBERS[0], areaMetersSquared: 24 }
     const allocation = allocatePhysicalGrid(topology, DEFAULT_MAZE_CONFIG, [
-      { nodeId: 'node-0-0', config: chamber },
+      { nodeId: 'node-4-4', config: chamber },
     ])
     expect(allocation).not.toBeNull()
     if (!allocation) throw new Error('Expected rectangular chamber allocation.')
     const room = allocation.chambers[0]
-    expect([room.maxX - room.minX, room.maxY - room.minY]).toEqual([4, 6])
+    expect([room.widthMeters, room.depthMeters].sort((a, b) => a - b)).toEqual([4, 6])
     expect((room.maxX - room.minX) * (room.maxY - room.minY)).toBe(24)
-    expect(topology.nodes).toHaveLength(4)
-    const construction = constructAllocatedGeometry(topology, DEFAULT_MAZE_CONFIG, allocation, [])
+    expect(topology.nodes).toHaveLength(81)
+    const allocatedTopology = topologyForAllocation(topology, allocation)
+    const construction = constructAllocatedGeometry(allocatedTopology, DEFAULT_MAZE_CONFIG, allocation, [])
     expect(construction.issues).toEqual([])
     if (!construction.geometry) throw new Error('Expected physical construction.')
-    const physical = validatePhysicalCandidate(topology, construction.geometry, 1)
+    const physical = validatePhysicalCandidate(allocatedTopology, construction.geometry, 1)
     expect(physical.status, JSON.stringify(physical.navigation.issues)).toBe('valid')
   })
 
   it('does not invent increment-aligned dimensions for an incompatible chamber area', () => {
-    const topology = generateIntendedTopology({ rows: 2, columns: 2, mode: 'maze', seed: 'incompatible-area' })
+    const topology = generateIntendedTopology({ rows: 9, columns: 9, mode: 'maze', seed: 'incompatible-area' })
     const chamber = { ...DEFAULT_CHAMBERS[0], areaMetersSquared: 24.1 }
     expect(allocatePhysicalGrid(topology, DEFAULT_MAZE_CONFIG, [
-      { nodeId: 'node-0-0', config: chamber },
+      { nodeId: 'node-4-4', config: chamber },
     ])).toBeNull()
   })
 
   it('rotates a rectangular chamber when only the rotated footprint fits', () => {
-    const topology = generateIntendedTopology({ rows: 2, columns: 2, mode: 'maze', seed: 'rotated-room' })
-    const config = { ...DEFAULT_MAZE_CONFIG, widthMeters: 10, depthMeters: 8 }
+    const topology = generateIntendedTopology({ rows: 5, columns: 7, mode: 'maze', seed: 'rotated-room' })
+    const config = { ...DEFAULT_MAZE_CONFIG, widthMeters: 15, depthMeters: 11 }
     const chamber = { ...DEFAULT_CHAMBERS[0], areaMetersSquared: 24 }
-    const allocation = allocatePhysicalGrid(topology, config, [{ nodeId: 'node-0-0', config: chamber }])
+    const allocation = allocatePhysicalGrid(topology, config, [{ nodeId: 'node-2-3', config: chamber }])
     if (!allocation) throw new Error('Expected rotated chamber to fit')
     const room = allocation.chambers[0]
     expect([room.maxX - room.minX, room.maxY - room.minY]).toEqual([6, 4])
-    expect([allocation.widthMeters, allocation.depthMeters]).toEqual([10, 8])
-    const construction = constructAllocatedGeometry(topology, config, allocation, [])
+    expect([allocation.widthMeters, allocation.depthMeters]).toEqual([15, 11])
+    const allocatedTopology = topologyForAllocation(topology, allocation)
+    const construction = constructAllocatedGeometry(allocatedTopology, config, allocation, [])
     if (!construction.geometry) throw new Error('Expected rotated chamber construction')
-    expect(validatePhysicalCandidate(topology, construction.geometry, 1).status).toBe('valid')
-    expect(allocatePhysicalGrid(topology, config, [{ nodeId: 'node-0-0', config: chamber }]))
+    expect(validatePhysicalCandidate(allocatedTopology, construction.geometry, 1).status).toBe('valid')
+    expect(allocatePhysicalGrid(topology, config, [{ nodeId: 'node-2-3', config: chamber }]))
       .toEqual(allocation)
   })
 
-  it('finds a less square chamber when neither orientation of the closest rectangle fits', () => {
-    const topology = generateIntendedTopology({ rows: 2, columns: 2, mode: 'maze', seed: 'elongated-room' })
-    const config = { ...DEFAULT_MAZE_CONFIG, widthMeters: 7, depthMeters: 12 }
-    const chamber = { ...DEFAULT_CHAMBERS[0], areaMetersSquared: 24 }
-    const allocation = allocatePhysicalGrid(topology, config, [{ nodeId: 'node-0-0', config: chamber }])
+  it('finds the least elongated increment-aligned chamber within the 2:1 limit', () => {
+    const topology = generateIntendedTopology({ rows: 7, columns: 9, mode: 'maze', seed: 'elongated-room' })
+    const config = { ...DEFAULT_MAZE_CONFIG, widthMeters: 19, depthMeters: 15 }
+    const chamber = { ...DEFAULT_CHAMBERS[0], areaMetersSquared: 28 }
+    const allocation = allocatePhysicalGrid(topology, config, [{ nodeId: 'node-3-4', config: chamber }])
     if (!allocation) throw new Error('Expected elongated chamber to fit')
     const room = allocation.chambers[0]
-    expect([room.maxX - room.minX, room.maxY - room.minY]).toEqual([3, 8])
-    expect([allocation.widthMeters, allocation.depthMeters]).toEqual([7, 12])
-    const construction = constructAllocatedGeometry(topology, config, allocation, [])
+    expect((room.maxX - room.minX) * (room.maxY - room.minY)).toBe(28)
+    expect(Math.max(room.widthMeters, room.depthMeters) / Math.min(room.widthMeters, room.depthMeters))
+      .toBeLessThanOrEqual(2)
+    expect([allocation.widthMeters, allocation.depthMeters]).toEqual([19, 15])
+    const allocatedTopology = topologyForAllocation(topology, allocation)
+    const construction = constructAllocatedGeometry(allocatedTopology, config, allocation, [])
     if (!construction.geometry) throw new Error('Expected elongated chamber construction')
-    expect(validatePhysicalCandidate(topology, construction.geometry, 1).status).toBe('valid')
+    expect(validatePhysicalCandidate(allocatedTopology, construction.geometry, 1).status).toBe('valid')
   })
 
   it('does not route between disconnected endpoints through exterior residual space', () => {

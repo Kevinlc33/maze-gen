@@ -4,11 +4,12 @@ import type { MazeGeometry } from '../core/geometry/models'
 import { MazeViewport } from './MazeViewport'
 
 const geometry: MazeGeometry = {
-  schemaVersion: '1',
+  schemaVersion: '2',
   levelId: 'viewport-reference',
   boundsWidthMeters: 20,
   boundsDepthMeters: 10,
   walls: [{ id: 'wall', kind: 'straight', start: { x: 2, y: 3 }, end: { x: 8, y: 3 }, thicknessMeters: 0.5 }],
+  solidRegions: [],
   chambers: [],
   portals: [],
   entrance: { id: 'in', kind: 'entrance', position: { x: 1, y: 1 }, connectedRegionId: 'a' },
@@ -91,6 +92,33 @@ describe('read-only maze viewport', () => {
     fireEvent.click(screen.getByLabelText('Entrance and exit'))
     expect(screen.queryByText('Entrance')).not.toBeInTheDocument()
     expect(screen.queryByText('Exit')).not.toBeInTheDocument()
+  })
+
+  it('renders authoritative solid regions and highlights modified candidate bounds', () => {
+    const reference: MazeGeometry = {
+      ...geometry,
+      solidRegions: [{
+        id: 'solid',
+        kind: 'rectangle',
+        bounds: { minX: 4, maxX: 6, minY: 4, maxY: 6 },
+      }],
+    }
+    const candidate: MazeGeometry = {
+      ...reference,
+      solidRegions: [{
+        id: 'solid',
+        kind: 'rectangle',
+        bounds: { minX: 5, maxX: 7, minY: 4, maxY: 6 },
+      }],
+    }
+    render(<MazeViewport geometry={reference} candidateOverlays={[{ id: 'solid-change', geometry: candidate }]} />)
+
+    const solid = screen.getByTestId('solid-region-solid')
+    expect(solid).toHaveAttribute('x', '4')
+    expect(solid).toHaveAttribute('width', '2')
+    fireEvent.click(screen.getByLabelText('Difficulty candidates'))
+    expect(screen.getByText('Added solid region: solid').parentElement).toHaveAttribute('x', '5')
+    expect(screen.getByText('Removed solid region: solid').parentElement).toHaveAttribute('x', '4')
   })
 
   it('highlights restricted doors and selects an informational candidate without editing geometry', () => {

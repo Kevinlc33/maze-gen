@@ -24,6 +24,16 @@ export interface ChamberRegion extends StableEntity {
   points: Point2D[]
 }
 
+export interface SolidRegion extends StableEntity {
+  kind: 'rectangle'
+  bounds: {
+    minX: number
+    maxX: number
+    minY: number
+    maxY: number
+  }
+}
+
 export interface DoorPortal extends StableEntity {
   kind: 'portal'
   type: DoorType
@@ -40,11 +50,12 @@ export interface EntranceExit extends StableEntity {
 }
 
 export interface MazeGeometry {
-  schemaVersion: '1'
+  schemaVersion: '2'
   levelId: string
   boundsWidthMeters: number
   boundsDepthMeters: number
   walls: Wall[]
+  solidRegions: SolidRegion[]
   chambers: ChamberRegion[]
   portals: DoorPortal[]
   entrance: EntranceExit
@@ -55,5 +66,13 @@ export interface MazeGeometry {
     rowCenters: number[]
     columnBoundaries: number[]
     rowBoundaries: number[]
+    gridNodeIds?: Array<Array<string | null>>
+    nodeCentersById?: Record<string, Point2D>
+    nodeBoundsById?: Record<string, {
+      minX: number
+      maxX: number
+      minY: number
+      maxY: number
+    }>
   }
 }

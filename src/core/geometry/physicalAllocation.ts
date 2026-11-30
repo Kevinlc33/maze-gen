@@ -1,26 +1,56 @@
-import type { MazeConfig } from '../domain/types'
+import type { MazeConfig, Point2D } from '../domain/types'
 import type { IntendedTopology } from '../topology/generator'
 import type { ChamberAssignment } from './orthogonalConstruction'
 import { GEOMETRY_EPSILON_METERS } from './precision'
+
+interface CellCoordinate {
+  row: number
+  column: number
+}
+
+interface Rectangle {
+  minX: number
+  maxX: number
+  minY: number
+  maxY: number
+}
 
 export interface PhysicalAllocation {
   corridorWidthMeters: number
   wallThicknessMeters: number
   widthMeters: number
   depthMeters: number
+  rows: number
+  columns: number
   columnCenters: number[]
   rowCenters: number[]
   columnBoundaries: number[]
   rowBoundaries: number[]
-  chambers: Array<{
+  gridNodeIds: Array<Array<string | null>>
+  nodeCentersById: Record<string, Point2D>
+  nodeBoundsById: Record<string, Rectangle>
+  activeNodeCount: number
+  chambers: Array<Rectangle & {
     id: string
     nodeId: string
-    minX: number
-    maxX: number
-    minY: number
-    maxY: number
+    row: number
+    column: number
+    widthMeters: number
+    depthMeters: number
     areaMetersSquared: number
+    gridCells: CellCoordinate[]
+    reservedCells: CellCoordinate[]
   }>
+}
+
+interface RoomDimensions {
+  width: number
+  depth: number
+}
+
+export interface PhysicalAllocationSearchResult {
+  complete: boolean
+  budgetExceeded: boolean
 }
 
 function onIncrement(value: number, increment: number | null): boolean {
@@ -34,39 +64,88 @@ function chamberDimensions(
   area: number,
   minimumWidth: number,
   increment: number | null,
-): { values: Array<{ width: number; depth: number }>; complete: boolean } {
-  if (!Number.isFinite(area) || area <= 0) return { values: [], complete: false }
-  const root = Math.sqrt(area)
+): { values: RoomDimensions[]; complete: boolean } {
+  if (!Number.isFinite(area) || area <= 0) return { values: [], complete: true }
   if (increment === null) {
-    return { values: root >= minimumWidth ? [{ width: root, depth: root }] : [], complete: false }
+    const side = Math.sqrt(area)
+    return side >= minimumWidth
+      ? { values: [{ width: side, depth: side }], complete: false }
+      : { values: [], complete: false }
   }
-  const firstStep = Math.floor((root + GEOMETRY_EPSILON_METERS) / increment)
+  const firstStep = Math.floor((Math.sqrt(area) + GEOMETRY_EPSILON_METERS) / increment)
   const lastStep = Math.max(1, Math.ceil((minimumWidth - GEOMETRY_EPSILON_METERS) / increment))
-  if (!Number.isSafeInteger(firstStep) || !Number.isSafeInteger(lastStep)) return { values: [], complete: false }
-  const dimensions: Array<{ width: number; depth: number }> = []
+  if (!Number.isSafeInteger(firstStep) || !Number.isSafeInteger(lastStep)) {
+    return { values: [], complete: false }
+  }
+  const dimensions: RoomDimensions[] = []
   for (let step = firstStep; step >= lastStep && firstStep - step < 10_000; step -= 1) {
     const width = step * increment
     const depth = area / width
-    if (depth >= minimumWidth - GEOMETRY_EPSILON_METERS && onIncrement(depth, increment)) {
+    const ratio = Math.max(width, depth) / Math.min(width, depth)
+    if (
+      depth >= minimumWidth - GEOMETRY_EPSILON_METERS
+      && ratio <= 2 + GEOMETRY_EPSILON_METERS
+      && onIncrement(depth, increment)
+    ) {
       dimensions.push({ width, depth })
-      if (Math.abs(width - depth) > GEOMETRY_EPSILON_METERS) dimensions.push({ width: depth, depth: width })
+      if (Math.abs(width - depth) > GEOMETRY_EPSILON_METERS) {
+        dimensions.push({ width: depth, depth: width })
+      }
     }
   }
+  dimensions.sort((left, right) =>
+    Math.abs(Math.log(left.width / left.depth))
+      - Math.abs(Math.log(right.width / right.depth))
+    || left.width - right.width
+    || left.depth - right.depth,
+  )
   return { values: dimensions, complete: firstStep - lastStep < 10_000 }
 }
 
-function axis(halfWidths: number[], wallThickness: number) {
-  const centers = [wallThickness + halfWidths[0]]
-  const boundaries = [0]
-  for (let index = 1; index < halfWidths.length; index += 1) {
-    boundaries.push(centers[index - 1] + halfWidths[index - 1] + wallThickness / 2)
-    centers.push(
-      centers[index - 1] + halfWidths[index - 1] + wallThickness + halfWidths[index],
-    )
+function regularAxis(count: number, corridorWidth: number, wallThickness: number) {
+  const pitch = corridorWidth + wallThickness
+  const centers = Array.from({ length: count }, (_, index) =>
+    wallThickness + corridorWidth / 2 + index * pitch)
+  const boundaries = [
+    0,
+    ...Array.from({ length: Math.max(0, count - 1) }, (_, index) =>
+      centers[index] + corridorWidth / 2 + wallThickness / 2),
+    count * pitch + wallThickness,
+  ]
+  return { centers, boundaries, size: count * pitch + wallThickness }
+}
+
+function touchedCells(
+  rectangle: Rectangle,
+  rowCenters: number[],
+  columnCenters: number[],
+  corridorWidth: number,
+  wallThickness: number,
+): CellCoordinate[] {
+  const halfPitch = (corridorWidth + wallThickness) / 2
+  const touched: CellCoordinate[] = []
+  for (let row = 0; row < rowCenters.length; row += 1) {
+    const top = rowCenters[row] - halfPitch
+    const bottom = rowCenters[row] + halfPitch
+    if (bottom <= rectangle.minY + GEOMETRY_EPSILON_METERS
+      || top >= rectangle.maxY - GEOMETRY_EPSILON_METERS) continue
+    for (let column = 0; column < columnCenters.length; column += 1) {
+      const left = columnCenters[column] - halfPitch
+      const right = columnCenters[column] + halfPitch
+      if (
+        right > rectangle.minX + GEOMETRY_EPSILON_METERS
+        && left < rectangle.maxX - GEOMETRY_EPSILON_METERS
+      ) touched.push({ row, column })
+    }
   }
-  const size = centers[centers.length - 1] + halfWidths[halfWidths.length - 1] + wallThickness
-  boundaries.push(size)
-  return { centers, boundaries, size }
+  return touched
+}
+
+function overlaps(left: Rectangle, right: Rectangle): boolean {
+  return left.minX < right.maxX - GEOMETRY_EPSILON_METERS
+    && left.maxX > right.minX + GEOMETRY_EPSILON_METERS
+    && left.minY < right.maxY - GEOMETRY_EPSILON_METERS
+    && left.maxY > right.minY + GEOMETRY_EPSILON_METERS
 }
 
 export function allocatePhysicalGrid(
@@ -82,18 +161,38 @@ export function* enumeratePhysicalGridAllocations(
   topology: IntendedTopology,
   config: MazeConfig,
   assignments: readonly ChamberAssignment[],
-): Generator<PhysicalAllocation, boolean> {
+  maximumCombinations = 4_096,
+): Generator<PhysicalAllocation, PhysicalAllocationSearchResult> {
+  if (!Number.isSafeInteger(maximumCombinations) || maximumCombinations < 1) {
+    return { complete: false, budgetExceeded: false }
+  }
   const rows = topology.nodes.reduce((maximum, node) => Math.max(maximum, node.row), -1) + 1
   const columns = topology.nodes.reduce((maximum, node) => Math.max(maximum, node.column), -1) + 1
-  if (rows < 1 || columns < 1 || topology.nodes.length !== rows * columns) return false
+  if (rows < 1 || columns < 1 || topology.nodes.length !== rows * columns) {
+    return { complete: false, budgetExceeded: false }
+  }
   const increment = config.constructionIncrementMeters
-  if (increment !== null && (!Number.isFinite(increment) || increment <= 0)) return false
+  if (increment !== null && (!Number.isFinite(increment) || increment <= 0)) {
+    return { complete: false, budgetExceeded: false }
+  }
   const wallThickness = config.wallThicknessMeters
   const minimumWidth = config.minimumPassageWidthMeters
-  const requestedWidth = config.uniformCorridorWidthMeters
-  const corridorWidth = requestedWidth ?? (
-    increment === null ? minimumWidth : Math.ceil((minimumWidth - GEOMETRY_EPSILON_METERS) / increment) * increment
+  const minimumCorridorWidth = increment === null
+    ? minimumWidth
+    : Math.ceil((minimumWidth - GEOMETRY_EPSILON_METERS) / increment) * increment
+  const chamberWidthLimit = assignments.reduce((maximum, assignment) =>
+    assignment.config.enabled
+      ? Math.min(maximum, Math.sqrt(assignment.config.areaMetersSquared))
+      : maximum,
+  Number.POSITIVE_INFINITY)
+  const maximumGridWidth = Math.min(
+    (config.widthMeters - wallThickness) / columns - wallThickness,
+    (config.depthMeters - wallThickness) / rows - wallThickness,
+    chamberWidthLimit,
   )
+  const corridorWidth = config.uniformCorridorWidthMeters ?? (increment === null
+    ? maximumGridWidth
+    : Math.floor((maximumGridWidth + GEOMETRY_EPSILON_METERS) / increment) * increment)
   if (
     !Number.isFinite(wallThickness)
     || !Number.isFinite(minimumWidth)
@@ -104,107 +203,216 @@ export function* enumeratePhysicalGridAllocations(
     || config.depthMeters <= 0
     || !Number.isFinite(corridorWidth)
     || wallThickness <= 0
-    || corridorWidth < minimumWidth - GEOMETRY_EPSILON_METERS
+    || corridorWidth < minimumCorridorWidth - GEOMETRY_EPSILON_METERS
     || !onIncrement(wallThickness, increment)
     || !onIncrement(corridorWidth, increment)
-  ) return false
+  ) return { complete: false, budgetExceeded: false }
 
   const nodes = new Map(topology.nodes.map((node) => [node.id, node]))
-  const usedNodes = new Set<string>()
-  let exhaustive = true
-  const rooms: Array<{
+  const roomOptions: Array<{
     assignment: ChamberAssignment
-    row: number
-    column: number
-    dimensions: Array<{ width: number; depth: number }>
+    node: IntendedTopology['nodes'][number]
+    dimensions: RoomDimensions[]
   }> = []
+  const assignedNodes = new Set<string>()
+  let exhaustive = true
   for (const assignment of assignments) {
     const node = nodes.get(assignment.nodeId)
     const chamber = assignment.config
     const dimensions = chamberDimensions(chamber.areaMetersSquared, corridorWidth, increment)
     if (
       !node
-      || usedNodes.has(node.id)
+      || assignedNodes.has(node.id)
       || !chamber.enabled
       || dimensions.values.length === 0
       || chamber.areaMetersSquared < chamber.minimumAreaMetersSquared
       || chamber.areaMetersSquared > chamber.maximumAreaMetersSquared
-    ) return false
-    usedNodes.add(node.id)
+    ) return { complete: false, budgetExceeded: false }
+    assignedNodes.add(node.id)
     exhaustive &&= dimensions.complete
-    rooms.push({ assignment, row: node.row, column: node.column, dimensions: dimensions.values })
+    roomOptions.push({ assignment, node, dimensions: dimensions.values })
   }
-  if (increment === null && rooms.length === 1) {
-    const room = rooms[0]
-    const targetAspect = config.widthMeters / config.depthMeters
-    const widthOffset = (columns - 1) * corridorWidth + (columns + 1) * wallThickness
-    const depthOffset = (rows - 1) * corridorWidth + (rows + 1) * wallThickness
-    const linear = widthOffset - targetAspect * depthOffset
-    const width = (Math.sqrt(linear * linear + 4 * targetAspect * room.assignment.config.areaMetersSquared) - linear) / 2
-    const depth = room.assignment.config.areaMetersSquared / width
-    if (
-      Number.isFinite(width)
-      && Number.isFinite(depth)
-      && width >= corridorWidth - GEOMETRY_EPSILON_METERS
-      && depth >= corridorWidth - GEOMETRY_EPSILON_METERS
-    ) room.dimensions.push({ width, depth })
-  }
+
+  const x = regularAxis(columns, corridorWidth, wallThickness)
+  const y = regularAxis(rows, corridorWidth, wallThickness)
+  if (
+    x.size > config.widthMeters + GEOMETRY_EPSILON_METERS
+    || y.size > config.depthMeters + GEOMETRY_EPSILON_METERS
+  ) return { complete: false, budgetExceeded: false }
+
   let combinations = 1
-  for (const room of rooms) {
-    if (combinations > 4096 / room.dimensions.length) {
+  let budgetExceeded = false
+  for (const room of roomOptions) {
+    if (combinations > maximumCombinations / room.dimensions.length) {
       exhaustive = false
-      combinations = 4096
+      budgetExceeded = true
+      combinations = maximumCombinations
       break
     }
     combinations *= room.dimensions.length
   }
+
   for (let combination = 0; combination < combinations; combination += 1) {
     let remaining = combination
-    const orientedRooms = rooms.map((room) => {
-      const dimensions = room.dimensions[remaining % room.dimensions.length]
-      remaining = Math.floor(remaining / room.dimensions.length)
-      return { ...room, ...dimensions }
-    })
-    const columnHalves = Array.from({ length: columns }, () => corridorWidth / 2)
-    const rowHalves = Array.from({ length: rows }, () => corridorWidth / 2)
-    for (const room of orientedRooms) {
-      columnHalves[room.column] = Math.max(columnHalves[room.column], room.width / 2)
-      rowHalves[room.row] = Math.max(rowHalves[room.row], room.depth / 2)
-    }
-    const x = axis(columnHalves, wallThickness)
-    const y = axis(rowHalves, wallThickness)
-    if (
-      x.size > config.widthMeters + GEOMETRY_EPSILON_METERS
-      || y.size > config.depthMeters + GEOMETRY_EPSILON_METERS
-    ) continue
-    const chambers = orientedRooms.map(({ assignment, row, column, width, depth }) => ({
-      id: assignment.config.id,
-      nodeId: assignment.nodeId,
-      minX: x.centers[column] - width / 2,
-      maxX: x.centers[column] + width / 2,
-      minY: y.centers[row] - depth / 2,
-      maxY: y.centers[row] + depth / 2,
-      areaMetersSquared: assignment.config.areaMetersSquared,
-    }))
-    if (
-      !onIncrement(x.size, increment)
-      || !onIncrement(y.size, increment)
-      || chambers.some((room) =>
-        !onIncrement(room.minX, increment) || !onIncrement(room.maxX, increment)
-        || !onIncrement(room.minY, increment) || !onIncrement(room.maxY, increment),
+    const rooms: PhysicalAllocation['chambers'] = []
+    const reservations: CellCoordinate[][] = []
+    let valid = true
+    for (const option of roomOptions) {
+      const dimensions = option.dimensions[remaining % option.dimensions.length]
+      remaining = Math.floor(remaining / option.dimensions.length)
+      const centerX = x.centers[option.node.column]
+      const centerY = y.centers[option.node.row]
+      const minX = increment === null
+        ? centerX - dimensions.width / 2
+        : Math.round((centerX - dimensions.width / 2) / increment) * increment
+      const minY = increment === null
+        ? centerY - dimensions.depth / 2
+        : Math.round((centerY - dimensions.depth / 2) / increment) * increment
+      const room: PhysicalAllocation['chambers'][number] = {
+        id: option.assignment.config.id,
+        nodeId: option.node.id,
+        row: option.node.row,
+        column: option.node.column,
+        minX,
+        maxX: minX + dimensions.width,
+        minY,
+        maxY: minY + dimensions.depth,
+        widthMeters: dimensions.width,
+        depthMeters: dimensions.depth,
+        areaMetersSquared: option.assignment.config.areaMetersSquared,
+        gridCells: [],
+        reservedCells: [],
+      }
+      const wallFootprint = {
+        minX: room.minX - wallThickness / 2,
+        maxX: room.maxX + wallThickness / 2,
+        minY: room.minY - wallThickness / 2,
+        maxY: room.maxY + wallThickness / 2,
+      }
+      if (
+        wallFootprint.minX < wallThickness - GEOMETRY_EPSILON_METERS
+        || wallFootprint.maxX > x.size - wallThickness + GEOMETRY_EPSILON_METERS
+        || wallFootprint.minY < wallThickness - GEOMETRY_EPSILON_METERS
+        || wallFootprint.maxY > y.size - wallThickness + GEOMETRY_EPSILON_METERS
+        || !onIncrement(room.minX, increment)
+        || !onIncrement(room.maxX, increment)
+        || !onIncrement(room.minY, increment)
+        || !onIncrement(room.maxY, increment)
+      ) {
+        valid = false
+        break
+      }
+      const reservedCells = touchedCells(
+        wallFootprint,
+        y.centers,
+        x.centers,
+        corridorWidth,
+        wallThickness,
       )
-    ) continue
+      room.reservedCells = reservedCells
+      room.gridCells = touchedCells(
+        room,
+        y.centers,
+        x.centers,
+        corridorWidth,
+        wallThickness,
+      )
+      if (
+        reservedCells.length === 0
+        || room.gridCells.length === 0
+        || reservedCells.some((cell) =>
+          cell.row === 0 || cell.row === rows - 1
+          || cell.column === 0 || cell.column === columns - 1,
+        )
+        || !room.gridCells.some((cell) =>
+          cell.row === room.row && cell.column === room.column,
+        )
+      ) {
+        valid = false
+        break
+      }
+      if (rooms.some((other) =>
+        overlaps(wallFootprint, {
+          minX: other.minX - wallThickness / 2,
+          maxX: other.maxX + wallThickness / 2,
+          minY: other.minY - wallThickness / 2,
+          maxY: other.maxY + wallThickness / 2,
+        }),
+      )) {
+        valid = false
+        break
+      }
+      if (reservations.some((otherCells) => reservedCells.some((cell) =>
+        otherCells.some((otherCell) =>
+          Math.abs(cell.row - otherCell.row) + Math.abs(cell.column - otherCell.column) <= 1,
+        ),
+      ))) {
+        valid = false
+        break
+      }
+      rooms.push(room)
+      reservations.push(reservedCells)
+    }
+    if (!valid) continue
+
+    const gridNodeIds: Array<Array<string | null>> = Array.from({ length: rows }, (_, row) =>
+      Array.from({ length: columns }, (_, column) => `node-${row}-${column}`))
+    const nodeCentersById: Record<string, Point2D> = {}
+    const nodeBoundsById: Record<string, Rectangle> = {}
+    for (let row = 0; row < rows; row += 1) {
+      for (let column = 0; column < columns; column += 1) {
+        const id = gridNodeIds[row][column]
+        if (!id) continue
+        nodeCentersById[id] = { x: x.centers[column], y: y.centers[row] }
+        nodeBoundsById[id] = {
+          minX: x.centers[column] - corridorWidth / 2,
+          maxX: x.centers[column] + corridorWidth / 2,
+          minY: y.centers[row] - corridorWidth / 2,
+          maxY: y.centers[row] + corridorWidth / 2,
+        }
+      }
+    }
+    for (let index = 0; index < rooms.length; index += 1) {
+      const room = rooms[index]
+      if (!room) continue
+      for (const cell of reservations[index] ?? []) gridNodeIds[cell.row][cell.column] = null
+      for (const cell of room.gridCells) gridNodeIds[cell.row][cell.column] = room.nodeId
+      nodeCentersById[room.nodeId] = {
+        x: (room.minX + room.maxX) / 2,
+        y: (room.minY + room.maxY) / 2,
+      }
+      nodeBoundsById[room.nodeId] = {
+        minX: room.minX,
+        maxX: room.maxX,
+        minY: room.minY,
+        maxY: room.maxY,
+      }
+    }
+    const activeIds = new Set(gridNodeIds.flat().filter((id): id is string => id !== null))
+    for (const id of Object.keys(nodeCentersById)) {
+      if (!activeIds.has(id)) {
+        delete nodeCentersById[id]
+        delete nodeBoundsById[id]
+      }
+    }
+    const activeNodeCount = activeIds.size
     yield {
       corridorWidthMeters: corridorWidth,
       wallThicknessMeters: wallThickness,
       widthMeters: x.size,
       depthMeters: y.size,
+      rows,
+      columns,
       columnCenters: x.centers,
       rowCenters: y.centers,
       columnBoundaries: x.boundaries,
       rowBoundaries: y.boundaries,
-      chambers,
+      gridNodeIds,
+      nodeCentersById,
+      nodeBoundsById,
+      activeNodeCount,
+      chambers: rooms,
     }
   }
-  return exhaustive
+  return { complete: exhaustive, budgetExceeded }
 }

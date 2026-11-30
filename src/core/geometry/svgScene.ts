@@ -8,6 +8,7 @@ export interface SvgScene {
   widthMeters: number
   depthMeters: number
   walls: SvgWall[]
+  solidRegions: MazeGeometry['solidRegions']
   chambers: MazeGeometry['chambers']
   portals: MazeGeometry['portals']
   entrance: MazeGeometry['entrance']
@@ -51,6 +52,10 @@ export function buildSvgScene(geometry: MazeGeometry): SvgScene {
   return {
     widthMeters: geometry.boundsWidthMeters,
     depthMeters: geometry.boundsDepthMeters,
+    solidRegions: geometry.solidRegions.map((region) => ({
+      ...region,
+      bounds: { ...region.bounds },
+    })),
     walls: geometry.walls.map((wall): SvgWall => wall.kind === 'straight'
       ? {
           id: wall.id,

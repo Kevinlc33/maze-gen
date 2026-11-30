@@ -62,11 +62,12 @@ const topology: IntendedTopology = {
 }
 
 const geometry: MazeGeometry = {
-  schemaVersion: '1',
+  schemaVersion: '2',
   levelId: 'impact-guard-reference',
   boundsWidthMeters: 20,
   boundsDepthMeters: 10,
   walls: [],
+  solidRegions: [],
   chambers: [],
   portals: [{
     id: 'existing-door',

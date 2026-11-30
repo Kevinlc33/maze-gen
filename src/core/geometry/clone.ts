@@ -16,9 +16,28 @@ export function cloneGeometry(geometry: MazeGeometry): MazeGeometry {
         rowCenters: [...geometry.gridAllocation.rowCenters],
         columnBoundaries: [...geometry.gridAllocation.columnBoundaries],
         rowBoundaries: [...geometry.gridAllocation.rowBoundaries],
+        ...(geometry.gridAllocation.gridNodeIds ? {
+          gridNodeIds: geometry.gridAllocation.gridNodeIds.map((row) => [...row]),
+        } : {}),
+        ...(geometry.gridAllocation.nodeCentersById ? {
+          nodeCentersById: Object.fromEntries(
+          Object.entries(geometry.gridAllocation.nodeCentersById)
+            .map(([id, point]) => [id, { ...point }]),
+          ),
+        } : {}),
+        ...(geometry.gridAllocation.nodeBoundsById ? {
+          nodeBoundsById: Object.fromEntries(
+          Object.entries(geometry.gridAllocation.nodeBoundsById)
+            .map(([id, bounds]) => [id, { ...bounds }]),
+          ),
+        } : {}),
       },
     } : {}),
     walls: geometry.walls.map(cloneWall),
+    solidRegions: geometry.solidRegions.map((region) => ({
+      ...region,
+      bounds: { ...region.bounds },
+    })),
     chambers: geometry.chambers.map((chamber) => ({
       ...chamber,
       points: chamber.points.map((point) => ({ ...point })),

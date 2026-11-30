@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { MazeGeometry } from './models'
 import { validateEndpoints } from './endpoints'
+import { cloneGeometry } from './clone'
 
 describe('maze geometry serialization', () => {
   it('round trips stable wall, chamber, portal, entrance, and exit data', () => {
     const geometry: MazeGeometry = {
-      schemaVersion: '1',
+      schemaVersion: '2',
       levelId: 'level-1',
       boundsWidthMeters: 40,
       boundsDepthMeters: 40,
@@ -18,6 +19,7 @@ describe('maze geometry serialization', () => {
           thicknessMeters: 1,
         },
       ],
+      solidRegions: [{ id: 'solid-1', kind: 'rectangle', bounds: { minX: 6, maxX: 8, minY: 6, maxY: 8 } }],
       chambers: [
         {
           id: 'chamber-1',
@@ -66,11 +68,12 @@ describe('maze geometry serialization', () => {
 
   it('rejects inaccessible or out-of-bounds endpoints', () => {
     const geometry: MazeGeometry = {
-      schemaVersion: '1',
+      schemaVersion: '2',
       levelId: 'level-1',
       boundsWidthMeters: 40,
       boundsDepthMeters: 40,
       walls: [],
+      solidRegions: [],
       chambers: [],
       portals: [],
       entrance: {
@@ -88,5 +91,32 @@ describe('maze geometry serialization', () => {
     }
 
     expect(validateEndpoints(geometry).map((issue) => issue.field)).toEqual(['entrance', 'exit'])
+  })
+
+  it('deep-clones solid geometry so wall changes cannot alter the source solids', () => {
+    const geometry: MazeGeometry = {
+      schemaVersion: '2',
+      levelId: 'solid-clone',
+      boundsWidthMeters: 10,
+      boundsDepthMeters: 10,
+      walls: [{ id: 'wall', kind: 'straight', start: { x: 2, y: 1 }, end: { x: 2, y: 9 }, thicknessMeters: 1 }],
+      solidRegions: [{
+        id: 'solid',
+        kind: 'rectangle',
+        bounds: { minX: 4, maxX: 6, minY: 4, maxY: 6 },
+      }],
+      chambers: [],
+      portals: [],
+      entrance: { id: 'in', kind: 'entrance', position: { x: 1, y: 1 }, connectedRegionId: 'a' },
+      exit: { id: 'out', kind: 'exit', position: { x: 9, y: 9 }, connectedRegionId: 'b' },
+    }
+    const cloned = cloneGeometry(geometry)
+    cloned.walls = []
+
+    expect(cloned.solidRegions).toEqual(geometry.solidRegions)
+    expect(cloned.solidRegions).not.toBe(geometry.solidRegions)
+    expect(cloned.solidRegions[0].bounds).not.toBe(geometry.solidRegions[0].bounds)
+    cloned.solidRegions[0].bounds.minX = 5
+    expect(geometry.solidRegions[0].bounds.minX).toBe(4)
   })
 })

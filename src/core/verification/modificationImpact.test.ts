@@ -36,13 +36,14 @@ function topology(open: boolean): IntendedTopology {
 
 function geometry(walls: Wall[] = [], portals: MazeGeometry['portals'] = []): MazeGeometry {
   return encloseFixture({
-    schemaVersion: '1',
+    schemaVersion: '2',
     levelId: 'modification-impact-reference',
     boundsWidthMeters: 20,
     boundsDepthMeters: 10,
     walls: walls.map((wall) => wall.kind === 'straight'
       ? { ...wall, start: { ...wall.start }, end: { ...wall.end } }
       : { ...wall, center: { ...wall.center } }),
+    solidRegions: [],
     chambers: [],
     portals: structuredClone(portals),
     entrance: {

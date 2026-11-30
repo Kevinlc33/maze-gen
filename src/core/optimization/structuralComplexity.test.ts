@@ -29,11 +29,12 @@ const topology: IntendedTopology = {
 }
 
 const geometry: MazeGeometry = encloseFixture({
-  schemaVersion: '1',
+  schemaVersion: '2',
   levelId: 'structural-reference',
   boundsWidthMeters: 20,
   boundsDepthMeters: 10,
   walls: [],
+  solidRegions: [],
   chambers: [],
   portals: [],
   entrance: {

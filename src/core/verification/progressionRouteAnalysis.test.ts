@@ -33,11 +33,12 @@ function squareReference() {
     })),
   }
   const geometry: MazeGeometry = encloseFixture({
-    schemaVersion: '1',
+    schemaVersion: '2',
     levelId: 'progression-route-reference',
     boundsWidthMeters: 20,
     boundsDepthMeters: 20,
     walls: [],
+    solidRegions: [],
     chambers: [],
     portals: [],
     entrance: {
@@ -364,11 +365,12 @@ describe('verified shortest-route evidence', () => {
       })),
     }
     const geometry: MazeGeometry = encloseFixture({
-      schemaVersion: '1',
+      schemaVersion: '2',
       levelId: 'progression-door-route-reference',
       boundsWidthMeters: 30,
       boundsDepthMeters: 10,
       walls: [],
+      solidRegions: [],
       chambers: [],
       portals: [{
         id: 'goal-door',
@@ -441,7 +443,7 @@ describe('verified shortest-route evidence', () => {
       }],
     }
     const geometry: MazeGeometry = encloseFixture({
-      schemaVersion: '1',
+      schemaVersion: '2',
       levelId: 'physical-route-detour-reference',
       boundsWidthMeters: 20,
       boundsDepthMeters: 10,
@@ -452,6 +454,7 @@ describe('verified shortest-route evidence', () => {
         end: { x: 3, y: 7 },
         thicknessMeters: 1,
       }],
+      solidRegions: [],
       chambers: [],
       portals: [],
       entrance: {

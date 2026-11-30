@@ -44,7 +44,7 @@ function createReferenceCase(
     ],
   }
   const geometry: MazeGeometry = encloseFixture({
-    schemaVersion: '1',
+    schemaVersion: '2',
     levelId: 'verified-search-fixture',
     boundsWidthMeters: 30,
     boundsDepthMeters: 10,
@@ -57,6 +57,7 @@ function createReferenceCase(
           thicknessMeters: 1,
         }]
       : [],
+    solidRegions: [],
     chambers: [],
     portals: disconnectedExit || !includeExitDoor
       ? []

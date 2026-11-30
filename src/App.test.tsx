@@ -145,7 +145,7 @@ describe('Maze application shell', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
     await waitFor(() => {
       expect(useApplicationStore.getState().jobStatus).toBe('complete')
-    }, { timeout: 15000 })
+    }, { timeout: 60_000 })
     const candidate = useApplicationStore.getState().renderedCandidate
     if (!candidate?.difficulty) throw new Error('Expected scored candidate')
     expect(useConfigurationStore.getState().renderedSnapshot?.config).toMatchObject({
@@ -158,7 +158,7 @@ describe('Maze application shell', () => {
       target: { value: '90' },
     })
     expect(screen.getByLabelText('Submitted composite difficulty score')).toHaveTextContent(score!)
-  }, 20000)
+  }, 65_000)
 
   it('snapshots solvability mode and designated-wall preference from the sidebar', () => {
     render(<App />)

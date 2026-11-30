@@ -1,5 +1,6 @@
 import type { ConfigurationSnapshot } from './configurationStore'
 import type { CandidateAnchorMapping, ProgressionConfigurationInput } from '../domain/types'
+import type { SolidRegion } from '../geometry/models'
 
 export function deriveCandidateSeed(baseSeed: string, candidateIndex: number): string {
   return `${baseSeed}:candidate:${candidateIndex.toString(36)}`
@@ -10,6 +11,7 @@ export function deriveCandidateId(
   candidateIndex: number,
   algorithmVersion: string,
   anchorMappings: readonly CandidateAnchorMapping[] = [],
+  solidRegions: readonly SolidRegion[] = [],
 ): string {
   if (!Number.isSafeInteger(candidateIndex) || candidateIndex < 0) {
     throw new RangeError('Candidate index must be a non-negative safe integer.')
@@ -49,6 +51,16 @@ export function deriveCandidateId(
           mapping.fromRegionId,
           mapping.toRegionId,
         ])
+  const solids = [...solidRegions]
+    .map((region) => [
+      region.id,
+      region.kind,
+      region.bounds.minX,
+      region.bounds.maxX,
+      region.bounds.minY,
+      region.bounds.maxY,
+    ])
+    .sort((left, right) => left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0)
   const canonicalInput = JSON.stringify([
     algorithmVersion,
     candidateIndex,
@@ -79,6 +91,7 @@ export function deriveCandidateId(
     configuration.wallPlacementPreference,
     progression,
     mappings,
+    solids,
   ])
   return `candidate-${candidateIndex.toString(36)}-${stableFingerprint(canonicalInput)}`
 }

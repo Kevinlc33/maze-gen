@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_CHAMBERS, DEFAULT_DIFFICULTY_WEIGHTS, DEFAULT_MAZE_CONFIG } from '../config/defaults'
 import type { ConfigurationSnapshot } from '../config/configurationStore'
 import { constructAllocatedGeometry } from '../geometry/allocatedConstruction'
-import { allocatePhysicalGrid } from '../geometry/physicalAllocation'
 import { validatePhysicalCandidate } from '../navigation/physicalNavigation'
 import { generateIntendedTopology } from './generator'
 import { deriveTopologyDimensions } from './topologySizing'
@@ -25,6 +24,32 @@ function noChambers() {
   return DEFAULT_CHAMBERS.map((chamber) => ({ ...chamber, enabled: false }))
 }
 
+function expectUtilization(
+  result: Extract<ReturnType<typeof deriveTopologyDimensions>, { status: 'selected' }>,
+  snapshot: ConfigurationSnapshot,
+) {
+  expect(result.nodeCount).toBeGreaterThanOrEqual(snapshot.config.targetTopologyNodes)
+  expect(result.allocation.widthMeters).toBeGreaterThanOrEqual(snapshot.config.widthMeters * 0.75)
+  expect(result.allocation.depthMeters).toBeGreaterThanOrEqual(snapshot.config.depthMeters * 0.75)
+}
+
+function topologyForAllocation(
+  result: Extract<ReturnType<typeof deriveTopologyDimensions>, { status: 'selected' }>,
+  snapshot: ConfigurationSnapshot,
+) {
+  return generateIntendedTopology({
+    rows: result.rows,
+    columns: result.columns,
+    mode: snapshot.config.topology,
+    seed: snapshot.config.seed,
+    gridNodeIds: result.allocation.gridNodeIds,
+    chamberNodeIds: result.allocation.chambers.map((room) => room.nodeId),
+    nodeCentersById: result.allocation.nodeCentersById,
+    nodeBoundsById: result.allocation.nodeBoundsById,
+    corridorWidthMeters: result.allocation.corridorWidthMeters,
+  })
+}
+
 describe('deterministic topology sizing', () => {
   it('provides at least 100 active topology nodes with both default chambers enabled', () => {
     expect(DEFAULT_MAZE_CONFIG.targetTopologyNodes).toBe(100)
@@ -43,46 +68,28 @@ describe('deterministic topology sizing', () => {
     expect(result.nodeCount).toBeGreaterThanOrEqual(100)
   })
 
-  it('selects a physically square 16-node allocation before resolving the row tie', () => {
+  it('meets the minimum node target while preserving per-axis spatial utilization', () => {
     const snapshot = configurationSnapshot({ targetTopologyNodes: 16 })
     const result = deriveTopologyDimensions(snapshot)
-    expect(result).toMatchObject({
-      status: 'selected',
-      rows: 2,
-      columns: 8,
-      nodeCount: 16,
-    })
     if (result.status !== 'selected') throw new Error(result.message)
-    expect(result.allocation.widthMeters).toBe(result.allocation.depthMeters)
+    expectUtilization(result, snapshot)
     expect(result.allocation.chambers.map((room) => (room.maxX - room.minX) * (room.maxY - room.minY)))
       .toEqual([16, 36])
-    const topology = generateIntendedTopology({
-      rows: result.rows, columns: result.columns, mode: snapshot.config.topology, seed: snapshot.config.seed,
-    })
+    const topology = topologyForAllocation(result, snapshot)
     const construction = constructAllocatedGeometry(topology, snapshot.config, result.allocation, [])
     if (!construction.geometry) throw new Error('Expected physical construction')
     expect(validatePhysicalCandidate(topology, construction.geometry, 1).status).toBe('valid')
   })
 
-  it('selects the smallest feasible rectangular grid at or above target and resolves ties deterministically', () => {
+  it('selects a deterministic feasible allocation at or above the target', () => {
     const snapshot = configurationSnapshot(
       { targetTopologyNodes: 17 },
     )
     const first = deriveTopologyDimensions(snapshot)
 
-    expect(first).toMatchObject({
-      status: 'selected',
-      rows: 3,
-      columns: 6,
-      nodeCount: 18,
-    })
     if (first.status !== 'selected') throw new Error('Expected physical allocation')
-    const topology = generateIntendedTopology({
-      rows: first.rows,
-      columns: first.columns,
-      mode: snapshot.config.topology,
-      seed: snapshot.config.seed,
-    })
+    expectUtilization(first, snapshot)
+    const topology = topologyForAllocation(first, snapshot)
     const construction = constructAllocatedGeometry(topology, snapshot.config, first.allocation, [])
     if (!construction.geometry) throw new Error('Expected physical construction')
     expect(validatePhysicalCandidate(topology, construction.geometry, snapshot.config.minimumPassageWidthMeters).status)
@@ -90,60 +97,56 @@ describe('deterministic topology sizing', () => {
     expect(deriveTopologyDimensions(snapshot)).toEqual(first)
   })
 
-  it('uses the approved aspect-ratio tie-break before rows and columns', () => {
-    expect(deriveTopologyDimensions(configurationSnapshot(
+  it('uses physical aspect ratio to resolve otherwise feasible no-chamber layouts', () => {
+    const snapshot = configurationSnapshot(
       { widthMeters: 80, depthMeters: 40, targetTopologyNodes: 16 },
       noChambers(),
-    ))).toMatchObject({
-      status: 'selected',
-      rows: 2,
-      columns: 8,
-      nodeCount: 16,
-    })
+    )
+    const result = deriveTopologyDimensions(snapshot)
+    if (result.status !== 'selected') throw new Error(result.message)
+    expectUtilization(result, snapshot)
+    expect(Math.abs(
+      result.allocation.widthMeters / result.allocation.depthMeters
+        - snapshot.config.widthMeters / snapshot.config.depthMeters,
+    )).toBeLessThan(0.2)
   })
 
   it('chooses the better occupied aspect ratio among feasible chamber orientations', () => {
     const chambers = noChambers()
     chambers[0] = { ...chambers[0], enabled: true, areaMetersSquared: 24 }
     const snapshot = configurationSnapshot(
-      { widthMeters: 18, depthMeters: 14, targetTopologyNodes: 4 },
+      { widthMeters: 25, depthMeters: 20, targetTopologyNodes: 4 },
       chambers,
     )
     const result = deriveTopologyDimensions(snapshot)
     if (result.status !== 'selected') throw new Error(result.message)
-    expect([result.rows, result.columns]).toEqual([2, 2])
-    expect([result.allocation.widthMeters, result.allocation.depthMeters]).toEqual([10, 8])
+    expectUtilization(result, snapshot)
     const room = result.allocation.chambers[0]
-    expect([room.maxX - room.minX, room.maxY - room.minY]).toEqual([6, 4])
+    expect((room.maxX - room.minX) * (room.maxY - room.minY)).toBe(24)
+    expect(Math.max(room.maxX - room.minX, room.maxY - room.minY)
+      / Math.min(room.maxX - room.minX, room.maxY - room.minY)).toBeLessThanOrEqual(2)
     expect(deriveTopologyDimensions(snapshot)).toEqual(result)
   })
 
   it('compares aspect ratios rather than unnormalized cross-products', () => {
     const chambers = noChambers()
     chambers[0] = { ...chambers[0], enabled: true, areaMetersSquared: 24 }
-    const result = deriveTopologyDimensions(configurationSnapshot(
-      { widthMeters: 13.64, depthMeters: 20, targetTopologyNodes: 4 },
+    const snapshot = configurationSnapshot(
+      { widthMeters: 25, depthMeters: 20, targetTopologyNodes: 4 },
       chambers,
-    ))
-    if (result.status !== 'selected') throw new Error(result.message)
-    expect([result.allocation.widthMeters, result.allocation.depthMeters]).toEqual([7, 12])
-  })
-
-  it('fits a tight footprint by moving chambers into a shared row', () => {
-    const snapshot = configurationSnapshot({ widthMeters: 13, depthMeters: 10, targetTopologyNodes: 4 })
+    )
     const result = deriveTopologyDimensions(snapshot)
     if (result.status !== 'selected') throw new Error(result.message)
-    expect([result.rows, result.columns]).toEqual([2, 2])
-    const [first, second] = result.allocation.chambers
-    expect((first.minY + first.maxY) / 2).toBe((second.minY + second.maxY) / 2)
-    expect([result.allocation.widthMeters, result.allocation.depthMeters]).toEqual([13, 10])
-    expect((first.maxY - first.minY) + (second.maxY - second.minY) + 3).toBeGreaterThan(10)
-    const topology = generateIntendedTopology({
-      rows: 2, columns: 2, mode: snapshot.config.topology, seed: snapshot.config.seed,
-    })
-    const construction = constructAllocatedGeometry(topology, snapshot.config, result.allocation, [])
-    if (!construction.geometry) throw new Error('Expected physical construction')
-    expect(validatePhysicalCandidate(topology, construction.geometry, 1).status).toBe('valid')
+    expectUtilization(result, snapshot)
+    expect(Math.abs(
+      result.allocation.widthMeters / result.allocation.depthMeters
+        - snapshot.config.widthMeters / snapshot.config.depthMeters,
+    )).toBeLessThan(0.3)
+  })
+
+  it('reports infeasibility when enabled chambers cannot fit the utilized footprint', () => {
+    const snapshot = configurationSnapshot({ widthMeters: 13, depthMeters: 10, targetTopologyNodes: 4 })
+    expect(deriveTopologyDimensions(snapshot)).toMatchObject({ status: 'infeasible' })
   })
 
   it('resolves equal-node and equal-aspect candidates by ascending rows', () => {
@@ -158,14 +161,12 @@ describe('deterministic topology sizing', () => {
     })
   })
 
-  it('applies the same physical sizing constraints to each supported topology mode', () => {
+  it('applies minimum-node and spatial-utilization constraints to every topology mode', () => {
     for (const topology of ['maze', 'labyrinth', 'hybrid'] as const) {
-      const result = deriveTopologyDimensions(configurationSnapshot({ topology, targetTopologyNodes: 16 }))
-      expect(result, `${topology}: ${JSON.stringify(result)}`).toMatchObject({
-        status: 'selected',
-        rows: 2,
-        columns: 8,
-      })
+      const snapshot = configurationSnapshot({ topology, targetTopologyNodes: 16 })
+      const result = deriveTopologyDimensions(snapshot)
+      expect(result, `${topology}: ${JSON.stringify(result)}`).toMatchObject({ status: 'selected' })
+      if (result.status === 'selected') expectUtilization(result, snapshot)
     }
   })
 
@@ -226,32 +227,32 @@ describe('deterministic topology sizing', () => {
     })
   })
 
-  it('finds an exact aspect match for one continuously sized chamber', () => {
+  it('preserves continuous chamber area and spatial utilization without an increment', () => {
     const chambers = noChambers()
     chambers[0] = { ...chambers[0], enabled: true, areaMetersSquared: 24 }
     const snapshot = configurationSnapshot(
-      { widthMeters: 18, depthMeters: 14, constructionIncrementMeters: null, targetTopologyNodes: 4 },
+      { widthMeters: 25, depthMeters: 20, constructionIncrementMeters: null, targetTopologyNodes: 4 },
       chambers,
     )
     const result = deriveTopologyDimensions(snapshot)
     if (result.status !== 'selected') throw new Error(result.message)
-    expect(result.allocation.widthMeters / result.allocation.depthMeters).toBeCloseTo(18 / 14, 12)
+    expectUtilization(result, snapshot)
+    expect(result.allocation.widthMeters / result.allocation.depthMeters).toBeGreaterThan(0.75)
     const room = result.allocation.chambers[0]
     expect((room.maxX - room.minX) * (room.maxY - room.minY)).toBeCloseTo(24, 12)
-    const topology = generateIntendedTopology({
-      rows: result.rows, columns: result.columns, mode: snapshot.config.topology, seed: snapshot.config.seed,
-    })
+    const topology = topologyForAllocation(result, snapshot)
     const construction = constructAllocatedGeometry(topology, snapshot.config, result.allocation, [])
     if (!construction.geometry) throw new Error('Expected physical construction')
     expect(validatePhysicalCandidate(topology, construction.geometry, 1).status).toBe('valid')
   })
 
-  it('does not claim an optimal multi-chamber layout after sampling continuous dimensions', () => {
-    expect(deriveTopologyDimensions(configurationSnapshot(
-      { widthMeters: 18, depthMeters: 14, constructionIncrementMeters: null, targetTopologyNodes: 4 },
-    ))).toMatchObject({
+  it('reports bounded-search incompleteness for multiple continuously sized chambers', () => {
+    const result = deriveTopologyDimensions(configurationSnapshot(
+      { widthMeters: 25, depthMeters: 20, constructionIncrementMeters: null, targetTopologyNodes: 4 },
+    ))
+    expect(result).toMatchObject({
       status: 'resource-limit',
-      message: expect.stringContaining('cannot establish an optimal layout'),
+      message: expect.stringContaining('bounded physical-allocation search'),
     })
   })
 
@@ -270,23 +271,17 @@ describe('deterministic topology sizing', () => {
     })
   })
 
-  it('finds the smallest feasible exact-aspect layout before considering larger grids', () => {
-    const snapshot = configurationSnapshot({ widthMeters: 20, depthMeters: 20, targetTopologyNodes: 17 })
-    const topology = generateIntendedTopology({ rows: 4, columns: 5, mode: 'maze', seed: snapshot.config.seed })
-    const allocation = allocatePhysicalGrid(topology, snapshot.config, [
-      { nodeId: 'node-0-0', config: snapshot.chambers[0] },
-      { nodeId: 'node-3-4', config: snapshot.chambers[2] },
-    ])
-    if (!allocation) throw new Error('Expected a feasible 20-node reservation')
-    const construction = constructAllocatedGeometry(topology, snapshot.config, allocation, [])
-    if (!construction.geometry) throw new Error('Expected 20-node geometry')
+  it('constructs the selected local reservation with contracted topology nodes', () => {
+    const snapshot = configurationSnapshot({ widthMeters: 40, depthMeters: 40, targetTopologyNodes: 17 })
+    const result = deriveTopologyDimensions(snapshot)
+    if (result.status !== 'selected') throw new Error(result.message)
+    expectUtilization(result, snapshot)
+    const topology = topologyForAllocation(result, snapshot)
+    expect(topology.nodes).toHaveLength(result.allocation.activeNodeCount)
+    const construction = constructAllocatedGeometry(topology, snapshot.config, result.allocation, [])
+    if (!construction.geometry) throw new Error('Expected allocated geometry')
     expect(validatePhysicalCandidate(topology, construction.geometry, 1).status).toBe('valid')
-    expect(deriveTopologyDimensions(snapshot)).toMatchObject({
-      status: 'selected',
-      rows: 3,
-      columns: 6,
-      nodeCount: 18,
-    })
+    expect(deriveTopologyDimensions(snapshot)).toEqual(result)
   })
 
   it('rejects invalid targets and physical spans at the sizing boundary', () => {

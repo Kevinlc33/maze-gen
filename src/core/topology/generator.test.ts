@@ -30,7 +30,7 @@ describe('intended orthogonal topology', () => {
 
   it('creates a continuous orthogonally adjacent unicursal sequence', () => {
     const topology = generateIntendedTopology({
-      rows: 4,
+      rows: 5,
       columns: 4,
       mode: 'labyrinth',
       seed: 'lab',
@@ -50,6 +50,15 @@ describe('intended orthogonal topology', () => {
       degrees.set(edge.to, (degrees.get(edge.to) ?? 0) + 1)
     }
     expect([...degrees.values()].every((degree) => degree <= 2)).toBe(true)
+  })
+
+  it('reports when fixed perimeter endpoints cannot form a unicursal path', () => {
+    expect(generateIntendedTopology({
+      rows: 4,
+      columns: 4,
+      mode: 'labyrinth',
+      seed: 'lab-infeasible-endpoints',
+    }).generationIssue).toContain('single-route topology')
   })
 
   it('generates connected maze and hybrid graphs', () => {

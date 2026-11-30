@@ -124,9 +124,10 @@ Geometric allocation translates structural intent into physically meaningful spa
 
 The actual walls, obstacles, chamber boundaries, portals and perimeter openings.
 
-Physical geometry is the authoritative representation of the constructed design.
+Physical geometry is the authoritative representation of the constructed design, including independently identified solid regions in addition to removable walls.
 
 Wall thickness and physical extents are part of the geometry, not merely presentation attributes.
+Solid regions represent actual non-traversable physical volume, not viewport fills or navigation-only exclusions. They remain present when an adjacent or overlapping designated wall is removed.
 
 ### 5.5 Physical free space
 
@@ -483,11 +484,13 @@ Actual feasibility must additionally account for chamber reservations, construct
 
 Distinguish raw grid positions from active logical topology nodes.
 
-Grid positions consumed by a chamber must not automatically count as independent topology nodes merely because the chamber occupies multiple construction modules.
+Reserve each chamber as a compact, nonoverlapping local footprint before generating topology. A chamber footprint may cover multiple construction modules, but must not enlarge an entire row or column to accommodate one room.
 
-A chamber should contribute according to its actual logical topology representation, not its geometric subdivision count.
+Prefer near-square chamber interiors and reject a chamber whose longer interior dimension exceeds twice its shorter dimension. Preserve its configured usable floor area and construction-increment requirements; report infeasibility instead of silently changing either.
 
-The requested topology target must be evaluated against the active logical topology after chamber reservations and any required contraction.
+Contract each reserved chamber footprint to one logical chamber node. Its construction modules do not count as extra active topology nodes, and entrance and exit cells cannot be assigned as chambers.
+
+Evaluate the requested minimum against the active logical topology after reservation and contraction.
 
 Do not satisfy a structural-resolution target by introducing artificial subdivisions within a chamber.
 
@@ -495,11 +498,11 @@ Document the precise counting convention and ensure it is consistent across conf
 
 ### 9.5 Deterministic sizing policy
 
-Select a physically feasible layout meeting the requested minimum topology target.
-
-Preserve the previously approved preference for the smallest feasible topology meeting the target, subject to the revised chamber and physical allocation requirements.
-
-Preserve deterministic shape selection and tie-breaking.
+Select a physically feasible layout meeting or exceeding the requested minimum topology target.
+The target is a lower bound, not a reason to stop while a substantial portion of the configured design area remains unused.
+Choose active topology density and corridor dimensions together so ordinary corridors remain maze-like, the occupied footprint uses the configured width and depth meaningfully, and equivalent choices have deterministic tie-breaking.
+When uniform corridor width is explicitly configured, preserve it exactly and report infeasibility if it cannot fit.
+When uniform width is disabled, select widths and active topology density deterministically to balance corridor scale, topology resolution and spatial utilization.
 
 The sizing policy must account for:
 
@@ -522,7 +525,7 @@ When uniform corridor width is specified, do not stretch ordinary corridors mere
 
 Define deterministic handling of residual space, including placement of the occupied maze footprint.
 
-Residual space must not create unintended accessible corridors or exterior bypasses.
+Residual space must not create unintended accessible corridors or exterior bypasses. Large unused interior regions are not an acceptable consequence of treating the target as a stopping point.
 
 If configured dimensions represent exact occupied dimensions rather than maximum available bounds, preserve that distinction and report infeasibility when exact dimensions cannot be achieved.
 
@@ -550,7 +553,7 @@ A resource-limited search does not establish that no feasible layout exists.
 
 ### 10.1 Chamber definition
 
-A chamber is a deliberately allocated, physically constructed room with meaningful traversable floor area and intentional connections to the surrounding maze.
+A chamber is an internal maze feature: a deliberately allocated, physically constructed room with meaningful traversable floor area and intentional connections to the surrounding maze. A chamber may contain a subgoal, but neither a chamber nor a subgoal is required.
 
 A chamber is not merely:
 
@@ -561,11 +564,11 @@ A chamber is not merely:
 
 ### 10.2 Reservation before topology generation
 
-Prefer reserving chamber footprints before generating ordinary maze topology.
-
+Reserve compact, nonoverlapping chamber footprints locally before generating ordinary maze topology.
 This permits the topology to account for occupied space, chamber boundaries and intended connections.
 
-An alternative deterministic construction sequence is acceptable only if it preserves the same invariants and does not introduce unintended connectivity.
+Do not expand complete rows or columns to accommodate a chamber. Do not assign a chamber to an entrance or exit node. External entrance and exit rooms, if any, are outside maze generation, topology, verification and difficulty-analysis scope.
+Contract all construction modules in a reservation to one logical chamber node before topology generation. An equivalent deterministic construction sequence is acceptable only if it preserves this invariant and does not introduce unintended connectivity.
 
 Do not erase existing maze walls to insert a chamber without independently validating the resulting physical and progression topology.
 
@@ -581,6 +584,7 @@ Preserve:
 - Physical wall thickness.
 - Nonoverlapping reservations.
 - Valid placement within the occupied footprint.
+- A maximum 2:1 interior aspect ratio, with near-square dimensions preferred.
 
 Do not treat the nominal footprint area, wall centerline polygon or metadata polygon as proof of usable chamber area.
 
@@ -1177,6 +1181,9 @@ At minimum, establish the following cases.
 40. Identical complete inputs and compatible versions reproduce identical candidate geometry and evidence.
 41. Candidate selection remains deterministic across worker completion orders for completed searches.
 42. Configuration edits after submission do not alter the active immutable job snapshot.
+43. A chamber reservation is local, nonoverlapping, contracted to one logical node before topology generation and does not expand unrelated rows or columns.
+44. A chamber with an aspect ratio greater than 2:1 is infeasible; a near-square feasible chamber preserves its exact configured usable area and construction increments.
+45. Entrance and exit connect to ordinary corridor nodes, never chamber nodes; external rooms are excluded from maze generation and every downstream analysis.
 
 These fixtures establish minimum coverage of the architectural risks. They do not replace existing behavioral, mathematical, property-based or integration tests.
 
@@ -1187,7 +1194,7 @@ Maintain deterministic representative designs that can be inspected through the 
 Include:
 
 1. A dense conventional orthogonal maze without chambers.
-2. The complete default configuration with enabled chambers.
+2. The complete default configuration with enabled internal chambers.
 3. A larger maze with multiple chambers.
 4. A uniform-width configuration.
 5. A nonuniform-width configuration.
@@ -1209,6 +1216,9 @@ For each fixture, record:
 - Chamber reservations and achieved areas.
 - Expected verification scope and status.
 - Expected overlay availability.
+- Per-axis spatial utilization and chamber interior aspect ratios.
+
+The three failed live-acceptance viewport configurations are mandatory repeatable regressions: orthogonal mazes configured at 40 m × 40 m, 120 m × 80 m and 160 m × 80 m. Each must demonstrate at least 75% occupied utilization on both design axes, bounded local chamber footprints, continuous corridor spacing, and entrance and exit openings attached to ordinary corridor nodes.
 
 Visual fixtures must demonstrate recognizable maze geometry, continuous corridors, intentional perimeter openings and genuine chambers.
 
@@ -1379,10 +1389,14 @@ This section describes the current remediation effort. It is an implementation w
 - Revise geometric allocation.
 - Revise topology sizing.
 - Reserve genuine chamber footprints.
+- Represent unused portions of local chamber reservations as authoritative solid regions, distinct from removable walls.
 - Construct continuous ordinary corridors.
 - Construct physical chamber boundaries.
 - Construct explicit perimeter enclosure.
 - Preserve construction increments and physical constraints.
+- Represent current orthogonal residual solids as tagged rectangular regions, extensible to future curved and mixed boundaries without implementing those modes in this work package.
+
+The physical geometry envelope advances to schema version 2 because `solidRegions` is now required authoritative geometry. Version-1 geometry has no declared solid volume and must not be interpreted as version 2 by silently supplying an empty solid list. Any future persistence loader must explicitly migrate and revalidate such geometry or reject it; this remediation does not implement that loader.
 
 ### Phase D — Authoritative navigation
 

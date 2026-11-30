@@ -32,6 +32,21 @@ The generator SHALL keep generated geometry inside the configured maximum area a
 - **WHEN** a candidate has an unintended gap, overlap, clearance violation, increment violation, or boundary violation
 - **THEN** the candidate SHALL be excluded from successful selection
 
+### Requirement: Authoritative solid-region geometry
+Generated geometry SHALL represent non-traversable physical volume as stable, tagged solid regions, independently of removable walls. Solid regions SHALL describe actual occupied geometry, participate in collision and clearance validation, and remain unchanged when designated walls are removed. Orthogonal solid shapes SHALL use a representation that can be extended to curved and mixed boundaries without implementing those geometry modes in this work package.
+
+#### Scenario: Local chamber reservations leave residual volume
+- **WHEN** a chamber reservation contains physical space outside the configured usable chamber floor and intended corridors
+- **THEN** that residual volume SHALL be represented by authoritative solid geometry and SHALL NOT reconstruct as traversable or inflate the chamber's usable area
+
+#### Scenario: A designated wall is removed
+- **WHEN** a wall-toggle state removes one designated wall
+- **THEN** its associated solid-region geometry SHALL remain present and unchanged
+
+#### Scenario: A solid region collides with traversable geometry
+- **WHEN** a generated solid overlaps a corridor, chamber floor, portal opening, or perimeter opening
+- **THEN** physical validation SHALL reject the candidate
+
 ### Requirement: Corridor and chamber geometry
 The generator SHALL construct continuous ordinary corridors and physically bounded chambers. Corridor width SHALL be the clear distance between opposing physical wall surfaces, not an opening width or cell pitch.
 
@@ -54,6 +69,38 @@ The generator SHALL construct continuous ordinary corridors and physically bound
 #### Scenario: A chamber spans construction modules
 - **WHEN** a chamber occupies several grid positions
 - **THEN** its reservation SHALL not overlap another chamber, its internal subdivisions SHALL not inflate topology target counts, and navigation SHALL retain real travel distances between its anchors
+
+### Requirement: Spatially utilized physical allocation
+Orthogonal allocation SHALL distribute maze geometry meaningfully across both configured design dimensions. The target topology-node count SHALL be a minimum rather than a stopping condition. If uniform corridor width is enabled, allocation SHALL preserve it exactly. Otherwise, corridor width, active topology density and spatial utilization SHALL be selected deterministically and balanced without creating broad unused interior regions or room-like ordinary cells.
+
+#### Scenario: Representative design dimensions are allocated
+- **WHEN** a 40 m × 40 m, 120 m × 80 m or 160 m × 80 m orthogonal design is allocated
+- **THEN** occupied width and depth SHALL each be at least 75% of their configured dimension, all geometry SHALL remain in bounds, and the same complete inputs SHALL reproduce the same allocation
+
+#### Scenario: Uniform corridor width is configured
+- **WHEN** the user supplies a uniform corridor width
+- **THEN** the allocator SHALL preserve that width exactly or report infeasibility without changing the configured value
+
+### Requirement: Local chamber reservation before topology
+The allocator SHALL reserve compact, nonoverlapping local multi-cell chamber footprints before generating topology. A chamber SHALL NOT cause an entire row or column to expand. Each reservation SHALL contract to one logical chamber node, and its construction subdivisions SHALL not inflate active topology count.
+
+#### Scenario: A chamber uses multiple construction modules
+- **WHEN** a configured chamber requires multiple construction modules
+- **THEN** only its local footprint SHALL be reserved, unrelated corridor spacing SHALL remain unchanged, and the contracted chamber SHALL count as one active topology node
+
+### Requirement: Chamber proportions and usable area
+Chamber interiors SHALL preserve configured usable area and construction increments, prefer near-square proportions and SHALL NOT exceed a 2:1 aspect ratio. An infeasible area/increment/proportion combination SHALL be reported explicitly.
+
+#### Scenario: Chamber area cannot meet hard constraints
+- **WHEN** the configured area cannot be represented within the construction increment and 2:1 maximum aspect ratio
+- **THEN** generation SHALL report infeasibility rather than shrink, stretch or silently reinterpret the usable area
+
+### Requirement: Entrance and exit are ordinary-corridor openings
+The entrance and final exit SHALL be perimeter openings connected to ordinary corridor nodes, never chamber nodes. Chambers SHALL be internal maze features and MAY contain subgoals but SHALL NOT be required. External entrance and exit rooms SHALL remain outside maze generation, topology, verification and difficulty analysis.
+
+#### Scenario: A chamber is configured
+- **WHEN** one or more internal chambers are enabled
+- **THEN** no chamber assignment SHALL occupy the entrance or exit node, and external rooms SHALL not be generated or included in maze geometry
 
 ### Requirement: Geometry mode support
 The generator SHALL support orthogonal, circular-arc, and mixed geometry.

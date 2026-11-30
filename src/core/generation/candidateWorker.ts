@@ -5,9 +5,8 @@ import type {
   ChamberAssignment,
   OrthogonalPortalAssignment,
 } from '../geometry/orthogonalConstruction'
-import { constructOrthogonalGeometry } from '../geometry/orthogonalConstruction'
 import { constructAllocatedGeometry } from '../geometry/allocatedConstruction'
-import type { PhysicalAllocation } from '../geometry/physicalAllocation'
+import { allocatePhysicalGrid, type PhysicalAllocation } from '../geometry/physicalAllocation'
 import type { MazeGeometry } from '../geometry/models'
 import { generateIntendedTopology, type IntendedTopology } from '../topology/generator'
 import type { WorkerProgress } from '../workers/jobScheduler'
@@ -52,21 +51,64 @@ export function assignChambersToTopology(
   if (enabled.length > topology.nodes.length) return null
   const assignments: ChamberAssignment[] = []
   const usedNodes = new Set<string>()
+  const rows = topology.nodes.reduce((maximum, node) => Math.max(maximum, node.row), -1) + 1
+  const columns = topology.nodes.reduce((maximum, node) => Math.max(maximum, node.column), -1) + 1
+  const candidates = topology.nodes
+    .filter((node) =>
+      node.row > 0 && node.row < rows - 1
+      && node.column > 0 && node.column < columns - 1
+      && (node.footprintCells ?? [{ row: node.row, column: node.column }]).every((cell) =>
+        cell.row > 0 && cell.row < rows - 1 && cell.column > 0 && cell.column < columns - 1,
+      ),
+    )
+    .sort((left, right) => left.row - right.row || left.column - right.column || left.id.localeCompare(right.id))
+  const increment = configuration.config.constructionIncrementMeters
+  const minimumWidth = increment === null
+    ? configuration.config.minimumPassageWidthMeters
+    : Math.ceil(
+      (configuration.config.minimumPassageWidthMeters - 1e-7) / increment,
+    ) * increment
+  const maximumGridWidth = Math.min(
+    (configuration.config.widthMeters - configuration.config.wallThicknessMeters) / columns
+      - configuration.config.wallThicknessMeters,
+    (configuration.config.depthMeters - configuration.config.wallThicknessMeters) / rows
+      - configuration.config.wallThicknessMeters,
+    ...enabled.map((chamber) => Math.sqrt(chamber.areaMetersSquared)),
+  )
+  const corridorWidth = configuration.config.uniformCorridorWidthMeters
+    ?? (increment === null
+      ? maximumGridWidth
+      : Math.floor((maximumGridWidth + 1e-7) / increment) * increment)
+  const cellPitch = Math.max(minimumWidth, corridorWidth) + configuration.config.wallThicknessMeters
   for (let index = 0; index < enabled.length; index += 1) {
     const chamber = enabled[index]
-    const preferredIndex = chamber.type === 'final-goal'
-      ? topology.nodes.length - 1
-      : chamber.type === 'subgoal'
-        ? Math.floor(topology.nodes.length / 2)
-        : index
-    let node: IntendedTopology['nodes'][number] | undefined
-    for (let offset = 0; offset < topology.nodes.length; offset += 1) {
-      const candidate = topology.nodes[(preferredIndex + offset) % topology.nodes.length]
-      if (candidate && !usedNodes.has(candidate.id)) {
-        node = candidate
-        break
-      }
-    }
+    const footprintHalfSpan = (
+      Math.sqrt(2 * chamber.areaMetersSquared) + configuration.config.wallThicknessMeters
+    ) / 2
+    const perimeterMargin = Math.max(1, Math.floor(0.5 + footprintHalfSpan / cellPitch) + 1)
+    const chamberCandidates = candidates.filter((node) =>
+      node.row >= perimeterMargin && node.row < rows - perimeterMargin
+      && node.column >= perimeterMargin && node.column < columns - perimeterMargin,
+    )
+    if (chamberCandidates.length <= index) return null
+    const centerRow = (rows - 1) / 2
+    const centerColumn = (columns - 1) / 2
+    const node = chamberCandidates
+      .filter((candidate) => !usedNodes.has(candidate.id))
+      .sort((left, right) => {
+        const distance = (node: IntendedTopology['nodes'][number]) =>
+          Math.abs(node.row - centerRow) + Math.abs(node.column - centerColumn)
+        if (index === 0) return distance(left) - distance(right)
+        const separation = (node: IntendedTopology['nodes'][number]) =>
+          Math.min(...assignments.map((assignment) => {
+            const placed = topology.nodes.find((item) => item.id === assignment.nodeId)
+            return placed ? Math.abs(node.row - placed.row) + Math.abs(node.column - placed.column) : 0
+          }))
+        return separation(right) - separation(left)
+          || distance(left) - distance(right)
+          || left.row - right.row
+          || left.column - right.column
+      })[0]
     if (!node) return null
     usedNodes.add(node.id)
     assignments.push({
@@ -89,14 +131,15 @@ export function buildCandidate(
     completedWork: null,
     totalWork: null,
   })
-  const topology = generateIntendedTopology({
+  const seed = deriveCandidateSeed(config.seed, payload.candidateIndex)
+  const allocationTopology = generateIntendedTopology({
     rows: payload.rows,
     columns: payload.columns,
     mode: config.topology,
     seed: config.seed,
     candidateIndex: payload.candidateIndex,
   })
-  const seed = deriveCandidateSeed(config.seed, payload.candidateIndex)
+  let allocation = payload.allocation
   let anchorMappings: readonly CandidateAnchorMapping[] = []
   let portalAssignments: OrthogonalPortalAssignment[] = []
   if (payload.configuration.progressionInput.status === 'invalid') {
@@ -104,11 +147,51 @@ export function buildCandidate(
       candidateIndex: payload.candidateIndex,
       seed,
       algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
-      topology,
+      topology: allocationTopology,
       geometry: null,
       issues: [payload.configuration.progressionInput.message],
       anchorMappings,
       anchorResolutionFailure: { anchorId: null, reason: 'invalid-progression-input' },
+    }
+  }
+  if (!allocation) {
+    const assignments = assignChambersToTopology(payload.configuration, allocationTopology)
+    if (assignments) allocation = allocatePhysicalGrid(allocationTopology, config, assignments) ?? undefined
+  }
+  if (!allocation) {
+    return {
+      candidateIndex: payload.candidateIndex,
+      seed,
+      algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+      topology: allocationTopology,
+      geometry: null,
+      issues: ['Enabled chamber reservations cannot be allocated inside the physical design bounds.'],
+      anchorMappings,
+      anchorResolutionFailure: null,
+    }
+  }
+  const topology = generateIntendedTopology({
+    rows: allocation.rows,
+    columns: allocation.columns,
+    mode: config.topology,
+    seed: config.seed,
+    candidateIndex: payload.candidateIndex,
+    gridNodeIds: allocation.gridNodeIds,
+    chamberNodeIds: allocation.chambers.map((chamber) => chamber.nodeId),
+    nodeCentersById: allocation.nodeCentersById,
+    nodeBoundsById: allocation.nodeBoundsById,
+    corridorWidthMeters: allocation.corridorWidthMeters,
+  })
+  if (topology.generationIssue) {
+    return {
+      candidateIndex: payload.candidateIndex,
+      seed,
+      algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+      topology,
+      geometry: null,
+      issues: [topology.generationIssue],
+      anchorMappings,
+      anchorResolutionFailure: null,
     }
   }
   if (payload.configuration.progressionInput.status === 'configured') {
@@ -135,12 +218,6 @@ export function buildCandidate(
     anchorMappings = plan.mappings
     portalAssignments = [...plan.portalAssignments]
   }
-  const candidateId = deriveCandidateId(
-    payload.configuration,
-    payload.candidateIndex,
-    CANDIDATE_GENERATOR_ALGORITHM_VERSION,
-    anchorMappings,
-  )
   reportProgress({
     stage: 'physical-construction',
     completedCandidates: 0,
@@ -148,25 +225,14 @@ export function buildCandidate(
     completedWork: null,
     totalWork: null,
   })
-  const assignments = assignChambersToTopology(payload.configuration, topology)
-  if (!assignments) {
-    return {
-      candidateIndex: payload.candidateIndex,
-      seed,
-      algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
-      topology,
-      geometry: null,
-      issues: ['Enabled chambers cannot be assigned to distinct topology cells.'],
-      anchorMappings,
-      anchorResolutionFailure: null,
-    }
-  }
-  const construction = payload.allocation
-    ? constructAllocatedGeometry(topology, config, payload.allocation, portalAssignments)
-    : constructOrthogonalGeometry(topology, config, {
-      chambers: assignments,
-      portals: portalAssignments,
-    })
+  const construction = constructAllocatedGeometry(topology, config, allocation, portalAssignments)
+  const candidateId = deriveCandidateId(
+    payload.configuration,
+    payload.candidateIndex,
+    CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+    anchorMappings,
+    construction.geometry?.solidRegions,
+  )
   const geometry = construction.geometry
     ? { ...construction.geometry, levelId: candidateId }
     : null

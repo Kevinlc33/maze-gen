@@ -1,16 +1,20 @@
 import type { ConfigurationSnapshot } from '../config/configurationStore'
 import { GEOMETRY_EPSILON_METERS } from '../geometry/precision'
 import { constructAllocatedGeometry } from '../geometry/allocatedConstruction'
-import { enumeratePhysicalGridAllocations, type PhysicalAllocation } from '../geometry/physicalAllocation'
+import {
+  enumeratePhysicalGridAllocations,
+  type PhysicalAllocation,
+  type PhysicalAllocationSearchResult,
+} from '../geometry/physicalAllocation'
 import { assignChambersToTopology } from '../generation/candidateWorker'
 import { validatePhysicalCandidate } from '../navigation/physicalNavigation'
 import { generateIntendedTopology, type IntendedTopology, type TopologyEdge, type TopologyNode } from './generator'
 
 const MAX_GRID_COMBINATIONS = 100_000
 const MAX_GRID_CELL_EVALUATIONS = 100_000
-const MAX_ALLOCATION_EVALUATIONS = 100_000
-const MAX_RESERVATIONS_PER_GRID = 10_000
-const MAX_PHYSICAL_CHECKS = 64
+const MAX_ALLOCATION_EVALUATIONS = 4_096
+const MAX_ALLOCATION_COMBINATIONS_PER_GRID = 64
+const MAX_PHYSICAL_CHECKS = 256
 
 export type TopologyDimensionsResult =
   | {
@@ -88,95 +92,30 @@ function* gridAllocations(
   configuration: ConfigurationSnapshot,
   rows: number,
   columns: number,
-): Generator<PhysicalAllocation, boolean> {
+): Generator<PhysicalAllocation, PhysicalAllocationSearchResult> {
   const config = configuration.config
   const nodeCount = rows * columns
   const enabledChambers = configuration.chambers.filter((chamber) => chamber.enabled)
-  if (enabledChambers.length > nodeCount) return false
+  if (enabledChambers.length > nodeCount) {
+    return { complete: false, budgetExceeded: false }
+  }
 
   const edges = allGridEdges(rows, columns)
   const allOpenTopology = gridTopology(config.topology, rows, columns, edges)
   const chamberAssignments = assignChambersToTopology(configuration, allOpenTopology)
-  if (!chamberAssignments) return false
-  const preferredAssignments = chamberAssignments
-  let reservations = 0
-  let exhaustive = true
-  const usedNodes = new Set<string>()
-  const current: typeof preferredAssignments = []
-  function* visit(index: number): Generator<PhysicalAllocation> {
-    if (reservations >= MAX_RESERVATIONS_PER_GRID) {
-      exhaustive = false
-      return
-    }
-    if (index === preferredAssignments.length) {
-      reservations += 1
-      const allocations = enumeratePhysicalGridAllocations(allOpenTopology, config, current)
-      let next = allocations.next()
-      while (!next.done) {
-        yield next.value
-        next = allocations.next()
-      }
-      if (!next.value) exhaustive = false
-      return
-    }
-    const assignment = preferredAssignments[index]
-    const preferred = allOpenTopology.nodes.find((node) => node.id === assignment.nodeId)
-    if (!preferred) {
-      exhaustive = false
-      return
-    }
-    for (const node of [preferred, ...allOpenTopology.nodes.filter((item) => item.id !== preferred.id)]) {
-      if (usedNodes.has(node.id)) continue
-      usedNodes.add(node.id)
-      current.push({ ...assignment, nodeId: node.id })
-      yield* visit(index + 1)
-      current.pop()
-      usedNodes.delete(node.id)
-      if (reservations >= MAX_RESERVATIONS_PER_GRID) {
-        exhaustive = false
-        break
-      }
-    }
+  if (!chamberAssignments) return { complete: true, budgetExceeded: false }
+  const allocations = enumeratePhysicalGridAllocations(
+    allOpenTopology,
+    config,
+    chamberAssignments,
+    MAX_ALLOCATION_COMBINATIONS_PER_GRID,
+  )
+  let next = allocations.next()
+  while (!next.done) {
+    yield next.value
+    next = allocations.next()
   }
-  yield* visit(0)
-  return exhaustive
-}
-
-function gridCannotImproveExactAspect(
-  configuration: ConfigurationSnapshot,
-  rows: number,
-  columns: number,
-  bestRows: number,
-): boolean {
-  if (rows >= bestRows) return true
-  const topology = gridTopology(configuration.config.topology, rows, columns, [])
-  const assignments = assignChambersToTopology(configuration, topology)
-  if (!assignments || assignments.length > 2) return false
-  // With at most two chambers, occupied dimensions depend only on whether
-  // their reservations share a row, a column, or neither.
-  const placements = assignments.length < 2
-    ? [[{ row: 0, column: 0 }]]
-    : [
-        [{ row: 0, column: 0 }, { row: 0, column: 1 }],
-        [{ row: 0, column: 0 }, { row: 1, column: 0 }],
-        [{ row: 0, column: 0 }, { row: 1, column: 1 }],
-      ]
-  for (const placement of placements) {
-    const reservations = assignments.map((assignment, index) => ({
-      ...assignment,
-      nodeId: `node-${placement[index].row}-${placement[index].column}`,
-    }))
-    const allocations = enumeratePhysicalGridAllocations(topology, configuration.config, reservations)
-    let next = allocations.next()
-    while (!next.done) {
-      const ratio = (next.value.widthMeters / next.value.depthMeters)
-        / (configuration.config.widthMeters / configuration.config.depthMeters)
-      if (Math.abs(Math.log(ratio)) <= 8 * Number.EPSILON) return false
-      next = allocations.next()
-    }
-    if (!next.value) return false
-  }
-  return true
+  return next.value
 }
 
 export function deriveTopologyDimensions(
@@ -235,6 +174,18 @@ export function deriveTopologyDimensions(
   if (config.targetTopologyNodes > maxRows * maxColumns) {
     return infeasible('No physically bounded grid can meet the requested topology-node target.')
   }
+  const maximumChamberNodeReduction = configuration.chambers
+    .filter((chamber) => chamber.enabled)
+    .reduce((total, chamber) => {
+      const maximumFootprintCells = Math.ceil(
+        (Math.sqrt(2 * chamber.areaMetersSquared) + config.wallThicknessMeters)
+          / requiredCellSpan,
+      ) + 2
+      return total + maximumFootprintCells * maximumFootprintCells - 1
+    }, 0)
+  const maximumChamberWidth = configuration.chambers
+    .filter((chamber) => chamber.enabled)
+    .reduce((maximum, chamber) => Math.min(maximum, Math.sqrt(chamber.areaMetersSquared)), Number.POSITIVE_INFINITY)
 
   let best: {
     rows: number
@@ -247,11 +198,14 @@ export function deriveTopologyDimensions(
   let evaluatedAllocations = 0
   let physicalChecks = 0
   const unproven: Array<{ rows: number; columns: number; nodeCount: number; aspectDifference: number | null }> = []
+  let searchIncomplete = false
   const grids: Array<{ rows: number; columns: number; nodeCount: number }> = []
   for (let rows = 2; rows <= maxRows; rows += 1) {
     for (let columns = 2; columns <= maxColumns; columns += 1) {
       const nodeCount = rows * columns
-      if (nodeCount >= config.targetTopologyNodes) grids.push({ rows, columns, nodeCount })
+      if (nodeCount >= config.targetTopologyNodes) {
+        grids.push({ rows, columns, nodeCount })
+      }
     }
   }
   const approximateAspectDifference = ({ rows, columns }: { rows: number; columns: number }) =>
@@ -264,10 +218,23 @@ export function deriveTopologyDimensions(
     || approximateAspectDifference(left) - approximateAspectDifference(right)
     || left.rows - right.rows)
   for (const { rows, columns, nodeCount } of grids) {
-    if (best && nodeCount > best.nodeCount) break
+    if (best && nodeCount > best.nodeCount + maximumChamberNodeReduction) break
+    const maximumCorridorWidth = config.uniformCorridorWidthMeters ?? Math.min(
+      (config.widthMeters - config.wallThicknessMeters) / columns - config.wallThicknessMeters,
+      (config.depthMeters - config.wallThicknessMeters) / rows - config.wallThicknessMeters,
+      maximumChamberWidth,
+    )
+    const feasibleCorridorWidth = config.constructionIncrementMeters === null
+      ? maximumCorridorWidth
+      : Math.floor(
+        (maximumCorridorWidth + GEOMETRY_EPSILON_METERS) / config.constructionIncrementMeters,
+      ) * config.constructionIncrementMeters
     if (
-      best && best.aspectDifference <= 8 * Number.EPSILON
-      && gridCannotImproveExactAspect(configuration, rows, columns, best.rows)
+      feasibleCorridorWidth < clearWidth - GEOMETRY_EPSILON_METERS
+      || columns * (feasibleCorridorWidth + config.wallThicknessMeters) + config.wallThicknessMeters
+        < config.widthMeters * 0.75 - GEOMETRY_EPSILON_METERS
+      || rows * (feasibleCorridorWidth + config.wallThicknessMeters) + config.wallThicknessMeters
+        < config.depthMeters * 0.75 - GEOMETRY_EPSILON_METERS
     ) continue
     evaluatedCells += nodeCount
     if (evaluatedCells > MAX_GRID_CELL_EVALUATIONS) {
@@ -276,13 +243,8 @@ export function deriveTopologyDimensions(
         message: 'Topology sizing exceeded its bounded physical-feasibility evaluation limit.',
       }
     }
-    const topology = generateIntendedTopology({
-      rows, columns, mode: config.topology, seed: config.seed, candidateIndex: 0,
-    })
-    let foundValid = false
     const allocations = gridAllocations(configuration, rows, columns)
     let next = allocations.next()
-    let optimalAspect = false
     while (!next.done) {
       const allocation = next.value
       evaluatedAllocations += 1
@@ -292,17 +254,40 @@ export function deriveTopologyDimensions(
           message: 'Topology sizing exceeded its bounded physical-allocation evaluation limit.',
         }
       }
+      if (
+        allocation.activeNodeCount < config.targetTopologyNodes
+        || allocation.widthMeters < config.widthMeters * 0.75 - GEOMETRY_EPSILON_METERS
+        || allocation.depthMeters < config.depthMeters * 0.75 - GEOMETRY_EPSILON_METERS
+      ) {
+        next = allocations.next()
+        continue
+      }
       const candidate = {
         rows,
         columns,
-        nodeCount,
+        nodeCount: allocation.activeNodeCount,
         aspectDifference: Math.abs(Math.log(
           (allocation.widthMeters / allocation.depthMeters) / (config.widthMeters / config.depthMeters),
         )),
         allocation,
       }
       if (best && compareDimensions(candidate, best) >= 0) {
-        foundValid = true
+        next = allocations.next()
+        continue
+      }
+      const topology = generateIntendedTopology({
+        rows,
+        columns,
+        mode: config.topology,
+        seed: config.seed,
+        candidateIndex: 0,
+        gridNodeIds: allocation.gridNodeIds,
+        chamberNodeIds: allocation.chambers.map((chamber) => chamber.nodeId),
+        nodeCentersById: allocation.nodeCentersById,
+        nodeBoundsById: allocation.nodeBoundsById,
+        corridorWidthMeters: allocation.corridorWidthMeters,
+      })
+      if (topology.generationIssue) {
         next = allocations.next()
         continue
       }
@@ -317,33 +302,35 @@ export function deriveTopologyDimensions(
       if (construction.geometry) {
         const physical = validatePhysicalCandidate(topology, construction.geometry, config.minimumPassageWidthMeters)
         if (physical.status === 'valid') {
-          foundValid = true
           best = candidate
-          if (candidate.aspectDifference <= 8 * Number.EPSILON) {
-            optimalAspect = true
-            break
-          }
         } else if (
           physical.status === 'incomplete'
           && !physical.navigation.issues.some((issue) => issue.code === 'invalid-endpoint')
         ) {
-          unproven.push(candidate)
+          unproven.push({ ...candidate, aspectDifference: candidate.aspectDifference })
         }
       } else if (construction.issues.some((issue) => issue.code === 'invalid-grid')) {
         unproven.push(candidate)
       }
       next = allocations.next()
     }
-    if (!foundValid || (!optimalAspect && !next.value)) {
-      unproven.push({ rows, columns, nodeCount, aspectDifference: null })
+    if (next.value.budgetExceeded) {
+      return {
+        status: 'resource-limit',
+        message: 'Topology sizing exceeded its bounded physical-allocation combination limit.',
+      }
     }
+    if (!next.value.complete) searchIncomplete = true
+    if (!next.value.complete) unproven.push({ rows, columns, nodeCount, aspectDifference: null })
   }
 
   if (!best) {
-    return {
-      status: 'resource-limit',
-      message: 'The current bounded physical-allocation search cannot establish whether a layout meets the requested target.',
-    }
+    return searchIncomplete
+      ? {
+        status: 'resource-limit',
+        message: 'The current bounded physical-allocation search cannot establish whether a layout meets the requested target.',
+      }
+      : infeasible('No locally reserved topology layout meets the active-node target and per-axis utilization requirements.')
   }
   if (unproven.some((candidate) =>
     candidate.nodeCount < best.nodeCount

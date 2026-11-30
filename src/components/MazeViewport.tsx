@@ -47,6 +47,16 @@ export function MazeViewport({
   const removedWalls = candidateScene ? scene.walls.filter((wall) =>
     !candidateScene.walls.some(({ id }) => id === wall.id),
   ) : []
+  const addedSolids = candidateScene?.solidRegions.filter((region) =>
+    !scene.solidRegions.some((original) =>
+      original.id === region.id && JSON.stringify(original) === JSON.stringify(region),
+    ),
+  ) ?? []
+  const removedSolids = candidateScene ? scene.solidRegions.filter((region) =>
+    !candidateScene.solidRegions.some((candidate) =>
+      candidate.id === region.id && JSON.stringify(candidate) === JSON.stringify(region),
+    ),
+  ) : []
   const changedPortals = candidateScene?.portals.filter((portal) => {
     const original = geometry.portals.find(({ id }) => id === portal.id)
     const modified = candidateGeometry?.portals.find(({ id }) => id === portal.id)
@@ -107,6 +117,19 @@ export function MazeViewport({
         {chambers && scene.chambers.map((chamber) => (
           <polygon key={chamber.id} points={chamber.points.map(({ x: px, y: py }) => `${px},${py}`).join(' ')} fill="#e2ecff" stroke="none" />
         ))}
+        {scene.solidRegions.map((region) => (
+          <rect
+            key={region.id}
+            data-testid={`solid-region-${region.id}`}
+            x={region.bounds.minX}
+            y={region.bounds.minY}
+            width={region.bounds.maxX - region.bounds.minX}
+            height={region.bounds.maxY - region.bounds.minY}
+            fill="#7b818c"
+          >
+            <title>Non-traversable solid region: {region.id}</title>
+          </rect>
+        ))}
         {scene.walls.map((wall) => wall.kind === 'line'
           ? <line key={wall.id} data-testid={`wall-${wall.id}`} x1={wall.x1} y1={wall.y1} x2={wall.x2} y2={wall.y2} stroke="#171a21" strokeWidth={wall.width} strokeLinecap="square" />
           : <path key={wall.id} data-testid={`wall-${wall.id}`} d={wall.d} fill="none" stroke="#171a21" strokeWidth={wall.width} />)}
@@ -148,6 +171,25 @@ export function MazeViewport({
             {removedWalls.map((wall) => wall.kind === 'line'
               ? <line key={wall.id} x1={wall.x1} y1={wall.y1} x2={wall.x2} y2={wall.y2} stroke="#b10e1e" strokeWidth={wall.width} strokeLinecap="square" strokeDasharray={`${wall.width * 2} ${wall.width}`}><title>Removed wall: {wall.id}</title></line>
               : <path key={wall.id} d={wall.d} fill="none" stroke="#b10e1e" strokeWidth={wall.width} strokeDasharray={`${wall.width * 2} ${wall.width}`}><title>Removed wall: {wall.id}</title></path>)}
+            {addedSolids.map((region) => <rect
+              key={region.id}
+              x={region.bounds.minX}
+              y={region.bounds.minY}
+              width={region.bounds.maxX - region.bounds.minX}
+              height={region.bounds.maxY - region.bounds.minY}
+              fill="#b10e1e"
+            ><title>Added solid region: {region.id}</title></rect>)}
+            {removedSolids.map((region) => <rect
+              key={region.id}
+              x={region.bounds.minX}
+              y={region.bounds.minY}
+              width={region.bounds.maxX - region.bounds.minX}
+              height={region.bounds.maxY - region.bounds.minY}
+              fill="#b10e1e"
+              fillOpacity="0.35"
+              stroke="#b10e1e"
+              strokeDasharray="1 0.5"
+            ><title>Removed solid region: {region.id}</title></rect>)}
             {changedPortals.map((portal) => <circle key={portal.id} cx={portal.position.x} cy={portal.position.y} r={markerSize * 2} fill="#b10e1e"><title>Candidate {portal.type} door: {portal.id}</title></circle>)}
           </g>
         )}

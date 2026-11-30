@@ -7,7 +7,7 @@ Defines independent physical traversal validation so intended graphs cannot mask
 ## ADDED Requirements
 
 ### Requirement: Physical geometry is authoritative
-The application SHALL validate traversal against actual wall footprints rather than treating the intended topology as proof of correctness.
+The application SHALL validate traversal against actual wall footprints and solid-region volumes rather than treating the intended topology as proof of correctness.
 
 #### Scenario: Intended connection is physically blocked
 - **WHEN** an intended corridor is obstructed or below the required clearance
@@ -50,11 +50,19 @@ Validated physical navigation SHALL be the sole navigation input used by formal 
 - **THEN** the candidate SHALL be invalid and SHALL not proceed to formal verification
 
 ### Requirement: Clearance uses physical obstacle surfaces
-Clearance SHALL be evaluated from actual physical wall footprints using one consistent metric-clearance rule.
+Clearance SHALL be evaluated from actual physical wall footprints and solid-region boundaries using one consistent metric-clearance rule.
 
 #### Scenario: Minimum clearance is configured
 - **WHEN** the minimum passage width is evaluated
 - **THEN** obstacle surfaces SHALL determine whether center-point traversability preserves the configured clear width
+
+#### Scenario: Solid geometry blocks physical navigation
+- **WHEN** an independently reconstructed path intersects a solid-region volume or its required clearance margin
+- **THEN** that path SHALL be blocked regardless of intended topology or presentation metadata
+
+#### Scenario: Wall modification preserves solids
+- **WHEN** a designated wall is removed for state-specific verification
+- **THEN** solid-region collision geometry SHALL remain identical in both physical states
 
 ### Requirement: Physical navigation consistency
 The reconstructed navigation model SHALL report physically traversable regions, valid connections, blocked intended connections, unintended shortcuts, disconnected chambers, invalid portals, and clearance violations.
@@ -84,6 +92,10 @@ Physical validation SHALL verify actual perimeter and chamber walls, intended op
 #### Scenario: A chamber admits an unexpected connection
 - **WHEN** its physical boundary permits an unconfigured passage or progression bypass
 - **THEN** the candidate SHALL be invalid even if intended and actual connected-component counts match
+
+#### Scenario: Entrance or exit is attached to a chamber
+- **WHEN** a generated entrance or exit connects to a chamber node
+- **THEN** the candidate SHALL be invalid; each perimeter opening SHALL connect to an ordinary corridor, and any external entrance/exit room SHALL be outside the reconstructed maze navigation domain
 
 ### Requirement: Meaningful physical correspondence
 Independent reconstruction SHALL compare meaningful passage adjacency and identities, not require a one-to-one mapping between logical cells and geometric decomposition regions.

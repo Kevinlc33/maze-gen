@@ -411,11 +411,12 @@ export function constructOrthogonalGeometry(
   }
 
   const geometry: MazeGeometry = {
-    schemaVersion: '1',
+    schemaVersion: '2',
     levelId: 'level-1',
     boundsWidthMeters: config.widthMeters,
     boundsDepthMeters: config.depthMeters,
     walls,
+    solidRegions: [],
     chambers,
     portals,
     entrance: {

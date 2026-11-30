@@ -16,7 +16,7 @@ const designatedWall: StraightWall = {
 
 function referenceGeometry(walls: StraightWall[] = []): MazeGeometry {
   return encloseFixture({
-    schemaVersion: '1',
+    schemaVersion: '2',
     levelId: 'physical-wall-toggle-reference',
     boundsWidthMeters: 10,
     boundsDepthMeters: 10,
@@ -25,6 +25,7 @@ function referenceGeometry(walls: StraightWall[] = []): MazeGeometry {
       start: { ...wall.start },
       end: { ...wall.end },
     })),
+    solidRegions: [],
     chambers: [],
     portals: [],
     entrance: {

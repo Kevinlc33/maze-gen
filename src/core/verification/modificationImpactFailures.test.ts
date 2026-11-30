@@ -34,11 +34,12 @@ const topology: IntendedTopology = {
 }
 
 const geometry: MazeGeometry = encloseFixture({
-  schemaVersion: '1',
+  schemaVersion: '2',
   levelId: 'impact-failure-reference',
   boundsWidthMeters: 20,
   boundsDepthMeters: 10,
   walls: [],
+  solidRegions: [],
   chambers: [],
   portals: [],
   entrance: {

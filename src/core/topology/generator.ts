@@ -9,6 +9,12 @@ export interface TopologyNode {
   column: number
   kind: 'corridor' | 'chamber'
   region: 'branching' | 'unicursal'
+  footprintCells?: Array<{ row: number; column: number }>
+}
+
+export interface TopologyCell {
+  row: number
+  column: number
 }
 
 export interface TopologyEdge {
@@ -16,6 +22,7 @@ export interface TopologyEdge {
   from: string
   to: string
   kind: 'corridor' | 'unicursal'
+  interface?: { first: TopologyCell; second: TopologyCell }
 }
 
 export interface IntendedTopology {
@@ -23,6 +30,8 @@ export interface IntendedTopology {
   seed: string
   nodes: TopologyNode[]
   edges: TopologyEdge[]
+  gridNodeIds?: Array<Array<string | null>>
+  generationIssue?: string
 }
 
 export interface TopologyRequest {
@@ -32,6 +41,11 @@ export interface TopologyRequest {
   seed: string
   candidateIndex?: number
   loopChance?: number
+  gridNodeIds?: Array<Array<string | null>>
+  chamberNodeIds?: readonly string[]
+  nodeCentersById?: Record<string, { x: number; y: number }>
+  nodeBoundsById?: Record<string, { minX: number; maxX: number; minY: number; maxY: number }>
+  corridorWidthMeters?: number
 }
 
 function hashSeed(seed: string): number {
@@ -55,20 +69,74 @@ function nodeId(row: number, column: number): string {
   return `node-${row}-${column}`
 }
 
-function gridNeighbors(row: number, column: number, rows: number, columns: number, minimumRow = 0) {
-  return [
-    { row: row - 1, column },
-    { row: row + 1, column },
-    { row, column: column - 1 },
-    { row, column: column + 1 },
-  ].filter(
-    (neighbor) =>
-      neighbor.row >= 0
-      && neighbor.row >= minimumRow
-      && neighbor.row < rows
-      && neighbor.column >= 0
-      && neighbor.column < columns,
-  )
+function canonicalEdge(from: string, to: string): string {
+  return [from, to].sort().join('|')
+}
+
+function gridAdjacency(gridNodeIds: Array<Array<string | null>>, request: TopologyRequest) {
+  const adjacency = new Map<string, Map<string, { first: TopologyCell; second: TopologyCell }>>()
+  const chamberNodeIds = new Set(request.chamberNodeIds ?? [])
+  const interfaceFitsChambers = (
+    firstId: string,
+    secondId: string,
+    first: TopologyCell,
+    second: TopologyCell,
+  ) => {
+    const width = request.corridorWidthMeters
+    if (!width || !request.nodeCentersById || !request.nodeBoundsById) return true
+    const candidates = [
+      { id: firstId, cell: first },
+      { id: secondId, cell: second },
+    ]
+    for (const candidate of candidates) {
+      if (!chamberNodeIds.has(candidate.id)) continue
+      const bounds = request.nodeBoundsById[candidate.id]
+      const otherId = candidate.id === firstId ? secondId : firstId
+      const otherCenter = request.nodeCentersById[otherId]
+      if (!bounds || !otherCenter) return false
+      const along = first.row === second.row ? otherCenter.y : otherCenter.x
+      const minimum = first.row === second.row ? bounds.minY : bounds.minX
+      const maximum = first.row === second.row ? bounds.maxY : bounds.maxX
+      if (along < minimum + width / 2 - 1e-7 || along > maximum - width / 2 + 1e-7) {
+        return false
+      }
+    }
+    return true
+  }
+  const rows = gridNodeIds.length
+  const columns = gridNodeIds[0]?.length ?? 0
+  for (let row = 0; row < rows; row += 1) {
+    for (let column = 0; column < columns; column += 1) {
+      const from = gridNodeIds[row][column]
+      if (!from) continue
+      const neighbors = [
+        { row, column: column + 1 },
+        { row: row + 1, column },
+      ]
+      for (const neighbor of neighbors) {
+        const to = gridNodeIds[neighbor.row]?.[neighbor.column]
+        if (!to || to === from) continue
+        const first = { row, column }
+        const second = { row: neighbor.row, column: neighbor.column }
+        if (!interfaceFitsChambers(from, to, first, second)) continue
+        const pair = adjacency.get(from) ?? new Map()
+        const reverse = adjacency.get(to) ?? new Map()
+        if (!pair.has(to)) {
+          pair.set(to, {
+            first,
+            second,
+          })
+          reverse.set(from, {
+            first,
+            second,
+          })
+          adjacency.set(to, reverse)
+        }
+        adjacency.set(from, pair)
+      }
+    }
+  }
+  return adjacency
 }
 
 function addEdge(
@@ -76,36 +144,38 @@ function addEdge(
   from: string,
   to: string,
   kind: TopologyEdge['kind'],
+  interfaceCells?: { first: TopologyCell; second: TopologyCell },
 ): void {
-  const [first, second] = [from, to].sort()
-  if (!edges.some((edge) => edge.from === first && edge.to === second)) {
+  const key = canonicalEdge(from, to)
+  if (!edges.some((edge) => canonicalEdge(edge.from, edge.to) === key)) {
+    const [first, second] = [from, to].sort()
     edges.push({
       id: `edge-${first}-${second}`,
       from: first,
       to: second,
       kind,
+      ...(interfaceCells ? { interface: interfaceCells } : {}),
     })
   }
 }
 
 function addSpanningTree(
   edges: TopologyEdge[],
-  startRow: number,
-  rows: number,
-  columns: number,
+  nodeIds: readonly string[],
+  adjacency: Map<string, Map<string, { first: TopologyCell; second: TopologyCell }>>,
+  start: string,
   kind: TopologyEdge['kind'],
   random: () => number,
-  minimumRow = 0,
 ): void {
   const visited = new Set<string>()
-  const start = nodeId(startRow, 0)
+  if (!nodeIds.includes(start)) return
   visited.add(start)
-  const stack = [{ row: startRow, column: 0 }]
+  const stack = [start]
 
   while (stack.length > 0) {
     const current = stack[stack.length - 1]
-    const unvisited = gridNeighbors(current.row, current.column, rows, columns, minimumRow)
-      .filter((neighbor) => !visited.has(nodeId(neighbor.row, neighbor.column)))
+    const unvisited = [...(adjacency.get(current)?.keys() ?? [])]
+      .filter((neighbor) => nodeIds.includes(neighbor) && !visited.has(neighbor))
     for (let index = unvisited.length - 1; index > 0; index -= 1) {
       const swapIndex = Math.floor(random() * (index + 1))
       ;[unvisited[index], unvisited[swapIndex]] = [unvisited[swapIndex], unvisited[index]]
@@ -117,35 +187,72 @@ function addSpanningTree(
     }
 
     const next = unvisited[0]
-    addEdge(edges, nodeId(current.row, current.column), nodeId(next.row, next.column), kind)
-    visited.add(nodeId(next.row, next.column))
+    const interfaceCells = adjacency.get(current)?.get(next)
+    addEdge(edges, current, next, kind, interfaceCells)
+    visited.add(next)
     stack.push(next)
   }
 }
 
 function addOptionalLoops(
   edges: TopologyEdge[],
-  rows: number,
-  columns: number,
+  nodeIds: readonly string[],
+  adjacency: Map<string, Map<string, { first: TopologyCell; second: TopologyCell }>>,
   chance: number,
   random: () => number,
 ): void {
-  const existing = new Set(edges.map((edge) => `${edge.from}|${edge.to}`))
-  for (let row = 0; row < rows; row += 1) {
-    for (let column = 0; column < columns; column += 1) {
-      for (const neighbor of [
-        { row, column: column + 1 },
-        { row: row + 1, column },
-      ]) {
-        if (neighbor.row >= rows || neighbor.column >= columns) continue
-        const [from, to] = [nodeId(row, column), nodeId(neighbor.row, neighbor.column)].sort()
-        if (!existing.has(`${from}|${to}`) && random() < chance) {
-          addEdge(edges, from, to, 'corridor')
-          existing.add(`${from}|${to}`)
-        }
+  const existing = new Set(edges.map((edge) => canonicalEdge(edge.from, edge.to)))
+  for (const from of nodeIds) {
+    for (const [to, interfaceCells] of adjacency.get(from) ?? []) {
+      const key = canonicalEdge(from, to)
+      if (!existing.has(key) && random() < chance) {
+        addEdge(edges, from, to, 'corridor', interfaceCells)
+        existing.add(key)
       }
     }
   }
+}
+
+function createHamiltonPath(
+  nodeIds: readonly string[],
+  adjacency: Map<string, Map<string, { first: TopologyCell; second: TopologyCell }>>,
+  start: string,
+  end: string,
+  seed: string,
+): string[] | null {
+  if (nodeIds.length === 1) return nodeIds[0] === start && start === end ? [start] : null
+  const random = seededRandom(seed)
+  for (let attempt = 0; attempt < 64; attempt += 1) {
+    const visited = new Set([start])
+    const path = [start]
+    while (path.length < nodeIds.length) {
+      const current = path[path.length - 1]
+      const choices = [...(adjacency.get(current)?.keys() ?? [])]
+        .filter((neighbor) => !visited.has(neighbor))
+        .filter((neighbor) => neighbor !== end || path.length === nodeIds.length - 1)
+        .sort((left, right) => {
+          const leftDegree = [...(adjacency.get(left)?.keys() ?? [])]
+            .filter((neighbor) => !visited.has(neighbor)).length
+          const rightDegree = [...(adjacency.get(right)?.keys() ?? [])]
+            .filter((neighbor) => !visited.has(neighbor)).length
+          return leftDegree - rightDegree || (left < right ? -1 : left > right ? 1 : 0)
+        })
+      if (choices.length === 0) break
+      const tied = choices.filter((choice) => {
+        const firstDegree = [...(adjacency.get(choices[0])?.keys() ?? [])]
+          .filter((neighbor) => !visited.has(neighbor)).length
+        const choiceDegree = [...(adjacency.get(choice)?.keys() ?? [])]
+          .filter((neighbor) => !visited.has(neighbor)).length
+        return choiceDegree === firstDegree
+      })
+      const next = tied[Math.floor(random() * tied.length)]
+      if (!next) break
+      visited.add(next)
+      path.push(next)
+    }
+    if (path.length === nodeIds.length && path[path.length - 1] === end) return path
+  }
+  return null
 }
 
 export function generateIntendedTopology(request: TopologyRequest): IntendedTopology {
@@ -153,48 +260,179 @@ export function generateIntendedTopology(request: TopologyRequest): IntendedTopo
   const columns = Math.max(1, Math.floor(request.columns))
   const seed = deriveCandidateSeed(request.seed, request.candidateIndex ?? 0)
   const random = seededRandom(seed)
-  const nodes: TopologyNode[] = []
-
-  for (let row = 0; row < rows; row += 1) {
-    for (let column = 0; column < columns; column += 1) {
-      nodes.push({
-        id: nodeId(row, column),
-        row,
-        column,
-        kind: 'corridor',
-        region: request.mode === 'hybrid' && row === 0 ? 'unicursal' : 'branching',
-      })
+  const gridNodeIds = request.gridNodeIds
+    ? request.gridNodeIds.map((row) => [...row])
+    : Array.from({ length: rows }, (_, row) =>
+      Array.from({ length: columns }, (_, column) => nodeId(row, column)))
+  if (
+    gridNodeIds.length !== rows
+    || gridNodeIds.some((row) => row.length !== columns)
+  ) {
+    return {
+      mode: request.mode,
+      seed,
+      nodes: [],
+      edges: [],
+      gridNodeIds,
+      generationIssue: 'Reserved topology cells do not form a complete valid allocation.',
     }
   }
-
+  const chamberNodeIds = new Set(request.chamberNodeIds ?? [])
+  const nodes: TopologyNode[] = []
+  const cellsByNode = new Map<string, TopologyCell[]>()
+  for (let row = 0; row < rows; row += 1) {
+    for (let column = 0; column < columns; column += 1) {
+      const id = gridNodeIds[row][column]
+      if (!id) continue
+      const cells = cellsByNode.get(id) ?? []
+      cells.push({ row, column })
+      cellsByNode.set(id, cells)
+    }
+  }
+  for (const [id, footprintCells] of cellsByNode) {
+    const first = footprintCells[0]
+    if (!first) continue
+    nodes.push({
+      id,
+      row: first.row,
+      column: first.column,
+      kind: chamberNodeIds.has(id) ? 'chamber' : 'corridor',
+      region: request.mode === 'hybrid' && first.row === 0 ? 'unicursal' : 'branching',
+      footprintCells,
+    })
+  }
+  nodes.sort((left, right) =>
+    left.row - right.row || left.column - right.column || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+  )
+  const adjacency = gridAdjacency(gridNodeIds, request)
   const edges: TopologyEdge[] = []
   if (request.mode === 'labyrinth') {
-    const sequence: TopologyNode[] = []
+    const sequence: string[] = []
+    const seen = new Set<string>()
     for (let row = 0; row < rows; row += 1) {
       const columnsInTraversal = Array.from({ length: columns }, (_, index) => index)
       if (row % 2 === 1) columnsInTraversal.reverse()
-      sequence.push(
-        ...columnsInTraversal.map((column) => nodes[row * columns + column]),
-      )
+      for (const column of columnsInTraversal) {
+        const id = gridNodeIds[row][column]
+        if (!id) continue
+        if (!seen.has(id)) {
+          sequence.push(id)
+          seen.add(id)
+        }
+      }
     }
-    for (let index = 0; index < sequence.length - 1; index += 1) {
-      edges.push({
-        id: `edge-${sequence[index].id}-${sequence[index + 1].id}`,
-        from: sequence[index].id,
-        to: sequence[index + 1].id,
-        kind: 'unicursal',
-      })
+    const start = gridNodeIds[0][0]
+    const end = gridNodeIds[rows - 1][columns - 1]
+    if (!start || !end) {
+      return {
+        mode: request.mode,
+        seed,
+        nodes,
+        edges: [],
+        gridNodeIds,
+        generationIssue: 'Reserved topology cells cannot place both perimeter endpoints on corridors.',
+      }
+    }
+    const directPath = sequence.every((id, index) =>
+      index === 0 || adjacency.get(sequence[index - 1])?.has(id),
+    ) && sequence[0] === start && sequence[sequence.length - 1] === end
+      ? sequence
+      : createHamiltonPath(nodes.map((node) => node.id), adjacency, start, end, seed)
+    if (!directPath) {
+      return {
+        mode: request.mode,
+        seed,
+        nodes,
+        edges: [],
+        gridNodeIds,
+        generationIssue: 'A deterministic single-route topology could not be established for the reserved chamber layout.',
+      }
+    }
+    for (let index = 0; index < directPath.length - 1; index += 1) {
+      const from = directPath[index]
+      const to = directPath[index + 1]
+      addEdge(edges, from, to, 'unicursal', adjacency.get(from)?.get(to))
     }
   } else if (request.mode === 'hybrid' && rows > 1) {
     for (let column = 0; column < columns - 1; column += 1) {
-      addEdge(edges, nodeId(0, column), nodeId(0, column + 1), 'unicursal')
+      const from = gridNodeIds[0][column]
+      const to = gridNodeIds[0][column + 1]
+      if (from && to && from !== to) {
+        addEdge(edges, from, to, 'unicursal', adjacency.get(from)?.get(to))
+      }
     }
-    addSpanningTree(edges, 1, rows, columns, 'corridor', random, 1)
-    addEdge(edges, nodeId(0, 0), nodeId(1, 0), 'corridor')
+    const branchingNodes = nodes.filter((node) => node.row > 0).map((node) => node.id)
+    const start = gridNodeIds[1][0]
+    if (!start) {
+      return {
+        mode: request.mode,
+        seed,
+        nodes,
+        edges: [],
+        gridNodeIds,
+        generationIssue: 'Hybrid topology cannot connect its perimeter route to reserved corridor cells.',
+      }
+    }
+    addSpanningTree(edges, branchingNodes, adjacency, start, 'corridor', random)
+    const firstRow = gridNodeIds[0][0]
+    if (!firstRow) {
+      return {
+        mode: request.mode,
+        seed,
+        nodes,
+        edges: [],
+        gridNodeIds,
+        generationIssue: 'Hybrid topology cannot place its entrance on an ordinary corridor.',
+      }
+    }
+    const connector = adjacency.get(firstRow)?.get(start)
+    if (connector) addEdge(edges, firstRow, start, 'corridor', connector)
   } else {
-    addSpanningTree(edges, 0, rows, columns, 'corridor', random)
-    addOptionalLoops(edges, rows, columns, request.loopChance ?? 0, random)
+    const nodeIds = nodes.map((node) => node.id)
+    const start = gridNodeIds[0][0]
+    if (!start) {
+      return {
+        mode: request.mode,
+        seed,
+        nodes,
+        edges: [],
+        gridNodeIds,
+        generationIssue: 'Reserved topology cells cannot place the entrance on an ordinary corridor.',
+      }
+    }
+    addSpanningTree(edges, nodeIds, adjacency, start, 'corridor', random)
+    addOptionalLoops(edges, nodeIds, adjacency, request.loopChance ?? 0, random)
   }
 
-  return { mode: request.mode, seed, nodes, edges }
+  const connected = new Set<string>()
+  const pending = nodes.length > 0 ? [nodes[0].id] : []
+  const topologyNeighbors = new Map<string, string[]>()
+  for (const edge of edges) {
+    const fromNeighbors = topologyNeighbors.get(edge.from) ?? []
+    const toNeighbors = topologyNeighbors.get(edge.to) ?? []
+    fromNeighbors.push(edge.to)
+    toNeighbors.push(edge.from)
+    topologyNeighbors.set(edge.from, fromNeighbors)
+    topologyNeighbors.set(edge.to, toNeighbors)
+  }
+  while (pending.length > 0) {
+    const current = pending.pop()
+    if (!current || connected.has(current)) continue
+    connected.add(current)
+    for (const neighbor of topologyNeighbors.get(current) ?? []) {
+      if (!connected.has(neighbor)) pending.push(neighbor)
+    }
+  }
+  if (connected.size !== nodes.length) {
+    return {
+      mode: request.mode,
+      seed,
+      nodes,
+      edges: [],
+      gridNodeIds,
+      generationIssue: 'Reserved corridor and chamber nodes do not form a connected physical topology.',
+    }
+  }
+
+  return { mode: request.mode, seed, nodes, edges, gridNodeIds }
 }

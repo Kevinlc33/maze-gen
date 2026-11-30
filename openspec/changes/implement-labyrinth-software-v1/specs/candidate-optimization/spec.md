@@ -79,6 +79,10 @@ The application SHALL expose deterministic junction density, branching degree, d
 - **WHEN** one physical corridor is represented by additional decomposition regions
 - **THEN** contraction by validated semantic corridor groups SHALL preserve all six structural measurements
 
+#### Scenario: External entrance or exit rooms are present
+- **WHEN** external rooms are depicted outside either perimeter opening
+- **THEN** they SHALL be excluded from topology, validated maze navigation, corridor groups, structural metrics, difficulty metrics and completion routes
+
 ### Requirement: Structural metric graph preservation
 Structural analysis SHALL preserve parallel edges and self-loops; each self-loop SHALL contribute two to vertex degree.
 
@@ -410,3 +414,14 @@ Candidate evaluation SHALL operate on data structures and SHALL not fully render
 #### Scenario: Selected candidate finishes evaluation
 - **WHEN** only the selected candidate is ready for final presentation
 - **THEN** the application SHALL perform full rendering for that candidate
+
+### Requirement: Solid geometry participates in identity and modification states
+Candidate identity and geometry-compatible caches SHALL account for authoritative solid-region geometry and its algorithm version. Wall-removal states SHALL preserve solid-region identity and geometry; visual or navigation metadata alone SHALL NOT stand in for physical solids.
+
+#### Scenario: Solid geometry changes
+- **WHEN** otherwise identical candidate inputs produce different solid-region geometry
+- **THEN** the candidate identities and incompatible cache keys SHALL differ
+
+#### Scenario: A designated wall is removed
+- **WHEN** a candidate's designated wall is removed
+- **THEN** only wall geometry and dependent wall-state evidence SHALL change; solid-region geometry SHALL remain identical
