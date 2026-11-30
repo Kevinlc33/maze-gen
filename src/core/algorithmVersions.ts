@@ -1,5 +1,5 @@
 export const TOPOLOGY_GENERATOR_ALGORITHM_VERSION = 'topology-generator-v1'
-export const ORTHOGONAL_CONSTRUCTION_ALGORITHM_VERSION = 'orthogonal-construction-v6'
+export const ORTHOGONAL_CONSTRUCTION_ALGORITHM_VERSION = 'orthogonal-construction-v7'
 export const PHYSICAL_NAVIGATION_ALGORITHM_VERSION = 'physical-navigation-v8'
 export const TOPOLOGY_SIZING_ALGORITHM_VERSION = 'topology-sizing-v6'
 export const FINITE_STATE_VERIFIER_ALGORITHM_VERSION = 'finite-state-verifier-v3'

@@ -17,7 +17,145 @@ function wallContains(geometry: MazeGeometry, point: { x: number; y: number }): 
   )
 }
 
+function expectWallCoverage(
+  geometry: MazeGeometry, minX: number, maxX: number, minY: number, maxY: number,
+) {
+  const xs = [minX, maxX]
+  const ys = [minY, maxY]
+  for (const wall of geometry.walls) {
+    if (wall.kind !== 'straight') throw new Error('Expected straight walls')
+    const half = wall.thicknessMeters / 2
+    for (const x of [Math.min(wall.start.x, wall.end.x) - half, Math.max(wall.start.x, wall.end.x) + half]) {
+      if (x > minX && x < maxX) xs.push(x)
+    }
+    for (const y of [Math.min(wall.start.y, wall.end.y) - half, Math.max(wall.start.y, wall.end.y) + half]) {
+      if (y > minY && y < maxY) ys.push(y)
+    }
+  }
+  xs.sort((a, b) => a - b)
+  ys.sort((a, b) => a - b)
+  for (let i = 1; i < xs.length; i += 1) {
+    for (let j = 1; j < ys.length; j += 1) {
+      if (xs[i] - xs[i - 1] > 1e-7 && ys[j] - ys[j - 1] > 1e-7) {
+        expect(wallContains(geometry, { x: (xs[i] + xs[i - 1]) / 2, y: (ys[j] + ys[j - 1]) / 2 })).toBe(true)
+      }
+    }
+  }
+}
+
 describe('physical grid allocation', () => {
+  it('fills all four physical corner squares around an isolated interior corridor', () => {
+    const topology = {
+      ...generateIntendedTopology({ rows: 3, columns: 3, mode: 'maze', seed: 'physical-corners' }),
+      edges: [],
+    }
+    const allocation = allocatePhysicalGrid(topology, DEFAULT_MAZE_CONFIG, [])
+    if (!allocation) throw new Error('Expected physical allocation')
+    const geometry = constructAllocatedGeometry(topology, DEFAULT_MAZE_CONFIG, allocation, []).geometry
+    if (!geometry) throw new Error('Expected physical construction')
+    const x = allocation.columnCenters[1]
+    const y = allocation.rowCenters[1]
+    for (const dx of [-1, 1]) {
+      for (const dy of [-1, 1]) {
+        const cornerX = x + dx * (allocation.corridorWidthMeters + allocation.wallThicknessMeters) / 2
+        const cornerY = y + dy * (allocation.corridorWidthMeters + allocation.wallThicknessMeters) / 2
+        const half = allocation.wallThicknessMeters / 2
+        expectWallCoverage(geometry, cornerX - half, cornerX + half, cornerY - half, cornerY + half)
+      }
+    }
+    expect(wallContains(geometry, { x, y })).toBe(false)
+    expect(validatePhysicalCandidate(topology, geometry, 1).status).toBe('valid')
+  })
+
+  it('removes a single allocated divider without leaving a coincident wall behind', () => {
+    const topology = {
+      ...generateIntendedTopology({ rows: 1, columns: 2, mode: 'maze', seed: 'independent-divider' }),
+      edges: [],
+    }
+    const allocation = allocatePhysicalGrid(topology, DEFAULT_MAZE_CONFIG, [])
+    if (!allocation) throw new Error('Expected physical allocation')
+    const geometry = constructAllocatedGeometry(topology, DEFAULT_MAZE_CONFIG, allocation, []).geometry
+    if (!geometry) throw new Error('Expected physical construction')
+    const x = allocation.columnBoundaries[1]
+    const y = allocation.rowCenters[0]
+    const dividers = geometry.walls.filter((wall) =>
+      wall.kind === 'straight'
+      && Math.abs(wall.start.x - x) < 1e-7 && Math.abs(wall.end.x - x) < 1e-7
+      && Math.abs(wall.start.y - y) < 1e-7 && Math.abs(wall.end.y - y) < 1e-7,
+    )
+    expect(dividers).toHaveLength(1)
+    expect(validatePhysicalCandidate(topology, geometry, 1).status).toBe('valid')
+    const modified = { ...geometry, walls: geometry.walls.filter((wall) => wall.id !== dividers[0].id) }
+    const connected = {
+      ...topology,
+      edges: [{ id: 'opened-divider', from: 'node-0-0', to: 'node-0-1', kind: 'corridor' as const }],
+    }
+    const physical = validatePhysicalCandidate(connected, modified, 1)
+    expect(physical.status, JSON.stringify(physical.navigation.issues)).toBe('valid')
+    expect(physical.navigation.connections).toHaveLength(1)
+  })
+
+  it('joins a perimeter opening near a corner without an undersized wall segment', () => {
+    const config = { ...DEFAULT_MAZE_CONFIG, uniformCorridorWidthMeters: 3 }
+    const topology = generateIntendedTopology({ rows: 1, columns: 1, mode: 'maze', seed: 'near-corner-opening' })
+    const allocation = allocatePhysicalGrid(topology, config, [
+      { nodeId: 'node-0-0', config: DEFAULT_CHAMBERS[0] },
+    ])
+    if (!allocation) throw new Error('Expected physical allocation')
+    const construction = constructAllocatedGeometry(topology, config, allocation, [])
+    const geometry = construction.geometry
+    if (!geometry) throw new Error(JSON.stringify(construction.issues))
+    expectWallCoverage(geometry, 0, 1, 0, 1.5)
+    expect(wallContains(geometry, { x: 0.5, y: 1.75 })).toBe(false)
+    expect(validatePhysicalCandidate(topology, geometry, 1).status).toBe('valid')
+  })
+
+  it('covers the rectangular perimeter with physical wall footprints except at the two openings', () => {
+    const topology = generateIntendedTopology({ rows: 4, columns: 4, mode: 'maze', seed: 'rectangular-perimeter' })
+    const allocation = allocatePhysicalGrid(topology, DEFAULT_MAZE_CONFIG, [
+      { nodeId: 'node-0-0', config: DEFAULT_CHAMBERS[0] },
+      { nodeId: 'node-3-3', config: DEFAULT_CHAMBERS[2] },
+    ])
+    if (!allocation) throw new Error('Expected physical allocation')
+    const geometry = constructAllocatedGeometry(topology, DEFAULT_MAZE_CONFIG, allocation, []).geometry
+    if (!geometry) throw new Error('Expected physical construction')
+    const intervalsAt = (axis: 'x' | 'y', coordinate: number) => {
+      const intervals: Array<[number, number]> = []
+      for (const wall of geometry.walls) {
+        if (wall.kind !== 'straight') throw new Error('Expected straight walls')
+        const half = wall.thicknessMeters / 2
+        const minX = Math.min(wall.start.x, wall.end.x) - half
+        const maxX = Math.max(wall.start.x, wall.end.x) + half
+        const minY = Math.min(wall.start.y, wall.end.y) - half
+        const maxY = Math.max(wall.start.y, wall.end.y) + half
+        if (axis === 'x' ? minX < coordinate && coordinate < maxX : minY < coordinate && coordinate < maxY) {
+          intervals.push(axis === 'x' ? [minY, maxY] : [minX, maxX])
+        }
+      }
+      intervals.sort((a, b) => a[0] - b[0])
+      const union: Array<[number, number]> = []
+      for (const [start, end] of intervals) {
+        const previous = union[union.length - 1]
+        if (previous && start <= previous[1] + 1e-7) previous[1] = Math.max(previous[1], end)
+        else union.push([start, end])
+      }
+      return union
+    }
+    const half = allocation.wallThicknessMeters / 2
+    const openingHalf = allocation.corridorWidthMeters / 2
+    expect(intervalsAt('y', half)).toEqual([[0, allocation.widthMeters]])
+    expect(intervalsAt('y', allocation.depthMeters - half)).toEqual([[0, allocation.widthMeters]])
+    expect(intervalsAt('x', half)).toEqual([
+      [0, allocation.rowCenters[0] - openingHalf],
+      [allocation.rowCenters[0] + openingHalf, allocation.depthMeters],
+    ])
+    expect(intervalsAt('x', allocation.widthMeters - half)).toEqual([
+      [0, allocation.rowCenters[3] - openingHalf],
+      [allocation.rowCenters[3] + openingHalf, allocation.depthMeters],
+    ])
+    expect(validatePhysicalCandidate(topology, geometry, 1).status).toBe('valid')
+  })
+
   it.each([
     { minimumPassageWidthMeters: Number.NaN, uniformCorridorWidthMeters: 1 },
     { minimumPassageWidthMeters: 0, uniformCorridorWidthMeters: 1 },

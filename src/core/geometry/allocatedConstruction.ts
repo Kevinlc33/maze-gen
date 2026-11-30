@@ -139,8 +139,27 @@ export function constructAllocatedGeometry(
   }
   const entranceY = allocation.rowCenters[0]
   const exitY = allocation.rowCenters[rows - 1]
-  const walls: StraightWall[] = []
-  const footprints = new Set<string>()
+  const wallSegments: Array<{ axis: Boundary['axis']; fixed: number; start: number; end: number }> = []
+  const addWall = (axis: Boundary['axis'], fixed: number, start: number, end: number) => {
+    if (end - start > EPSILON) wallSegments.push({ axis, fixed, start, end })
+  }
+  const narrowPerimeter = allocation.widthMeters - 2 * thickness < thickness - EPSILON
+  const horizontalStart = narrowPerimeter ? 0 : thickness
+  const horizontalEnd = narrowPerimeter ? allocation.widthMeters : allocation.widthMeters - thickness
+  addWall('horizontal', thickness / 2, horizontalStart, horizontalEnd)
+  addWall('horizontal', allocation.depthMeters - thickness / 2, horizontalStart, horizontalEnd)
+  for (const [fixed, openingY] of [
+    [thickness / 2, entranceY], [allocation.widthMeters - thickness / 2, exitY],
+  ]) {
+    const openingStart = openingY - width / 2
+    const openingEnd = openingY + width / 2
+    const sideStart = narrowPerimeter ? Math.min(thickness, openingStart - thickness) : 0
+    const sideEnd = narrowPerimeter
+      ? Math.max(allocation.depthMeters - thickness, openingEnd + thickness)
+      : allocation.depthMeters
+    addWall('vertical', fixed, sideStart, openingStart)
+    addWall('vertical', fixed, openingEnd, sideEnd)
+  }
   for (const boundary of boundaries.values()) {
     boundary.intervals.sort((a, b) => a[0] - b[0])
     const merged: Array<[number, number]> = []
@@ -149,42 +168,58 @@ export function constructAllocatedGeometry(
       if (previous && interval[0] <= previous[1] + EPSILON) previous[1] = Math.max(previous[1], interval[1])
       else merged.push([...interval])
     }
-    const opening = boundary.axis === 'vertical'
-      && boundary.outside === -1
-      && Math.abs(boundary.coordinate - thickness) <= EPSILON
-      ? [entranceY - width / 2, entranceY + width / 2]
-      : boundary.axis === 'vertical'
-        && boundary.outside === 1
-        && Math.abs(boundary.coordinate - (allocation.widthMeters - thickness)) <= EPSILON
-        ? [exitY - width / 2, exitY + width / 2]
-        : null
+    const perimeterCoordinate = boundary.outside === -1
+      ? thickness
+      : (boundary.axis === 'vertical' ? allocation.widthMeters : allocation.depthMeters) - thickness
+    if (Math.abs(boundary.coordinate - perimeterCoordinate) <= EPSILON) continue
     for (const [start, end] of merged) {
-      const segments: Array<[number, number]> = opening && opening[1] > start && opening[0] < end
-        ? [[start, Math.min(end, opening[0])], [Math.max(start, opening[1]), end]]
-        : [[start, end]]
-      for (const [segmentStart, segmentEnd] of segments) {
-        if (segmentEnd - segmentStart <= EPSILON) continue
-        if (segmentEnd - segmentStart < thickness - EPSILON) {
-          return result(null, [{ code: 'insufficient-cell-size', message: 'An allocated wall segment is shorter than its physical thickness.' }])
+      let segmentStart = start
+      let segmentEnd = end
+      if (boundary.axis === 'horizontal') {
+        const hasCorner = (x: number, outside: -1 | 1) => {
+          const perpendicular = boundaries.get(`vertical|${x}|${outside}`)
+          return perpendicular?.intervals.some(([low, high]) =>
+            boundary.outside === -1
+              ? Math.abs(low - boundary.coordinate) <= EPSILON
+              : Math.abs(high - boundary.coordinate) <= EPSILON,
+          ) ?? false
         }
-        const fixed = boundary.coordinate + boundary.outside * thickness / 2
-        const begin = segmentStart + thickness / 2
-        const finish = segmentEnd - thickness / 2
-        const wall: StraightWall = boundary.axis === 'vertical'
-          ? { id: '', kind: 'straight', start: { x: fixed, y: begin }, end: { x: fixed, y: finish }, thicknessMeters: thickness }
-          : { id: '', kind: 'straight', start: { x: begin, y: fixed }, end: { x: finish, y: fixed }, thicknessMeters: thickness }
-        const footprint = [
-          Math.min(wall.start.x, wall.end.x) - thickness / 2,
-          Math.min(wall.start.y, wall.end.y) - thickness / 2,
-          Math.max(wall.start.x, wall.end.x) + thickness / 2,
-          Math.max(wall.start.y, wall.end.y) + thickness / 2,
-        ].map((value) => value.toFixed(7)).join('|')
-        if (!footprints.has(footprint)) {
-          footprints.add(footprint)
-          wall.id = `allocated-wall-${walls.length}`
-          walls.push(wall)
-        }
+        if (hasCorner(start, -1)) segmentStart -= thickness
+        if (hasCorner(end, 1)) segmentEnd += thickness
       }
+      const limit = boundary.axis === 'horizontal' ? allocation.widthMeters : allocation.depthMeters
+      segmentStart = Math.max(thickness, segmentStart)
+      segmentEnd = Math.min(limit - thickness, segmentEnd)
+      if (segmentEnd - segmentStart <= EPSILON) continue
+      addWall(boundary.axis, boundary.coordinate + boundary.outside * thickness / 2, segmentStart, segmentEnd)
+    }
+  }
+  // Coincident floor boundaries describe one physical wall, not independently removable duplicates.
+  const grouped = new Map<string, typeof wallSegments>()
+  for (const segment of wallSegments) {
+    const key = `${segment.axis}|${segment.fixed.toFixed(7)}`
+    const group = grouped.get(key) ?? []
+    group.push(segment)
+    grouped.set(key, group)
+  }
+  const walls: StraightWall[] = []
+  for (const segments of grouped.values()) {
+    segments.sort((a, b) => a.start - b.start || a.end - b.end)
+    const merged: typeof wallSegments = []
+    for (const segment of segments) {
+      const previous = merged[merged.length - 1]
+      if (previous && segment.start < previous.end - EPSILON) previous.end = Math.max(previous.end, segment.end)
+      else merged.push({ ...segment })
+    }
+    for (const segment of merged) {
+      if (segment.end - segment.start < thickness - EPSILON) {
+        return result(null, [{ code: 'insufficient-cell-size', message: `An allocated ${segment.axis} wall segment from ${segment.start} to ${segment.end} at ${segment.fixed} is shorter than its physical thickness.` }])
+      }
+      const begin = segment.start + thickness / 2
+      const finish = segment.end - thickness / 2
+      walls.push(segment.axis === 'vertical'
+        ? { id: `allocated-wall-${walls.length}`, kind: 'straight', start: { x: segment.fixed, y: begin }, end: { x: segment.fixed, y: finish }, thicknessMeters: thickness }
+        : { id: `allocated-wall-${walls.length}`, kind: 'straight', start: { x: begin, y: segment.fixed }, end: { x: finish, y: segment.fixed }, thicknessMeters: thickness })
     }
   }
   const portalIds = new Set<string>()
