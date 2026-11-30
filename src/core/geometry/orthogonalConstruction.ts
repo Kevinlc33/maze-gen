@@ -59,6 +59,18 @@ function createWall(
   return { id, kind: 'straight', start, end, thicknessMeters }
 }
 
+function openingCenterWithinSegment(
+  center: number,
+  start: number,
+  end: number,
+  clearWidthMeters: number,
+  thicknessMeters: number,
+): number {
+  const halfOpening = (clearWidthMeters + thicknessMeters) / 2
+  if (end - start < 2 * halfOpening) return center
+  return Math.max(start + halfOpening, Math.min(end - halfOpening, center))
+}
+
 function addWallWithOpening(
   walls: StraightWall[],
   id: string,
@@ -81,8 +93,15 @@ function addWallWithOpening(
   }
 
   const grossOpeningWidth = clearWidthMeters + thicknessMeters
-  const openingStart = openingCenter - grossOpeningWidth / 2
-  const openingEnd = openingCenter + grossOpeningWidth / 2
+  const adjustedCenter = openingCenterWithinSegment(
+    openingCenter,
+    start,
+    end,
+    clearWidthMeters,
+    thicknessMeters,
+  )
+  const openingStart = adjustedCenter - grossOpeningWidth / 2
+  const openingEnd = adjustedCenter + grossOpeningWidth / 2
   const epsilon = 1e-7
 
   if (openingStart > start + epsilon) {
@@ -157,6 +176,15 @@ export function constructOrthogonalGeometry(
   const cellDepthMeters = config.depthMeters / rows
   const passageClearWidthMeters =
     config.uniformCorridorWidthMeters ?? config.minimumPassageWidthMeters
+  const halfThickness = config.wallThicknessMeters / 2
+  const entranceY = openingCenterWithinSegment(
+    cellDepthMeters / 2, halfThickness, config.depthMeters - halfThickness,
+    config.minimumPassageWidthMeters, config.wallThicknessMeters,
+  )
+  const exitY = openingCenterWithinSegment(
+    config.depthMeters - cellDepthMeters / 2, halfThickness, config.depthMeters - halfThickness,
+    config.minimumPassageWidthMeters, config.wallThicknessMeters,
+  )
 
   if (rows < 1 || columns < 1 || topology.nodes.length !== rows * columns) {
     issues.push({
@@ -241,10 +269,22 @@ export function constructOrthogonalGeometry(
     const position = from.row === to.row
       ? {
           x: (Math.max(from.column, to.column)) * cellWidthMeters,
-          y: (from.row + 0.5) * cellDepthMeters,
+          y: openingCenterWithinSegment(
+            (from.row + 0.5) * cellDepthMeters,
+            from.row === 0 ? halfThickness : from.row * cellDepthMeters,
+            from.row + 1 === rows ? config.depthMeters - halfThickness : (from.row + 1) * cellDepthMeters,
+            passageClearWidthMeters,
+            config.wallThicknessMeters,
+          ),
         }
       : {
-          x: (from.column + 0.5) * cellWidthMeters,
+          x: openingCenterWithinSegment(
+            (from.column + 0.5) * cellWidthMeters,
+            from.column === 0 ? halfThickness : from.column * cellWidthMeters,
+            from.column + 1 === columns ? config.widthMeters - halfThickness : (from.column + 1) * cellWidthMeters,
+            passageClearWidthMeters,
+            config.wallThicknessMeters,
+          ),
           y: (Math.max(from.row, to.row)) * cellDepthMeters,
         }
     portals.push({
@@ -261,7 +301,6 @@ export function constructOrthogonalGeometry(
   }
 
   const walls: StraightWall[] = []
-  const halfThickness = config.wallThicknessMeters / 2
   for (let row = 0; row < rows; row += 1) {
     for (let column = 0; column < columns; column += 1) {
       const currentId = `node-${row}-${column}`
@@ -301,8 +340,6 @@ export function constructOrthogonalGeometry(
   }
 
   if (rows > 0 && columns > 0) {
-    const entranceY = cellDepthMeters / 2
-    const exitY = config.depthMeters - cellDepthMeters / 2
     addWallWithOpening(
       walls,
       'perimeter-west',
@@ -384,7 +421,7 @@ export function constructOrthogonalGeometry(
     entrance: {
       id: 'entrance',
       kind: 'entrance',
-      position: { x: 0, y: cellDepthMeters / 2 },
+      position: { x: 0, y: entranceY },
       connectedRegionId: 'node-0-0',
     },
     exit: {
@@ -392,7 +429,7 @@ export function constructOrthogonalGeometry(
       kind: 'exit',
       position: {
         x: config.widthMeters,
-        y: config.depthMeters - cellDepthMeters / 2,
+        y: exitY,
       },
       connectedRegionId: `node-${rows - 1}-${columns - 1}`,
     },
@@ -420,16 +457,14 @@ export function constructOrthogonalGeometry(
       config.depthMeters,
       config.wallThicknessMeters,
       passageClearWidthMeters,
-      cellWidthMeters,
-      cellDepthMeters,
     ]
     const wallMeasurements = geometry.walls.flatMap((wall) =>
       wall.kind === 'straight'
         ? [
-            wall.start.x,
-            wall.start.y,
-            wall.end.x,
-            wall.end.y,
+            Math.min(wall.start.x, wall.end.x) - wall.thicknessMeters / 2,
+            Math.min(wall.start.y, wall.end.y) - wall.thicknessMeters / 2,
+            Math.max(wall.start.x, wall.end.x) + wall.thicknessMeters / 2,
+            Math.max(wall.start.y, wall.end.y) + wall.thicknessMeters / 2,
             wall.thicknessMeters,
           ]
         : [
@@ -442,12 +477,6 @@ export function constructOrthogonalGeometry(
     const chamberCoordinates = geometry.chambers.flatMap((chamber) =>
       chamber.points.flatMap((point) => [point.x, point.y]),
     )
-    const endpointCoordinates = [
-      geometry.entrance.position.x,
-      geometry.entrance.position.y,
-      geometry.exit.position.x,
-      geometry.exit.position.y,
-    ]
     if (
       !Number.isFinite(incrementMeters)
       || incrementMeters <= 0
@@ -455,7 +484,6 @@ export function constructOrthogonalGeometry(
         ...dimensions,
         ...wallMeasurements,
         ...chamberCoordinates,
-        ...endpointCoordinates,
       ]
         .some((value) => !isOnConstructionIncrement(value, incrementMeters))
     ) {

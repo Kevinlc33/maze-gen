@@ -5,10 +5,12 @@ import {
   verifySolvability,
 } from '../verification/finiteStateVerifier'
 import { constructOrthogonalGeometry } from '../geometry/orthogonalConstruction'
+import { constructAllocatedGeometry } from '../geometry/allocatedConstruction'
+import { allocatePhysicalGrid } from '../geometry/physicalAllocation'
 import { validatePhysicalCandidate } from '../navigation/physicalNavigation'
 import { generateIntendedTopology } from '../topology/generator'
 import { analyzeDifficultyMetrics } from './difficultyMetrics'
-import { buildValidatedDifficultyEvidence } from './validatedDifficultyEvidence'
+import { buildValidatedDifficultyEvidence, deriveValidatedCorridorGroups } from './validatedDifficultyEvidence'
 
 function referenceCandidate() {
   const topology = generateIntendedTopology({
@@ -44,6 +46,56 @@ function referenceCandidate() {
 }
 
 describe('validated difficulty evidence adapter', () => {
+  it('groups an entire physical corridor when the first ordered connection is internal', () => {
+    const topology = {
+      ...generateIntendedTopology({ rows: 2, columns: 4, mode: 'maze', seed: 'group-middle' }),
+      edges: [
+        { id: 'entrance', from: 'node-0-0', to: 'node-1-0', kind: 'corridor' as const },
+        { id: 'approach', from: 'node-1-0', to: 'node-1-1', kind: 'corridor' as const },
+        { id: 'direct', from: 'node-1-1', to: 'node-1-2', kind: 'corridor' as const },
+        { id: 'exit', from: 'node-1-2', to: 'node-1-3', kind: 'corridor' as const },
+        { id: 'branch-start', from: 'node-1-1', to: 'node-0-1', kind: 'corridor' as const },
+        { id: 'branch-middle', from: 'node-0-1', to: 'node-0-2', kind: 'corridor' as const },
+        { id: 'branch-end', from: 'node-0-2', to: 'node-1-2', kind: 'corridor' as const },
+      ],
+    }
+    const allocation = allocatePhysicalGrid(topology, DEFAULT_MAZE_CONFIG, [])
+    if (!allocation) throw new Error('Expected physical allocation')
+    const construction = constructAllocatedGeometry(topology, DEFAULT_MAZE_CONFIG, allocation, [])
+    if (!construction.geometry) throw new Error('Expected physical construction')
+    const physical = validatePhysicalCandidate(topology, construction.geometry, 1)
+    if (!physical.validatedNavigation) throw new Error(JSON.stringify(physical.navigation.issues))
+    const grouping = deriveValidatedCorridorGroups(physical.validatedNavigation, [])
+    expect(grouping?.groups).toHaveLength(4)
+    const branch = grouping?.groups.find((group) => group.connectionIds.length === 3)
+    expect([branch?.fromRegionId, branch?.toRegionId].sort()).toEqual(['node-1-1', 'node-1-2'])
+    expect(branch?.connectionIds).toEqual(expect.arrayContaining([
+      expect.stringContaining('node-0-1-node-0-2'),
+    ]))
+  })
+
+  it('keeps a disconnected closed corridor as one physical group', () => {
+    const topology = {
+      ...generateIntendedTopology({ rows: 4, columns: 4, mode: 'maze', seed: 'group-loop' }),
+      edges: [
+        { id: 'a', from: 'node-1-1', to: 'node-1-2', kind: 'corridor' as const },
+        { id: 'b', from: 'node-1-2', to: 'node-2-2', kind: 'corridor' as const },
+        { id: 'c', from: 'node-2-2', to: 'node-2-1', kind: 'corridor' as const },
+        { id: 'd', from: 'node-2-1', to: 'node-1-1', kind: 'corridor' as const },
+      ],
+    }
+    const allocation = allocatePhysicalGrid(topology, DEFAULT_MAZE_CONFIG, [])
+    if (!allocation) throw new Error('Expected physical allocation')
+    const construction = constructAllocatedGeometry(topology, DEFAULT_MAZE_CONFIG, allocation, [])
+    if (!construction.geometry) throw new Error('Expected physical construction')
+    const physical = validatePhysicalCandidate(topology, construction.geometry, 1)
+    if (!physical.validatedNavigation) throw new Error(JSON.stringify(physical.navigation.issues))
+    const grouping = deriveValidatedCorridorGroups(physical.validatedNavigation, [])
+    expect(grouping?.groups).toHaveLength(1)
+    expect(grouping?.groups[0].connectionIds).toHaveLength(4)
+    expect(grouping?.groups[0].fromRegionId).toBe(grouping?.groups[0].toRegionId)
+  })
+
   it('derives physical-distance evidence from validated navigation and full progression provenance', () => {
     const candidate = referenceCandidate()
     const result = buildValidatedDifficultyEvidence(

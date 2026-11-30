@@ -49,4 +49,11 @@ export interface MazeGeometry {
   portals: DoorPortal[]
   entrance: EntranceExit
   exit: EntranceExit
+  gridAllocation?: {
+    corridorWidthMeters: number
+    columnCenters: number[]
+    rowCenters: number[]
+    columnBoundaries: number[]
+    rowBoundaries: number[]
+  }
 }

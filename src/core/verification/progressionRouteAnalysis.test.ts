@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { encloseFixture } from '../geometry/enclosedFixture.test-utils'
 import type { MazeGeometry } from '../geometry/models'
 import { validatePhysicalCandidate } from '../navigation/physicalNavigation'
 import type { IntendedTopology } from '../topology/generator'
@@ -31,7 +32,7 @@ function squareReference() {
       kind: 'corridor' as const,
     })),
   }
-  const geometry: MazeGeometry = {
+  const geometry: MazeGeometry = encloseFixture({
     schemaVersion: '1',
     levelId: 'progression-route-reference',
     boundsWidthMeters: 20,
@@ -51,7 +52,7 @@ function squareReference() {
       position: { x: 15, y: 15 },
       connectedRegionId: 'node-1-1',
     },
-  }
+  })
   const validation = validatePhysicalCandidate(topology, geometry, 1)
   if (!validation.validatedNavigation) {
     throw new Error('The independent square progression fixture must validate.')
@@ -362,7 +363,7 @@ describe('verified shortest-route evidence', () => {
         kind: 'corridor' as const,
       })),
     }
-    const geometry: MazeGeometry = {
+    const geometry: MazeGeometry = encloseFixture({
       schemaVersion: '1',
       levelId: 'progression-door-route-reference',
       boundsWidthMeters: 30,
@@ -390,11 +391,11 @@ describe('verified shortest-route evidence', () => {
         position: { x: 25, y: 5 },
         connectedRegionId: 'node-0-2',
       },
-    }
+    })
     const navigation = validatePhysicalCandidate(topology, geometry, 1).validatedNavigation
     if (!navigation) throw new Error('The physical door route reference must validate.')
 
-    expect(analyzeProgressionRoutes(
+    const result = analyzeProgressionRoutes(
       navigation,
       {
         progressionMode: 'unordered',
@@ -410,11 +411,15 @@ describe('verified shortest-route evidence', () => {
         kind: 'wall-passage',
         connectionId: 'edge-node-0-1-node-0-2-passage-1',
       },
-    )).toMatchObject({
+    )
+    expect(result).toMatchObject({
       status: 'complete',
-      classification: 'late',
+      classification: 'middle',
       legalOrderResults: [{ objectiveOrder: ['goal'] }],
     })
+    if (result.status !== 'complete') throw new Error('Expected completed route analysis')
+    expect(result.legalOrderResults[0].shortestDistanceMeters).toBeCloseTo(30)
+    expect(result.legalOrderResults[0].earliestEncounterPosition).toBeCloseTo(2 / 3)
   })
 
   it('measures a clearance-valid detour around physical wall thickness', () => {
@@ -435,7 +440,7 @@ describe('verified shortest-route evidence', () => {
         kind: 'corridor',
       }],
     }
-    const geometry: MazeGeometry = {
+    const geometry: MazeGeometry = encloseFixture({
       schemaVersion: '1',
       levelId: 'physical-route-detour-reference',
       boundsWidthMeters: 20,
@@ -443,8 +448,8 @@ describe('verified shortest-route evidence', () => {
       walls: [{
         id: 'interior-detour',
         kind: 'straight',
-        start: { x: 3, y: 2 },
-        end: { x: 3, y: 8 },
+        start: { x: 3, y: 3 },
+        end: { x: 3, y: 7 },
         thicknessMeters: 1,
       }],
       chambers: [],
@@ -461,7 +466,7 @@ describe('verified shortest-route evidence', () => {
         position: { x: 19, y: 5 },
         connectedRegionId: 'node-0-1',
       },
-    }
+    })
     const navigation = validatePhysicalCandidate(topology, geometry, 1).validatedNavigation
     if (!navigation) throw new Error('The physical detour reference must validate.')
     const result = analyzeProgressionRoutes(
@@ -472,7 +477,7 @@ describe('verified shortest-route evidence', () => {
 
     expect(result.status).toBe('complete')
     if (result.status !== 'complete') return
-    expect(result.legalOrderResults[0].shortestDistanceMeters).toBeGreaterThan(18)
+    expect(result.legalOrderResults[0].shortestDistanceMeters).toBeGreaterThan(20)
   })
 
   it('rejects a caller-supplied graph instead of treating it as validated physical evidence', () => {

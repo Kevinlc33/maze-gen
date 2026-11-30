@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { encloseFixture } from '../geometry/enclosedFixture.test-utils'
 import type { IntendedTopology } from '../topology/generator'
 import type { MazeGeometry, StraightWall } from '../geometry/models'
 import { validatePhysicalCandidate } from '../navigation/physicalNavigation'
@@ -14,7 +15,7 @@ const designatedWall: StraightWall = {
 }
 
 function referenceGeometry(walls: StraightWall[] = []): MazeGeometry {
-  return {
+  return encloseFixture({
     schemaVersion: '1',
     levelId: 'physical-wall-toggle-reference',
     boundsWidthMeters: 10,
@@ -38,7 +39,7 @@ function referenceGeometry(walls: StraightWall[] = []): MazeGeometry {
       position: { x: 8, y: 5 },
       connectedRegionId: 'node-0-1',
     },
-  }
+  })
 }
 
 function referenceTopology(withConnection: boolean): IntendedTopology {

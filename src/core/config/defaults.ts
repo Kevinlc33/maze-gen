@@ -11,7 +11,7 @@ export const DEFAULT_MAZE_CONFIG: MazeConfig = {
   minimumPassageWidthMeters: 1,
   constructionIncrementMeters: 0.5,
   uniformCorridorWidthMeters: null,
-  targetTopologyNodes: 16,
+  targetTopologyNodes: 100,
   seed: 'maze-default',
   strategy: 'generate-once',
   effort: 'balanced',

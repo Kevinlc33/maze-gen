@@ -9,17 +9,42 @@ test('Generate publishes only a verified browser-worker candidate', async ({ pag
   await expect(page.getByRole('status')).toContainText('Generation complete', { timeout: 30_000 })
   const renderedMaze = page.getByText(/^Rendered maze: candidate-/)
   await expect(renderedMaze).toBeVisible()
-  await expect(page.getByTestId('wall-perimeter-north')).toHaveAttribute('y1', '0.5')
-  await expect(page.getByTestId('wall-perimeter-north')).toHaveAttribute('stroke-width', '1')
-  await expect(page.getByTestId('wall-perimeter-north')).toHaveAttribute('stroke-linecap', 'square')
-  await expect(page.getByTestId('wall-perimeter-south')).toHaveAttribute('y1', '39.5')
+  const viewport = page.getByRole('img', { name: 'Read-only maze viewport' })
+  const viewBox = await viewport.getAttribute('viewBox')
+  if (!viewBox) throw new Error('Expected physical viewport bounds')
+  const depth = Number(viewBox.split(' ')[3])
+  const northWall = viewport.locator('line[data-testid^="wall-"][y1="0.5"][y2="0.5"]').first()
+  const southWall = viewport.locator(
+    `line[data-testid^="wall-"][y1="${depth - 0.5}"][y2="${depth - 0.5}"]`,
+  ).first()
+  await expect(northWall).toHaveAttribute('stroke-width', '1')
+  await expect(northWall).toHaveAttribute('stroke-linecap', 'square')
+  await expect(southWall).toHaveAttribute('stroke-width', '1')
   const completedDesign = await renderedMaze.textContent()
+
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('Generation complete', { timeout: 30_000 })
+  await expect(renderedMaze).toHaveText(completedDesign ?? '')
 
   await page.getByLabel('Geometry mode').selectOption('mixed')
   await page.getByRole('button', { name: 'Generate', exact: true }).click()
 
   await expect(page.getByRole('status')).toContainText('mixed geometry generator is not implemented')
   await expect(renderedMaze).toHaveText(completedDesign ?? '')
+})
+
+test('large generation remains responsive and can be cancelled', async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Design width').fill('160')
+  await page.getByLabel('Design depth').fill('80')
+  await page.getByLabel('Minimum topology nodes').fill('400')
+  await page.getByRole('button', { name: 'Configure progression' }).click()
+  await page.getByLabel('Generation strategy').selectOption('optimize-preferences')
+  await page.getByRole('button', { name: 'Generate', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('Generation in progress', { timeout: 10_000 })
+  await page.getByLabel('Design width').fill('159', { timeout: 2_000 })
+  await page.getByRole('button', { name: 'Cancel' }).click({ timeout: 2_000 })
+  await expect(page.getByRole('status')).toContainText('Generation cancelled', { timeout: 2_000 })
 })
 
 test('viewport and configuration have no automated WCAG AA violations', async ({ page }) => {

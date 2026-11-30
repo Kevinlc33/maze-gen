@@ -1,4 +1,5 @@
 import type { WallPlacementPreference } from '../domain/types'
+import { cloneGeometry, cloneWall } from '../geometry/clone'
 import type { MazeGeometry, Wall } from '../geometry/models'
 import {
   validatePhysicalCandidate,
@@ -44,38 +45,6 @@ export interface WallToggleResult {
   progressionTiming: RouteAnalysisResult | null
   withWallResult: SolvabilityResult
   withoutWallResult: SolvabilityResult
-}
-
-function cloneWall(wall: Wall): Wall {
-  return wall.kind === 'straight'
-    ? {
-        ...wall,
-        start: { ...wall.start },
-        end: { ...wall.end },
-      }
-    : {
-        ...wall,
-        center: { ...wall.center },
-      }
-}
-
-function cloneGeometry(geometry: MazeGeometry): MazeGeometry {
-  return {
-    ...geometry,
-    walls: geometry.walls.map(cloneWall),
-    chambers: geometry.chambers.map((chamber) => ({
-      ...chamber,
-      points: chamber.points.map((point) => ({ ...point })),
-    })),
-    portals: geometry.portals.map((portal) => ({
-      ...portal,
-      position: { ...portal.position },
-      connectedRegionIds: [portal.connectedRegionIds[0], portal.connectedRegionIds[1]],
-      dependencies: [...portal.dependencies],
-    })),
-    entrance: { ...geometry.entrance, position: { ...geometry.entrance.position } },
-    exit: { ...geometry.exit, position: { ...geometry.exit.position } },
-  }
 }
 
 function deriveGeometrySnapshots(

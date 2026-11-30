@@ -1,4 +1,5 @@
 import type { MazeConfig, WallPlacementPreference } from '../domain/types'
+import { cloneGeometry, cloneWall } from '../geometry/clone'
 import type { MazeGeometry, StraightWall } from '../geometry/models'
 import {
   validatePhysicalCandidate,
@@ -52,11 +53,15 @@ export function wallForProductionConnection(
   const columns = topology.nodes.reduce((max, node) => Math.max(max, node.column), -1) + 1
   const cellWidth = geometry.boundsWidthMeters / columns
   const cellDepth = geometry.boundsDepthMeters / rows
-  const halfOpening = ((config.uniformCorridorWidthMeters ?? config.minimumPassageWidthMeters)
-    + config.wallThicknessMeters) / 2
-  const center = connection.witness.axis === 'vertical'
-    ? { x: Math.max(from.column, to.column) * cellWidth, y: (from.row + 0.5) * cellDepth }
-    : { x: (from.column + 0.5) * cellWidth, y: Math.max(from.row, to.row) * cellDepth }
+  const halfOpening = geometry.gridAllocation
+    ? Math.max(0, (geometry.gridAllocation.corridorWidthMeters - config.wallThicknessMeters) / 2)
+    : ((config.uniformCorridorWidthMeters ?? config.minimumPassageWidthMeters)
+      + config.wallThicknessMeters) / 2
+  const center = geometry.gridAllocation
+    ? connection.witness.position
+    : connection.witness.axis === 'vertical'
+      ? { x: Math.max(from.column, to.column) * cellWidth, y: (from.row + 0.5) * cellDepth }
+      : { x: (from.column + 0.5) * cellWidth, y: Math.max(from.row, to.row) * cellDepth }
   const wall: StraightWall = {
     id: `designated-${connection.id}`,
     kind: 'straight',
@@ -68,9 +73,15 @@ export function wallForProductionConnection(
       : { x: center.x + halfOpening, y: center.y },
     thicknessMeters: config.wallThicknessMeters,
   }
+  const halfThickness = wall.thicknessMeters / 2
+  const surfaces = [
+    Math.min(wall.start.x, wall.end.x) - halfThickness,
+    Math.max(wall.start.x, wall.end.x) + halfThickness,
+    Math.min(wall.start.y, wall.end.y) - halfThickness,
+    Math.max(wall.start.y, wall.end.y) + halfThickness,
+  ]
   return geometry.walls.some(({ id }) => id === wall.id)
-    || [wall.start.x, wall.start.y, wall.end.x, wall.end.y]
-      .some((value) => !isOnIncrement(value, config.constructionIncrementMeters))
+    || surfaces.some((value) => !isOnIncrement(value, config.constructionIncrementMeters))
     ? null
     : wall
 }
@@ -107,7 +118,8 @@ export function selectProductionWallToggle(
       ...topology,
       edges: topology.edges.filter(({ id }) => id !== edge.id),
     }
-    const withWallGeometry = { ...geometry, walls: [...geometry.walls, wall] }
+    const withWallGeometry = cloneGeometry(geometry)
+    withWallGeometry.walls.push(cloneWall(wall))
     const withWall = validatePhysicalCandidate(
       topologyWithWall, withWallGeometry, config.minimumPassageWidthMeters,
     )

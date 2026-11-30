@@ -9,7 +9,7 @@ describe('V1 configuration defaults', () => {
     expect(DEFAULT_MAZE_CONFIG.wallThicknessMeters).toBe(1)
     expect(DEFAULT_MAZE_CONFIG.minimumPassageWidthMeters).toBe(1)
     expect(DEFAULT_MAZE_CONFIG.uniformCorridorWidthMeters).toBeNull()
-    expect(DEFAULT_MAZE_CONFIG.targetTopologyNodes).toBe(16)
+    expect(DEFAULT_MAZE_CONFIG.targetTopologyNodes).toBe(100)
     expect(DEFAULT_MAZE_CONFIG.strategy).toBe('generate-once')
     expect(DEFAULT_MAZE_CONFIG.effort).toBe('balanced')
   })

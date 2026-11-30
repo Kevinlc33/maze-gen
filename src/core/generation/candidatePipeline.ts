@@ -6,6 +6,7 @@ import {
 } from '../config/progressionConfiguration'
 import { deriveCandidateId, deriveCandidateSeed } from '../config/seed'
 import { validateChambers, validateMazeConfig } from '../config/validation'
+import { cloneGeometry } from '../geometry/clone'
 import type { MazeGeometry } from '../geometry/models'
 import {
   validatePhysicalCandidate,
@@ -281,29 +282,6 @@ function cancellationReason(run: ActiveRun): 'cancelled' | 'superseded' | null {
   return run.terminalReason === 'cancelled' || run.terminalReason === 'superseded'
     ? run.terminalReason
     : null
-}
-
-function cloneGeometry(geometry: MazeGeometry): MazeGeometry {
-  return {
-    ...geometry,
-    entrance: { ...geometry.entrance, position: { ...geometry.entrance.position } },
-    exit: { ...geometry.exit, position: { ...geometry.exit.position } },
-    walls: geometry.walls.map((wall) =>
-      wall.kind === 'straight'
-        ? { ...wall, start: { ...wall.start }, end: { ...wall.end } }
-        : { ...wall, center: { ...wall.center } },
-    ),
-    chambers: geometry.chambers.map((chamber) => ({
-      ...chamber,
-      points: chamber.points.map((point) => ({ ...point })),
-    })),
-    portals: geometry.portals.map((portal) => ({
-      ...portal,
-      position: { ...portal.position },
-      connectedRegionIds: [...portal.connectedRegionIds],
-      dependencies: [...portal.dependencies],
-    })),
-  }
 }
 
 export function createCandidatePipeline(options: CandidatePipelineOptions) {
@@ -682,6 +660,7 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
             candidateIndex: index,
             rows: dimensions.rows,
             columns: dimensions.columns,
+            allocation: dimensions.allocation,
             totalCandidates,
           }
           const outcome = await scheduler.submit(payload, (progress) => {

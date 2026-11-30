@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { VerifiedCandidate } from '../generation/candidatePipeline'
+import type { RenderedCandidate } from '../generation/browserPipelineProtocol'
 import type { WorkerProgress } from '../workers/jobScheduler'
 
 export type JobStatus = 'idle' | 'running' | 'cancelled' | 'complete' | 'incomplete' | 'failed'
@@ -7,12 +7,12 @@ export type JobStatus = 'idle' | 'running' | 'cancelled' | 'complete' | 'incompl
 interface ApplicationState {
   jobStatus: JobStatus
   renderedDesignId: string | null
-  renderedCandidate: VerifiedCandidate | null
+  renderedCandidate: RenderedCandidate | null
   feedback: string
   progress: WorkerProgress | null
   startGeneration: () => void
   cancelGeneration: () => void
-  completeGeneration: (candidate: VerifiedCandidate) => void
+  completeGeneration: (candidate: RenderedCandidate) => void
   incompleteGeneration: (message: string) => void
   failGeneration: (message: string) => void
   reportProgress: (progress: WorkerProgress) => void

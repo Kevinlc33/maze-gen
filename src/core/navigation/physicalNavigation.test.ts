@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { encloseFixture } from '../geometry/enclosedFixture.test-utils'
 import { DEFAULT_MAZE_CONFIG } from '../config/defaults'
 import { generateIntendedTopology, type IntendedTopology } from '../topology/generator'
 import { constructOrthogonalGeometry } from '../geometry/orthogonalConstruction'
@@ -57,7 +58,503 @@ function referenceTwoCellTopology(withConnection: boolean): IntendedTopology {
   }
 }
 
+function enclosedReferenceGeometry(): MazeGeometry {
+  const geometry = referenceGeometry([
+    { id: 'north', kind: 'straight', start: { x: 0.5, y: 0.5 }, end: { x: 9.5, y: 0.5 }, thicknessMeters: 1 },
+    { id: 'south', kind: 'straight', start: { x: 0.5, y: 9.5 }, end: { x: 9.5, y: 9.5 }, thicknessMeters: 1 },
+    { id: 'west-north', kind: 'straight', start: { x: 0.5, y: 0.5 }, end: { x: 0.5, y: 4 }, thicknessMeters: 1 },
+    { id: 'west-south', kind: 'straight', start: { x: 0.5, y: 6 }, end: { x: 0.5, y: 9.5 }, thicknessMeters: 1 },
+    { id: 'east-north', kind: 'straight', start: { x: 9.5, y: 0.5 }, end: { x: 9.5, y: 4 }, thicknessMeters: 1 },
+    { id: 'east-south', kind: 'straight', start: { x: 9.5, y: 6 }, end: { x: 9.5, y: 9.5 }, thicknessMeters: 1 },
+  ])
+  geometry.entrance.position = { x: 0, y: 5 }
+  geometry.exit.position = { x: 10, y: 5 }
+  geometry.entrance.connectedRegionId = 'node-0-0'
+  geometry.exit.connectedRegionId = 'node-0-0'
+  return geometry
+}
+
+function exteriorBypassGeometry(interiorWalls: Wall[]): MazeGeometry {
+  const geometry = enclosedReferenceGeometry()
+  geometry.gridAllocation = {
+    corridorWidthMeters: 2,
+    columnCenters: [5.5],
+    rowCenters: [5],
+    columnBoundaries: [0, 10],
+    rowBoundaries: [0, 10],
+  }
+  geometry.walls = [
+    { id: 'north', kind: 'straight', start: { x: 1.5, y: 1.5 }, end: { x: 8.5, y: 1.5 }, thicknessMeters: 1 },
+    { id: 'south', kind: 'straight', start: { x: 1.5, y: 8.5 }, end: { x: 8.5, y: 8.5 }, thicknessMeters: 1 },
+    { id: 'west-north', kind: 'straight', start: { x: 1.5, y: 2.5 }, end: { x: 1.5, y: 3.5 }, thicknessMeters: 1 },
+    { id: 'west-south', kind: 'straight', start: { x: 1.5, y: 6.5 }, end: { x: 1.5, y: 7.5 }, thicknessMeters: 1 },
+    { id: 'east-north', kind: 'straight', start: { x: 8.5, y: 2.5 }, end: { x: 8.5, y: 3.5 }, thicknessMeters: 1 },
+    { id: 'east-south', kind: 'straight', start: { x: 8.5, y: 6.5 }, end: { x: 8.5, y: 7.5 }, thicknessMeters: 1 },
+    ...interiorWalls,
+  ]
+  return geometry
+}
+
+function separatedRoomGrid() {
+  return Array.from({ length: 450 }, (_, index) => {
+    const x = 1 + (index % 30) * 4
+    const y = 1 + Math.floor(index / 30) * 4
+    return {
+      id: `room-${index}`,
+      kind: 'rectangle' as const,
+      areaMetersSquared: 16,
+      points: [
+        { x, y },
+        { x: x + 4, y },
+        { x: x + 4, y: y + 4 },
+        { x, y: y + 4 },
+      ],
+    }
+  })
+}
+
 describe('physical navigation reconstruction', () => {
+  const singleCell: IntendedTopology = {
+    mode: 'maze',
+    seed: 'independent-enclosure',
+    nodes: [{ id: 'node-0-0', row: 0, column: 0, kind: 'corridor', region: 'branching' }],
+    edges: [],
+  }
+
+  it('rejects a perimeter breach even when interior connectivity is unchanged', () => {
+    const enclosed = enclosedReferenceGeometry()
+    const breached = { ...enclosed, walls: enclosed.walls.filter((wall) => wall.id !== 'north') }
+
+    expect(validatePhysicalCandidate(singleCell, enclosed, 1).status).toBe('valid')
+    expect(validatePhysicalCandidate(singleCell, breached, 1).status).toBe('invalid')
+  })
+
+  it('rejects an accidental perimeter gap narrower than the movement clearance', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.walls = geometry.walls.filter((wall) => wall.id !== 'north')
+    geometry.walls.push(
+      { id: 'north-west', kind: 'straight', start: { x: 0.5, y: 0.5 }, end: { x: 4, y: 0.5 }, thicknessMeters: 1 },
+      { id: 'north-east', kind: 'straight', start: { x: 5.5, y: 0.5 }, end: { x: 9.5, y: 0.5 }, thicknessMeters: 1 },
+    )
+    expect(validatePhysicalCandidate(singleCell, geometry, 1)).toMatchObject({
+      status: 'invalid',
+      eligibleForVerification: false,
+    })
+  })
+
+  it('proves enclosure with north and south openings', () => {
+    const geometry = enclosedReferenceGeometry()
+    const rotate = (point: { x: number; y: number }) => ({ x: point.y, y: 10 - point.x })
+    geometry.walls = geometry.walls.map((wall) => {
+      if (wall.kind !== 'straight') throw new Error('Expected straight reference walls')
+      return { ...wall, start: rotate(wall.start), end: rotate(wall.end) }
+    })
+    geometry.entrance.position = rotate(geometry.entrance.position)
+    geometry.exit.position = rotate(geometry.exit.position)
+    expect(validatePhysicalCandidate(singleCell, geometry, 1).status).toBe('valid')
+  })
+
+  it('does not connect separated interiors through exterior space inside the design bounds', () => {
+    const geometry = exteriorBypassGeometry([
+      { id: 'divider', kind: 'straight', start: { x: 6.5, y: 2.5 }, end: { x: 6.5, y: 7.5 }, thicknessMeters: 1 },
+    ])
+
+    const result = validatePhysicalCandidate(singleCell, geometry, 1)
+    expect(result.status).toBe('invalid')
+    expect(result.navigation.entranceRegionId).not.toBe(result.navigation.exitRegionId)
+  })
+
+  it('calculates route distances inside the perimeter rather than taking an exterior shortcut', () => {
+    const geometry = exteriorBypassGeometry([
+      { id: 'first', kind: 'straight', start: { x: 4.5, y: 2.5 }, end: { x: 4.5, y: 6.5 }, thicknessMeters: 1 },
+      { id: 'second', kind: 'straight', start: { x: 6.5, y: 3.5 }, end: { x: 6.5, y: 7.5 }, thicknessMeters: 1 },
+    ])
+    const result = validatePhysicalCandidate(singleCell, geometry, 1)
+    expect(result.status).toBe('valid')
+    const travel = result.validatedNavigation?.routeTravel.find((item) =>
+      item.fromLocationId === 'route-entrance' && item.toLocationId === 'route-exit',
+    )
+    expect(travel?.distanceMeters).toBeGreaterThan(14)
+    expect(travel?.waypoints.some((point) => point.y > 7 && point.y < 8)).toBe(true)
+    expect(travel?.waypoints.some((point) => point.y > 2 && point.y < 3)).toBe(true)
+  })
+
+  it('keeps same-side openings connected through the interior rather than the exterior', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.walls = geometry.walls.filter((wall) =>
+      !['west-north', 'west-south', 'east-north', 'east-south'].includes(wall.id),
+    )
+    geometry.walls.push(
+      { id: 'west-top', kind: 'straight', start: { x: 0.5, y: 0.5 }, end: { x: 0.5, y: 2 }, thicknessMeters: 1 },
+      { id: 'west-middle', kind: 'straight', start: { x: 0.5, y: 4 }, end: { x: 0.5, y: 6 }, thicknessMeters: 1 },
+      { id: 'west-bottom', kind: 'straight', start: { x: 0.5, y: 8 }, end: { x: 0.5, y: 9.5 }, thicknessMeters: 1 },
+      { id: 'east', kind: 'straight', start: { x: 9.5, y: 0.5 }, end: { x: 9.5, y: 9.5 }, thicknessMeters: 1 },
+    )
+    geometry.entrance.position = { x: 0, y: 3 }
+    geometry.exit.position = { x: 0, y: 7 }
+    const result = validatePhysicalCandidate(singleCell, geometry, 1)
+    expect(result.status).toBe('valid')
+    const travel = result.validatedNavigation?.routeTravel.find((item) =>
+      item.fromLocationId === 'route-entrance' && item.toLocationId === 'route-exit',
+    )
+    expect(travel?.distanceMeters).toBeGreaterThan(4)
+    expect(travel?.waypoints.some((point) => point.x > 1)).toBe(true)
+  })
+
+  it('supports openings at the interior faces of a perimeter inside the design bounds', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.boundsWidthMeters = 14
+    geometry.boundsDepthMeters = 14
+    geometry.walls = geometry.walls.map((wall) => {
+      if (wall.kind !== 'straight') throw new Error('Expected straight reference walls')
+      return {
+        ...wall,
+        start: { x: wall.start.x + 2, y: wall.start.y + 2 },
+        end: { x: wall.end.x + 2, y: wall.end.y + 2 },
+      }
+    })
+    geometry.entrance.position = { x: 3, y: 7 }
+    geometry.exit.position = { x: 11, y: 7 }
+    const result = validatePhysicalCandidate(singleCell, geometry, 1)
+    expect(result.status).toBe('valid')
+    expect(result.validatedNavigation?.routeMetricStatus).toBe('complete')
+    expect(result.validatedNavigation?.routeTravel.find((item) =>
+      item.fromLocationId === 'route-entrance' && item.toLocationId === 'route-exit',
+    )?.distanceMeters).toBeCloseTo(8)
+  })
+
+  it('supports inset openings on the north and south sides', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.boundsWidthMeters = 14
+    geometry.boundsDepthMeters = 14
+    const rotate = (point: { x: number; y: number }) => ({ x: point.y + 2, y: 12 - point.x })
+    geometry.walls = geometry.walls.map((wall) => {
+      if (wall.kind !== 'straight') throw new Error('Expected straight reference walls')
+      return { ...wall, start: rotate(wall.start), end: rotate(wall.end) }
+    })
+    geometry.entrance.position = { x: 7, y: 11 }
+    geometry.exit.position = { x: 7, y: 3 }
+    const result = validatePhysicalCandidate(singleCell, geometry, 1)
+    expect(result.status).toBe('valid')
+    expect(result.validatedNavigation?.routeTravel.find((item) =>
+      item.fromLocationId === 'route-entrance' && item.toLocationId === 'route-exit',
+    )?.distanceMeters).toBeCloseTo(8)
+  })
+
+  it('rejects inset openings whose outer sides are trapped inside another enclosure', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.boundsWidthMeters = 14
+    geometry.boundsDepthMeters = 14
+    geometry.walls = geometry.walls.map((wall) => {
+      if (wall.kind !== 'straight') throw new Error('Expected straight reference walls')
+      return {
+        ...wall,
+        start: { x: wall.start.x + 2, y: wall.start.y + 2 },
+        end: { x: wall.end.x + 2, y: wall.end.y + 2 },
+      }
+    })
+    geometry.walls.push(
+      { id: 'outer-north', kind: 'straight', start: { x: 0.5, y: 0.5 }, end: { x: 13.5, y: 0.5 }, thicknessMeters: 1 },
+      { id: 'outer-south', kind: 'straight', start: { x: 0.5, y: 13.5 }, end: { x: 13.5, y: 13.5 }, thicknessMeters: 1 },
+      { id: 'outer-west', kind: 'straight', start: { x: 0.5, y: 0.5 }, end: { x: 0.5, y: 13.5 }, thicknessMeters: 1 },
+      { id: 'outer-east', kind: 'straight', start: { x: 13.5, y: 0.5 }, end: { x: 13.5, y: 13.5 }, thicknessMeters: 1 },
+    )
+    geometry.entrance.position = { x: 3, y: 7 }
+    geometry.exit.position = { x: 11, y: 7 }
+    const result = validatePhysicalCandidate(singleCell, geometry, 1)
+    expect(result.status).toBe('invalid')
+    expect(result.navigation.issues).toContainEqual(expect.objectContaining({
+      code: 'invalid-geometry', message: 'An endpoint does not open onto the exterior.',
+    }))
+  })
+
+  it('measures a wider off-center opening from wall surfaces without allocation metadata', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.walls = geometry.walls.map((wall) => {
+      if (wall.kind !== 'straight') throw new Error('Expected straight reference walls')
+      if (wall.id === 'west-north') return { ...wall, end: { x: 0.5, y: 3 } }
+      if (wall.id === 'west-south') return { ...wall, start: { x: 0.5, y: 7 } }
+      return wall
+    })
+    geometry.entrance.position = { x: 0, y: 4.5 }
+    expect(validatePhysicalCandidate(singleCell, geometry, 1).status).toBe('valid')
+  })
+
+  it('reports incomplete rather than accepting an unsupported interior endpoint mapping', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.entrance.position = { x: 5, y: 5 }
+    expect(validatePhysicalCandidate(singleCell, geometry, 1)).toMatchObject({
+      status: 'incomplete',
+      eligibleForVerification: false,
+    })
+  })
+
+  it('does not assume which perimeter side a corner endpoint opens onto', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.entrance.position = { x: 0, y: 0 }
+    const result = validatePhysicalCandidate(singleCell, geometry, 1)
+    expect(result.status).toBe('invalid')
+    expect(result.navigation.issues).toContainEqual(expect.objectContaining({
+      code: 'invalid-endpoint', entityId: 'entrance',
+    }))
+  })
+
+  it('does not prove an opening from an unknown connected topology region', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.entrance.connectedRegionId = 'missing'
+    const result = validatePhysicalCandidate(singleCell, geometry, 1)
+    expect(result.status).toBe('invalid')
+    expect(result.navigation.issues).toContainEqual(expect.objectContaining({
+      code: 'invalid-endpoint', entityId: 'entrance',
+    }))
+  })
+
+  it('rejects malformed allocated axes rather than trusting their topology mapping', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.gridAllocation = {
+      corridorWidthMeters: 1,
+      columnCenters: [11],
+      rowCenters: [5],
+      columnBoundaries: [0, 10],
+      rowBoundaries: [0, 10],
+    }
+    const result = validatePhysicalCandidate(singleCell, geometry, 1)
+    expect(result.status).toBe('invalid')
+    expect(result.navigation.issues).toContainEqual(expect.objectContaining({
+      code: 'invalid-geometry', entityId: 'topology-grid',
+    }))
+  })
+
+  it('rejects allocation metadata that claims a corridor narrower than required clearance', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.gridAllocation = {
+      corridorWidthMeters: 0.5,
+      columnCenters: [5],
+      rowCenters: [5],
+      columnBoundaries: [0, 10],
+      rowBoundaries: [0, 10],
+    }
+    const result = validatePhysicalCandidate(singleCell, geometry, 1)
+    expect(result.status).toBe('invalid')
+    expect(result.navigation.issues).toContainEqual(expect.objectContaining({
+      code: 'invalid-geometry', message: 'Allocated corridor width is invalid.',
+    }))
+  })
+
+  it('rejects an unbounded decorative chamber despite its nominal area', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.chambers = [{
+      id: 'unbounded-room',
+      kind: 'rectangle',
+      areaMetersSquared: 16,
+      points: [{ x: 3, y: 3 }, { x: 7, y: 3 }, { x: 7, y: 7 }, { x: 3, y: 7 }],
+    }]
+    const chamberTopology: IntendedTopology = {
+      ...singleCell,
+      nodes: [{ ...singleCell.nodes[0], kind: 'chamber' }],
+    }
+
+    expect(validatePhysicalCandidate(chamberTopology, geometry, 1).status).toBe('invalid')
+  })
+
+  it('accepts a physically bounded chamber with intentional one-metre entrances', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.chambers = [{
+      id: 'room',
+      kind: 'rectangle',
+      areaMetersSquared: 64,
+      points: [{ x: 1, y: 1 }, { x: 9, y: 1 }, { x: 9, y: 9 }, { x: 1, y: 9 }],
+    }]
+    const chamberTopology: IntendedTopology = {
+      ...singleCell,
+      nodes: [{ ...singleCell.nodes[0], kind: 'chamber' }],
+    }
+
+    expect(validatePhysicalCandidate(chamberTopology, geometry, 1).status).toBe('valid')
+  })
+
+  it('rejects a chamber whose declared area differs from its physical interior', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.chambers = [{
+      id: 'room',
+      kind: 'rectangle',
+      areaMetersSquared: 16,
+      points: [{ x: 1, y: 1 }, { x: 9, y: 1 }, { x: 9, y: 9 }, { x: 1, y: 9 }],
+    }]
+    const chamberTopology: IntendedTopology = {
+      ...singleCell,
+      nodes: [{ ...singleCell.nodes[0], kind: 'chamber' }],
+    }
+
+    expect(validatePhysicalCandidate(chamberTopology, geometry, 1).status).toBe('invalid')
+  })
+
+  it('rejects a wall inside the declared chamber floor even when navigation remains connected', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.chambers = [{
+      id: 'room-with-obstacle',
+      kind: 'rectangle',
+      areaMetersSquared: 64,
+      points: [{ x: 1, y: 1 }, { x: 9, y: 1 }, { x: 9, y: 9 }, { x: 1, y: 9 }],
+    }]
+    geometry.walls.push({
+      id: 'interior-wall',
+      kind: 'straight',
+      start: { x: 5, y: 3 },
+      end: { x: 5, y: 7 },
+      thicknessMeters: 1,
+    })
+    const chamberTopology: IntendedTopology = {
+      ...singleCell,
+      nodes: [{ ...singleCell.nodes[0], kind: 'chamber' }],
+    }
+
+    const result = validatePhysicalCandidate(chamberTopology, geometry, 1)
+    expect(result.status).toBe('invalid')
+    expect(result.navigation.issues).toContainEqual(expect.objectContaining({
+      code: 'invalid-geometry',
+      entityId: 'room-with-obstacle',
+      message: expect.stringContaining('wall footprint'),
+    }))
+  })
+
+  it('rejects overlapping rectangular chamber interiors independently of connectivity', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.chambers = [
+      {
+        id: 'first-room',
+        kind: 'rectangle',
+        areaMetersSquared: 16,
+        points: [{ x: 1, y: 1 }, { x: 5, y: 1 }, { x: 5, y: 5 }, { x: 1, y: 5 }],
+      },
+      {
+        id: 'second-room',
+        kind: 'rectangle',
+        areaMetersSquared: 16,
+        points: [{ x: 4, y: 4 }, { x: 8, y: 4 }, { x: 8, y: 8 }, { x: 4, y: 8 }],
+      },
+    ]
+
+    const result = validatePhysicalCandidate(singleCell, geometry, 1)
+    expect(result.status).toBe('invalid')
+    expect(result.navigation.issues).toContainEqual(expect.objectContaining({
+      code: 'invalid-geometry',
+      message: expect.stringContaining('overlap'),
+    }))
+  })
+
+  it('does not classify chamber floors that only touch as overlapping', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.chambers = [
+      {
+        id: 'first-room',
+        kind: 'rectangle',
+        areaMetersSquared: 16,
+        points: [{ x: 1, y: 1 }, { x: 5, y: 1 }, { x: 5, y: 5 }, { x: 1, y: 5 }],
+      },
+      {
+        id: 'second-room',
+        kind: 'rectangle',
+        areaMetersSquared: 16,
+        points: [{ x: 5, y: 1 }, { x: 9, y: 1 }, { x: 9, y: 5 }, { x: 5, y: 5 }],
+      },
+    ]
+
+    const result = validatePhysicalCandidate(singleCell, geometry, 1)
+    expect(result.navigation.issues.some((issue) => issue.message.includes('overlap'))).toBe(false)
+  })
+
+  it('reports incomplete validation when chamber-overlap analysis exceeds its work limit', () => {
+    const geometry = referenceGeometry([])
+    geometry.boundsWidthMeters = 122
+    geometry.boundsDepthMeters = 62
+    geometry.entrance.connectedRegionId = 'node-0-0'
+    geometry.exit.connectedRegionId = 'node-0-0'
+    geometry.chambers = separatedRoomGrid()
+
+    const result = validatePhysicalCandidate(singleCell, geometry, 1)
+    expect(result).toMatchObject({ status: 'incomplete', eligibleForVerification: false })
+    expect(result.navigation.issues).toContainEqual(expect.objectContaining({
+      code: 'resource-limit',
+      message: expect.stringContaining('Chamber overlap'),
+    }))
+  })
+
+  it('reports incomplete validation when chamber-wall checks exceed the work limit', () => {
+    const walls: Wall[] = Array.from({ length: 224 }, (_, index) => {
+      const x = 0.5 + index * 0.5
+      return {
+        id: `wall-${index}`,
+        kind: 'straight',
+        start: { x, y: 61.4 },
+        end: { x, y: 61.6 },
+        thicknessMeters: 0.1,
+      }
+    })
+    const geometry = referenceGeometry(walls)
+    geometry.boundsWidthMeters = 122
+    geometry.boundsDepthMeters = 62
+    geometry.chambers = separatedRoomGrid()
+    geometry.entrance.connectedRegionId = 'node-0-0'
+    geometry.exit.connectedRegionId = 'node-0-0'
+
+    const result = validatePhysicalCandidate(singleCell, geometry, 1)
+    expect(result).toMatchObject({ status: 'incomplete', eligibleForVerification: false })
+    expect(result.navigation.issues).toContainEqual(expect.objectContaining({
+      code: 'resource-limit',
+      message: expect.stringContaining('Chamber overlap'),
+    }))
+  })
+
+  it('rejects a self-crossing rectangle even when its bounding box has the declared area', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.chambers = [{
+      id: 'crossed-room',
+      kind: 'rectangle',
+      areaMetersSquared: 64,
+      points: [{ x: 1, y: 1 }, { x: 9, y: 9 }, { x: 9, y: 1 }, { x: 1, y: 9 }],
+    }]
+    const chamberTopology: IntendedTopology = {
+      ...singleCell,
+      nodes: [{ ...singleCell.nodes[0], kind: 'chamber' }],
+    }
+
+    expect(validatePhysicalCandidate(chamberTopology, geometry, 1).status).toBe('invalid')
+  })
+
+  it('rejects a rectangular chamber without four boundary corners', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.chambers = [{
+      id: 'incomplete-room',
+      kind: 'rectangle',
+      areaMetersSquared: 64,
+      points: [{ x: 1, y: 1 }, { x: 9, y: 1 }, { x: 9, y: 9 }],
+    }]
+    const chamberTopology: IntendedTopology = {
+      ...singleCell,
+      nodes: [{ ...singleCell.nodes[0], kind: 'chamber' }],
+    }
+
+    expect(validatePhysicalCandidate(chamberTopology, geometry, 1).status).toBe('invalid')
+  })
+
+  it('rejects non-finite chamber area before using its boundary', () => {
+    const geometry = enclosedReferenceGeometry()
+    geometry.chambers = [{
+      id: 'invalid-area',
+      kind: 'rectangle',
+      areaMetersSquared: Number.NaN,
+      points: [{ x: 1, y: 1 }, { x: 9, y: 1 }, { x: 9, y: 9 }, { x: 1, y: 9 }],
+    }]
+
+    const result = validatePhysicalCandidate(singleCell, geometry, 1)
+    expect(result.status).toBe('invalid')
+    expect(result.navigation.issues).toContainEqual(expect.objectContaining({
+      code: 'invalid-geometry',
+      entityId: 'invalid-area',
+    }))
+  })
+
   it('rejects a missing physical perimeter rather than relying on design bounds', () => {
     const topology: IntendedTopology = {
       mode: 'maze',
@@ -87,25 +584,29 @@ describe('physical navigation reconstruction', () => {
       nodes: [{ id: 'node-0-0', row: 0, column: 0, kind: 'corridor', region: 'branching' }],
       edges: [],
     }
-    const geometry = referenceGeometry([{
+    const reference = referenceGeometry([{
       id: 'obstacle', kind: 'straight',
-      start: { x: 3, y: 2 }, end: { x: 3, y: 8 }, thicknessMeters: 1,
+      start: { x: 3, y: 3 }, end: { x: 3, y: 7 }, thicknessMeters: 1,
     }])
-    geometry.entrance.connectedRegionId = 'node-0-0'
-    geometry.exit.connectedRegionId = 'node-0-0'
+    reference.entrance.connectedRegionId = 'node-0-0'
+    reference.exit.connectedRegionId = 'node-0-0'
+    const geometry = encloseFixture(reference)
     const first = validatePhysicalCandidate(topology, geometry, 1)
     const second = validatePhysicalCandidate(topology, geometry, 1)
     expect(first.status).toBe('valid')
     const travel = first.validatedNavigation?.routeTravel.find((item) =>
       item.fromLocationId === 'route-entrance' && item.toLocationId === 'route-exit',
     )
-    expect(travel?.waypoints).toHaveLength(4)
-    const expected = [{ x: 1, y: 5 }, { x: 2, y: 1 }, { x: 4, y: 1 }, { x: 9, y: 5 }]
+    expect(travel?.waypoints).toHaveLength(6)
+    const expected = [
+      { x: 0, y: 5 }, { x: 1.5, y: 5 }, { x: 2, y: 8 },
+      { x: 4, y: 8 }, { x: 8.5, y: 5 }, { x: 10, y: 5 },
+    ]
     travel?.waypoints.forEach((point, index) => {
       expect(point.x).toBeCloseTo(expected[index].x, 6)
       expect(point.y).toBeCloseTo(expected[index].y, 6)
     })
-    expect(travel?.distanceMeters).toBeCloseTo(Math.sqrt(17) + 2 + Math.sqrt(41))
+    expect(travel?.distanceMeters).toBeCloseTo(5 + Math.sqrt(9.25) + Math.sqrt(29.25))
     expect(second.validatedNavigation?.routeTravel).toEqual(first.validatedNavigation?.routeTravel)
     expect(Object.isFrozen(travel?.waypoints)).toBe(true)
     expect(Object.isFrozen(travel?.waypoints[1])).toBe(true)
@@ -130,7 +631,7 @@ describe('physical navigation reconstruction', () => {
     geometry.exit.position = { x: 159, y: 40 }
     geometry.entrance.connectedRegionId = 'node-0-0'
     geometry.exit.connectedRegionId = 'node-0-0'
-    const physical = validatePhysicalCandidate(topology, geometry, 1)
+    const physical = validatePhysicalCandidate(topology, encloseFixture(geometry), 1)
     expect(physical.status).toBe('valid')
     if (!physical.validatedNavigation) throw new Error('Expected valid navigation')
     expect(physical.validatedNavigation.routeMetricStatus).toBe('incomplete')
@@ -145,8 +646,8 @@ describe('physical navigation reconstruction', () => {
     const geometry = referenceGeometry([{
       id: 'short-divider',
       kind: 'straight',
-      start: { x: 10, y: 2 },
-      end: { x: 10, y: 8 },
+      start: { x: 10, y: 3 },
+      end: { x: 10, y: 7 },
       thicknessMeters: 1,
     }])
     geometry.boundsWidthMeters = 20
@@ -155,7 +656,7 @@ describe('physical navigation reconstruction', () => {
     geometry.exit.position = { x: 15, y: 5 }
     geometry.exit.connectedRegionId = 'node-0-1'
 
-    const validation = validatePhysicalCandidate(topology, geometry, 1)
+    const validation = validatePhysicalCandidate(topology, encloseFixture(geometry), 1)
 
     expect(validation.navigation.issues).toEqual([])
     expect(validation.navigation.regions).toHaveLength(1)
@@ -165,8 +666,8 @@ describe('physical navigation reconstruction', () => {
       boundary.from === 'node-0-0' && boundary.to === 'node-0-1',
     )
     expect(crossingEvidence?.physicallyTraversable).toBe(true)
-    expect(crossingEvidence?.passageWitnesses[0].position.y).toBeCloseTo(0.5)
-    expect(crossingEvidence?.passageWitnesses[1].position.y).toBeCloseTo(9.5)
+    expect(crossingEvidence?.passageWitnesses[0].position.y).toBeCloseTo(1.75)
+    expect(crossingEvidence?.passageWitnesses[1].position.y).toBeCloseTo(8.25)
     expect(validation.navigation.connections).toHaveLength(2)
     expect(validation.connectivityMismatches).toEqual([
       expect.objectContaining({
@@ -200,7 +701,7 @@ describe('physical navigation reconstruction', () => {
     geometry.exit.position = { x: 15, y: 5 }
     geometry.exit.connectedRegionId = 'node-0-1'
 
-    const validation = validatePhysicalCandidate(topology, geometry, 1)
+    const validation = validatePhysicalCandidate(topology, encloseFixture(geometry), 1)
 
     expect(validation.status).toBe('valid')
     expect(validation.validatedNavigation).not.toBeNull()
@@ -221,7 +722,7 @@ describe('physical navigation reconstruction', () => {
     geometry.exit.position = { x: 15, y: 5 }
     geometry.exit.connectedRegionId = 'node-0-1'
 
-    const validation = validatePhysicalCandidate(topology, geometry, 1)
+    const validation = validatePhysicalCandidate(topology, encloseFixture(geometry), 1)
 
     expect(validation.status).toBe('valid')
     expect(validation.nodeMappings.map((mapping) => mapping.physicalComponentId))
@@ -370,7 +871,7 @@ describe('physical navigation reconstruction', () => {
       dependencies: [],
     }]
 
-    const validation = validatePhysicalCandidate(topology, geometry, 1)
+    const validation = validatePhysicalCandidate(topology, encloseFixture(geometry), 1)
 
     expect(validation.eligibleForVerification).toBe(true)
     expect(validation.navigation.portalValidations[0]).toMatchObject({

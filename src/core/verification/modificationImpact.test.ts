@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { encloseFixture } from '../geometry/enclosedFixture.test-utils'
 import type { CircularWall, MazeGeometry, StraightWall, Wall } from '../geometry/models'
 import type { IntendedTopology } from '../topology/generator'
 import { analyzePhysicalModificationImpact } from './modificationImpact'
@@ -34,7 +35,7 @@ function topology(open: boolean): IntendedTopology {
 }
 
 function geometry(walls: Wall[] = [], portals: MazeGeometry['portals'] = []): MazeGeometry {
-  return {
+  return encloseFixture({
     schemaVersion: '1',
     levelId: 'modification-impact-reference',
     boundsWidthMeters: 20,
@@ -56,7 +57,7 @@ function geometry(walls: Wall[] = [], portals: MazeGeometry['portals'] = []): Ma
       position: { x: 15, y: 5 },
       connectedRegionId: 'node-0-1',
     },
-  }
+  })
 }
 
 function progression() {
@@ -199,7 +200,7 @@ describe('physical modification impact analysis', () => {
       reason: 'modified-metrics-unavailable',
     })
     expect(result.modified.routeTiming?.status).toBe('invalid')
-    expect(result.modifiedGeometry.walls.map(({ id }) => id)).toEqual([divider.id])
+    expect(result.modifiedGeometry.walls).toEqual([...baselineGeometry.walls, divider])
     expect(baselineGeometry).toEqual(originalGeometry)
   })
 
@@ -827,6 +828,7 @@ describe('physical modification impact analysis', () => {
           { x: 2, y: 2 },
         ],
       })
+      const originalGeometry = structuredClone(geometryWithExtraEntities)
       const result = analyzePhysicalModificationImpact({
         geometry: geometryWithExtraEntities,
         topology: topology(true),
@@ -846,11 +848,13 @@ describe('physical modification impact analysis', () => {
         baseline: { physicalValidation: { status: 'invalid' } },
         modified: { physicalValidation: { status: 'invalid' } },
       })
-      expect(geometryWithExtraEntities.walls).toEqual([curvedWall])
+      expect(geometryWithExtraEntities).toEqual(originalGeometry)
       expect(geometryWithExtraEntities.chambers[0].points).toHaveLength(3)
       if (result.status === 'complete') {
-        expect(result.modifiedGeometry.walls.map(({ id }) => id))
-          .toEqual(['curved-wall', 'another-curved-wall'])
+        expect(result.modifiedGeometry.walls).toEqual([
+          ...originalGeometry.walls,
+          { ...curvedWall, id: 'another-curved-wall' },
+        ])
       }
     })
 
@@ -1047,7 +1051,9 @@ describe('physical modification impact analysis', () => {
     expect(result.modified.physicalValidation.status).toBe('valid')
     expect(result.baseline.verification?.status).toBe('unsolvable')
     expect(result.modified.verification?.status).toBe('solvable')
-    expect(result.modifiedGeometry.walls).toEqual([])
+    expect(result.modifiedGeometry.walls).toEqual(
+      baselineGeometry.walls.filter((wall) => wall.id !== divider.id),
+    )
     expect(baselineGeometry).toEqual(originalGeometry)
   })
 

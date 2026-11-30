@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { encloseFixture } from '../geometry/enclosedFixture.test-utils'
 import type { DifficultyEvidence } from '../optimization/difficultyMetrics'
 import { analyzeDifficultyMetrics } from '../optimization/difficultyMetrics'
 import { buildValidatedDifficultyEvidence } from '../optimization/validatedDifficultyEvidence'
@@ -32,7 +33,7 @@ const topology: IntendedTopology = {
   }],
 }
 
-const geometry: MazeGeometry = {
+const geometry: MazeGeometry = encloseFixture({
   schemaVersion: '1',
   levelId: 'impact-failure-reference',
   boundsWidthMeters: 20,
@@ -52,7 +53,7 @@ const geometry: MazeGeometry = {
     position: { x: 15, y: 5 },
     connectedRegionId: 'node-0-1',
   },
-}
+})
 
 const progression = {
   progressionMode: 'unordered' as const,

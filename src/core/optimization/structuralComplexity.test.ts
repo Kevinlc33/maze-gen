@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { encloseFixture } from '../geometry/enclosedFixture.test-utils'
 import type { MazeGeometry } from '../geometry/models'
 import { validatePhysicalCandidate } from '../navigation/physicalNavigation'
 import type { IntendedTopology } from '../topology/generator'
@@ -27,7 +28,7 @@ const topology: IntendedTopology = {
   }],
 }
 
-const geometry: MazeGeometry = {
+const geometry: MazeGeometry = encloseFixture({
   schemaVersion: '1',
   levelId: 'structural-reference',
   boundsWidthMeters: 20,
@@ -47,7 +48,7 @@ const geometry: MazeGeometry = {
     position: { x: 15, y: 5 },
     connectedRegionId: 'node-0-1',
   },
-}
+})
 
 describe('structural complexity', () => {
   it('calculates independent reference-graph metrics, including parallel edges and self-loops', () => {

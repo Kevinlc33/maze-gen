@@ -159,10 +159,25 @@ export function deriveValidatedCorridorGroups(
       first.fromRegionId,
       first.toRegionId,
     ].filter((regionId) => semanticRegions.has(regionId)).sort(compareOrdinal)
-    const startRegion = starts[0]
+    let startRegion = starts[0]
       ?? [first.fromRegionId, first.toRegionId].sort(compareOrdinal)[0]
+    let firstConnection = first
+    const reverseVisited = new Set<string>()
+    while (!semanticRegions.has(startRegion) && !reverseVisited.has(startRegion)) {
+      reverseVisited.add(startRegion)
+      const previous = adjacency.get(startRegion)?.find(({ id }) => id !== firstConnection.id)
+      if (!previous || previous.portalId) return null
+      firstConnection = previous
+      startRegion = previous.fromRegionId === startRegion
+        ? previous.toRegionId
+        : previous.fromRegionId
+    }
+    if (reverseVisited.has(startRegion)) {
+      startRegion = [first.fromRegionId, first.toRegionId].sort(compareOrdinal)[0]
+      firstConnection = first
+    }
     let currentRegion = startRegion
-    let currentConnection = first
+    let currentConnection = firstConnection
     const path: string[] = []
     const visitedRegions = new Set<string>([startRegion])
     let closedLoop = false

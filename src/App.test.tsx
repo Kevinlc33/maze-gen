@@ -6,6 +6,19 @@ import { useConfigurationStore } from './core/config/configurationStore'
 import { buildCandidate, type CandidateBuildPayload, type CandidateBuildResult } from './core/generation/candidateWorker'
 import { useApplicationStore } from './core/state/applicationStore'
 import type { WorkerRequest, WorkerResponse } from './core/workers/jobScheduler'
+import type { BrowserPipelineOptions } from './core/generation/browserPipeline'
+
+vi.mock('./core/generation/browserPipeline', async () => {
+  const { createCandidatePipeline } = await import('./core/generation/candidatePipeline')
+  const { createBrowserCandidateWorker } = await import('./core/generation/browserCandidateWorker')
+  return {
+    createBrowserPipeline: (options: BrowserPipelineOptions) => createCandidatePipeline({
+      ...options,
+      createWorker: createBrowserCandidateWorker,
+      maximumWorkers: 2,
+    }),
+  }
+})
 
 class TestCandidateWorker {
   static instances: TestCandidateWorker[] = []
@@ -105,7 +118,7 @@ describe('Maze application shell', () => {
 
     expect(screen.getByLabelText('Maze configuration')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'Read-only maze viewport' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Minimum topology nodes')).toHaveValue(16)
+    expect(screen.getByLabelText('Minimum topology nodes')).toHaveValue(100)
   })
 
   it('keeps the structural-complexity target as pending configuration', () => {
@@ -121,6 +134,7 @@ describe('Maze application shell', () => {
 
   it('submits the selected optimization effort and preserves submitted score details after weight edits', async () => {
     render(<App />)
+    fireEvent.change(screen.getByLabelText('Minimum topology nodes'), { target: { value: '16' } })
     fireEvent.change(screen.getByLabelText('Generation strategy'), {
       target: { value: 'optimize-preferences' },
     })
@@ -135,7 +149,7 @@ describe('Maze application shell', () => {
     const candidate = useApplicationStore.getState().renderedCandidate
     if (!candidate?.difficulty) throw new Error('Expected scored candidate')
     expect(useConfigurationStore.getState().renderedSnapshot?.config).toMatchObject({
-      strategy: 'optimize-preferences', effort: 'fast',
+      strategy: 'optimize-preferences', effort: 'fast', targetTopologyNodes: 16,
     })
     expect(screen.getByLabelText('Submitted Minimum completion distance (m) raw value'))
       .toHaveTextContent(String(candidate.difficulty.score.rawMetrics.distanceMeters))

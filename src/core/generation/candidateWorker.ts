@@ -6,6 +6,8 @@ import type {
   OrthogonalPortalAssignment,
 } from '../geometry/orthogonalConstruction'
 import { constructOrthogonalGeometry } from '../geometry/orthogonalConstruction'
+import { constructAllocatedGeometry } from '../geometry/allocatedConstruction'
+import type { PhysicalAllocation } from '../geometry/physicalAllocation'
 import type { MazeGeometry } from '../geometry/models'
 import { generateIntendedTopology, type IntendedTopology } from '../topology/generator'
 import type { WorkerProgress } from '../workers/jobScheduler'
@@ -21,6 +23,7 @@ export interface CandidateBuildPayload {
   rows: number
   columns: number
   totalCandidates: number
+  allocation?: PhysicalAllocation
 }
 
 export interface CandidateBuildResult {
@@ -46,6 +49,7 @@ export function assignChambersToTopology(
   topology: IntendedTopology,
 ): ChamberAssignment[] | null {
   const enabled = configuration.chambers.filter((chamber) => chamber.enabled)
+  if (enabled.length > topology.nodes.length) return null
   const assignments: ChamberAssignment[] = []
   const usedNodes = new Set<string>()
   for (let index = 0; index < enabled.length; index += 1) {
@@ -55,15 +59,14 @@ export function assignChambersToTopology(
       : chamber.type === 'subgoal'
         ? Math.floor(topology.nodes.length / 2)
         : index
-    let nodeIndex = preferredIndex
-    while (
-      nodeIndex < topology.nodes.length
-      && usedNodes.has(topology.nodes[nodeIndex]?.id ?? '')
-    ) {
-      nodeIndex += 1
+    let node: IntendedTopology['nodes'][number] | undefined
+    for (let offset = 0; offset < topology.nodes.length; offset += 1) {
+      const candidate = topology.nodes[(preferredIndex + offset) % topology.nodes.length]
+      if (candidate && !usedNodes.has(candidate.id)) {
+        node = candidate
+        break
+      }
     }
-    if (nodeIndex >= topology.nodes.length) return null
-    const node = topology.nodes[nodeIndex]
     if (!node) return null
     usedNodes.add(node.id)
     assignments.push({
@@ -158,10 +161,12 @@ export function buildCandidate(
       anchorResolutionFailure: null,
     }
   }
-  const construction = constructOrthogonalGeometry(topology, config, {
-    chambers: assignments,
-    portals: portalAssignments,
-  })
+  const construction = payload.allocation
+    ? constructAllocatedGeometry(topology, config, payload.allocation, portalAssignments)
+    : constructOrthogonalGeometry(topology, config, {
+      chambers: assignments,
+      portals: portalAssignments,
+    })
   const geometry = construction.geometry
     ? { ...construction.geometry, levelId: candidateId }
     : null

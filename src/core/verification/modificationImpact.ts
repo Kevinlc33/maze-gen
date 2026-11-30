@@ -1,4 +1,5 @@
 import { stableFingerprint } from '../config/seed'
+import { cloneGeometry, cloneWall } from '../geometry/clone'
 import type { DoorPortal, MazeGeometry, Wall } from '../geometry/models'
 import { analyzeDifficultyMetrics, type DifficultyMetricValues } from '../optimization/difficultyMetrics'
 import {
@@ -127,31 +128,6 @@ export type PhysicalModificationImpactResult =
         geometry: MazeGeometry
       }
     }
-
-function cloneWall(wall: Wall): Wall {
-  return wall.kind === 'straight'
-    ? { ...wall, start: { ...wall.start }, end: { ...wall.end } }
-    : { ...wall, center: { ...wall.center } }
-}
-
-function cloneGeometry(geometry: MazeGeometry): MazeGeometry {
-  return {
-    ...geometry,
-    walls: geometry.walls.map(cloneWall),
-    chambers: geometry.chambers.map((chamber) => ({
-      ...chamber,
-      points: chamber.points.map((point) => ({ ...point })),
-    })),
-    portals: geometry.portals.map((portal) => ({
-      ...portal,
-      position: { ...portal.position },
-      connectedRegionIds: [portal.connectedRegionIds[0], portal.connectedRegionIds[1]],
-      dependencies: [...portal.dependencies],
-    })),
-    entrance: { ...geometry.entrance, position: { ...geometry.entrance.position } },
-    exit: { ...geometry.exit, position: { ...geometry.exit.position } },
-  }
-}
 
 function canonicalEdge(from: string, to: string): string {
   return from < to ? `${from}\u0000${to}` : `${to}\u0000${from}`

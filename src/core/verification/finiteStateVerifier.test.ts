@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { encloseFixture } from '../geometry/enclosedFixture.test-utils'
 import { validatePhysicalCandidate } from '../navigation/physicalNavigation'
 import type { MazeGeometry } from '../geometry/models'
 import type { DoorType } from '../domain/types'
@@ -42,7 +43,7 @@ function createReferenceCase(
         : []),
     ],
   }
-  const geometry: MazeGeometry = {
+  const geometry: MazeGeometry = encloseFixture({
     schemaVersion: '1',
     levelId: 'verified-search-fixture',
     boundsWidthMeters: 30,
@@ -80,7 +81,7 @@ function createReferenceCase(
       position: { x: 25, y: 5 },
       connectedRegionId: 'node-0-2',
     },
-  }
+  })
   const validation = validatePhysicalCandidate(topology, geometry, 1)
   if (!validation.validatedNavigation) {
     throw new Error('The independent physical-verification fixture must validate.')
@@ -431,11 +432,11 @@ describe('finite-state solvability verification', () => {
     expect(crossings[0].connectionId).toBe(crossings[2].connectionId)
     expect(result.steps[0]).toMatchObject({
       kind: 'travel',
-      waypoints: expect.arrayContaining([{ x: 5, y: 5 }]),
+      waypoints: expect.arrayContaining([{ x: 0, y: 5 }]),
     })
     expect(result.steps[result.steps.length - 1]).toMatchObject({
       kind: 'travel',
-      waypoints: expect.arrayContaining([{ x: 25, y: 5 }]),
+      waypoints: expect.arrayContaining([{ x: 30, y: 5 }]),
     })
     expect(result.distanceMeters).toBeCloseTo(
       result.steps.reduce((sum, step) => sum + (step.kind === 'objective-action' ? 0 : step.distanceMeters), 0),

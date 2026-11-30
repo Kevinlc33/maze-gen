@@ -2,8 +2,7 @@ import './App.css'
 import { GenerationProgress } from './components/GenerationProgress'
 import { DifficultyScorePanel, SubmittedDifficultySummary } from './components/DifficultyScorePanel'
 import { MazeViewport } from './components/MazeViewport'
-import { createBrowserCandidateWorker } from './core/generation/browserCandidateWorker'
-import { createCandidatePipeline } from './core/generation/candidatePipeline'
+import { createBrowserPipeline } from './core/generation/browserPipeline'
 import { useConfigurationStore } from './core/config/configurationStore'
 import {
   parseProgressionConfigurationJson,
@@ -12,15 +11,13 @@ import {
 import { useApplicationStore } from './core/state/applicationStore'
 import type { ProgressionConfigurationInput } from './core/domain/types'
 
-type ApplicationPipeline = ReturnType<typeof createCandidatePipeline>
+type ApplicationPipeline = ReturnType<typeof createBrowserPipeline>
 
 let applicationPipeline: ApplicationPipeline | null = null
 
 function getApplicationPipeline(): ApplicationPipeline {
   if (applicationPipeline) return applicationPipeline
-  applicationPipeline = createCandidatePipeline({
-    createWorker: createBrowserCandidateWorker,
-    maximumWorkers: 2,
+  applicationPipeline = createBrowserPipeline({
     onStart: () => useApplicationStore.getState().startGeneration(),
     onProgress: (progress) => useApplicationStore.getState().reportProgress(progress),
     onPublish: (candidate, configuration) => {

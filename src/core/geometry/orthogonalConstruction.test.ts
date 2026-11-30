@@ -102,6 +102,60 @@ describe('orthogonal geometry construction', () => {
     expect(obstruction).toBeUndefined()
   })
 
+  it('keeps both interfaces of a right-angle corridor open while retaining a blocked interface', () => {
+    const topology: IntendedTopology = {
+      mode: 'maze',
+      seed: 'independent-corridor-turn',
+      nodes: [0, 1].flatMap((row) => [0, 1].map((column) => ({
+        id: `node-${row}-${column}`,
+        row,
+        column,
+        kind: 'corridor' as const,
+        region: 'branching' as const,
+      }))),
+      edges: [
+        { id: 'horizontal', from: 'node-0-0', to: 'node-0-1', kind: 'corridor' },
+        { id: 'vertical', from: 'node-0-1', to: 'node-1-1', kind: 'corridor' },
+      ],
+    }
+    const result = constructOrthogonalGeometry(topology, {
+      ...config,
+      widthMeters: 7,
+      depthMeters: 7,
+      minimumPassageWidthMeters: 2,
+      uniformCorridorWidthMeters: 2,
+      constructionIncrementMeters: null,
+    }, {
+      portals: [
+        { id: 'horizontal-door', topologyEdgeId: 'horizontal', type: 'ordinary', dependencies: [] },
+        { id: 'vertical-door', topologyEdgeId: 'vertical', type: 'ordinary', dependencies: [] },
+      ],
+    })
+    expect(result.issues).toEqual([])
+    const walls = result.geometry?.walls.filter((wall): wall is StraightWall =>
+      wall.kind === 'straight',
+    ) ?? []
+    const intersects = (wall: StraightWall, x: number, y: number) =>
+      Math.min(wall.start.x, wall.end.x) - wall.thicknessMeters / 2 < x
+      && Math.max(wall.start.x, wall.end.x) + wall.thicknessMeters / 2 > x
+      && Math.min(wall.start.y, wall.end.y) - wall.thicknessMeters / 2 < y
+      && Math.max(wall.start.y, wall.end.y) + wall.thicknessMeters / 2 > y
+
+    for (const y of [1.1, 2, 2.9]) {
+      expect(walls.some((wall) => intersects(wall, 3.5, y))).toBe(false)
+    }
+    for (const x of [4.1, 5, 5.9]) {
+      expect(walls.some((wall) => intersects(wall, x, 3.5))).toBe(false)
+    }
+    expect(walls.some((wall) => intersects(wall, 3.5, 5))).toBe(true)
+    expect(result.geometry?.portals.map(({ id, position }) => ({ id, position }))).toEqual([
+      { id: 'horizontal-door', position: { x: 3.5, y: 2 } },
+      { id: 'vertical-door', position: { x: 5, y: 3.5 } },
+    ])
+    expect(result.geometry?.entrance.position).toEqual({ x: 0, y: 2 })
+    expect(result.geometry?.exit.position).toEqual({ x: 7, y: 5 })
+  })
+
   it('builds bounded wall footprints and respects minimum passage clear width', () => {
     const topology = generateIntendedTopology({
       rows: 4,
@@ -187,6 +241,77 @@ describe('orthogonal geometry construction', () => {
     expect(result.issues).toContainEqual(expect.objectContaining({
       code: 'off-construction-increment',
       message: expect.stringContaining('0.5 m'),
+    }))
+  })
+
+  it('quantizes physical wall surfaces rather than half-thickness centerlines', () => {
+    const topology: IntendedTopology = {
+      mode: 'maze',
+      seed: 'physical-increment-reference',
+      nodes: [0, 1].map((column) => ({
+        id: `node-0-${column}`,
+        row: 0,
+        column,
+        kind: 'corridor',
+        region: 'branching',
+      })),
+      edges: [{ id: 'passage', from: 'node-0-0', to: 'node-0-1', kind: 'corridor' }],
+    }
+    const result = constructOrthogonalGeometry(topology, {
+      ...config,
+      widthMeters: 7,
+      depthMeters: 4,
+      minimumPassageWidthMeters: 2,
+      uniformCorridorWidthMeters: 2,
+      constructionIncrementMeters: 1,
+    })
+
+    expect(result.issues).toEqual([])
+    expect(result.geometry).not.toBeNull()
+    const north = result.geometry?.walls.find((wall) => wall.id === 'perimeter-north')
+    expect(north).toMatchObject({
+      kind: 'straight',
+      start: { x: 0.5, y: 0.5 },
+      end: { x: 6.5, y: 0.5 },
+      thicknessMeters: 1,
+    })
+
+    const divided = constructOrthogonalGeometry({ ...topology, edges: [] }, {
+      ...config,
+      widthMeters: 7,
+      depthMeters: 4,
+      minimumPassageWidthMeters: 2,
+      uniformCorridorWidthMeters: 2,
+      constructionIncrementMeters: 1,
+    })
+    expect(divided.issues).toEqual([])
+    expect(divided.geometry?.walls.find((wall) => wall.id === 'wall-v-0-0')).toMatchObject({
+      kind: 'straight',
+      start: { x: 3.5, y: 0.5 },
+      end: { x: 3.5, y: 3.5 },
+      thicknessMeters: 1,
+    })
+  })
+
+  it('rejects openings whose physical wall-end surfaces violate the increment', () => {
+    const topology = generateIntendedTopology({
+      rows: 1,
+      columns: 2,
+      mode: 'maze',
+      seed: 'physical-increment-invalid',
+    })
+    const result = constructOrthogonalGeometry(topology, {
+      ...config,
+      widthMeters: 7,
+      depthMeters: 4,
+      minimumPassageWidthMeters: 1,
+      uniformCorridorWidthMeters: 1,
+      constructionIncrementMeters: 1,
+    })
+
+    expect(result.geometry).toBeNull()
+    expect(result.issues).toContainEqual(expect.objectContaining({
+      code: 'off-construction-increment',
     }))
   })
 

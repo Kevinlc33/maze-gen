@@ -14,6 +14,10 @@ import {
   scoreDifficulty,
 } from '../optimization/difficultyScoring'
 import { verifySolvability } from '../verification/finiteStateVerifier'
+import { generateIntendedTopology } from '../topology/generator'
+import { deriveTopologyDimensions } from '../topology/topologySizing'
+import { constructAllocatedGeometry } from '../geometry/allocatedConstruction'
+import { allocatePhysicalGrid } from '../geometry/physicalAllocation'
 import type { MazeGeometry } from '../geometry/models'
 import { useApplicationStore } from '../state/applicationStore'
 import { useConfigurationStore } from '../config/configurationStore'
@@ -27,10 +31,12 @@ import {
   createCandidatePipeline,
 } from './candidatePipeline'
 import {
+  assignChambersToTopology,
   buildCandidate,
   type CandidateBuildPayload,
   type CandidateBuildResult,
 } from './candidateWorker'
+import { wallForProductionConnection } from './productionWallToggle'
 
 class FakeCandidateWorker implements WorkerPort<CandidateBuildPayload, CandidateBuildResult> {
   onmessage: ((event: { data: WorkerResponse<CandidateBuildResult> }) => void) | null = null
@@ -185,7 +191,7 @@ function requiredObjectiveIsBehindItsGate(result: CandidateBuildResult): boolean
 
 beforeEach(() => {
   useConfigurationStore.setState({
-    pending: { ...DEFAULT_MAZE_CONFIG },
+    pending: { ...DEFAULT_MAZE_CONFIG, targetTopologyNodes: 16 },
     renderedSnapshot: null,
     editRevision: 0,
     chambers: DEFAULT_CHAMBERS.map((chamber) => ({ ...chamber })),
@@ -203,6 +209,114 @@ beforeEach(() => {
 })
 
 describe('production candidate pipeline', () => {
+  it('accepts a designated wall whose surfaces, rather than centerline, follow the increment', () => {
+    const config = {
+      ...DEFAULT_MAZE_CONFIG,
+      wallThicknessMeters: 0.5,
+      uniformCorridorWidthMeters: 1,
+      constructionIncrementMeters: 0.5,
+    }
+    const topology = generateIntendedTopology({ rows: 2, columns: 2, mode: 'maze', seed: 'wall-surfaces' })
+    const allocation = allocatePhysicalGrid(topology, config, [])
+    if (!allocation) throw new Error('Expected physical allocation')
+    const construction = constructAllocatedGeometry(topology, config, allocation, [])
+    if (!construction.geometry) throw new Error('Expected physical construction')
+    const physical = validatePhysicalCandidate(topology, construction.geometry, config.minimumPassageWidthMeters)
+    if (!physical.validatedNavigation) throw new Error(JSON.stringify({
+      issues: physical.navigation.issues, mismatches: physical.connectivityMismatches,
+    }))
+    const navigation = physical.validatedNavigation
+    const connection = navigation.connections[0]
+    const wall = wallForProductionConnection(construction.geometry, topology, config, connection)
+    if (!wall) throw new Error('Expected an increment-aligned physical wall')
+    const half = wall.thicknessMeters / 2
+    const surfaces = [
+      Math.min(wall.start.x, wall.end.x) - half,
+      Math.max(wall.start.x, wall.end.x) + half,
+      Math.min(wall.start.y, wall.end.y) - half,
+      Math.max(wall.start.y, wall.end.y) + half,
+    ]
+    for (const surface of surfaces) expect(surface / 0.5).toBeCloseTo(Math.round(surface / 0.5))
+    expect([wall.start.x, wall.start.y].some((value) => value / 0.5 !== Math.round(value / 0.5))).toBe(true)
+    const blockedTopology = {
+      ...topology,
+      edges: topology.edges.filter((edge) => !(
+        (edge.from === connection.fromRegionId && edge.to === connection.toRegionId)
+        || (edge.to === connection.fromRegionId && edge.from === connection.toRegionId)
+      )),
+    }
+    expect(validatePhysicalCandidate(
+      blockedTopology, { ...construction.geometry, walls: [...construction.geometry.walls, wall] },
+      config.minimumPassageWidthMeters,
+    ).status).toBe('valid')
+    const shifted = {
+      ...connection,
+      witness: {
+        ...connection.witness,
+        position: { x: connection.witness.position.x + 0.25, y: connection.witness.position.y + 0.25 },
+      },
+    }
+    expect(wallForProductionConnection(construction.geometry, topology, config, shifted)).toBeNull()
+  })
+
+  it('places a designated wall at the measured allocated passage rather than the design-grid midpoint', () => {
+    const topology = generateIntendedTopology({ rows: 2, columns: 2, mode: 'maze', seed: 'wall-position' })
+    const geometry: MazeGeometry = {
+      schemaVersion: '1',
+      levelId: 'level-1',
+      boundsWidthMeters: 20,
+      boundsDepthMeters: 20,
+      walls: [],
+      chambers: [],
+      portals: [],
+      entrance: { id: 'entrance', kind: 'entrance', position: { x: 0, y: 3 }, connectedRegionId: 'node-0-0' },
+      exit: { id: 'exit', kind: 'exit', position: { x: 20, y: 15 }, connectedRegionId: 'node-1-1' },
+      gridAllocation: {
+        corridorWidthMeters: 2,
+        columnCenters: [3, 12],
+        rowCenters: [3, 15],
+        columnBoundaries: [0, 7, 20],
+        rowBoundaries: [0, 9, 20],
+      },
+    }
+    const wall = wallForProductionConnection(
+      geometry,
+      topology,
+      { ...DEFAULT_MAZE_CONFIG, uniformCorridorWidthMeters: 2 },
+      {
+        id: 'passage',
+        fromRegionId: 'node-0-0',
+        toRegionId: 'node-0-1',
+        witness: { axis: 'vertical', coordinate: 7, start: 2, end: 4, position: { x: 7, y: 3 } },
+      },
+    )
+    expect(wall).toEqual({
+      id: 'designated-passage',
+      kind: 'straight',
+      start: { x: 7, y: 2.5 },
+      end: { x: 7, y: 3.5 },
+      thicknessMeters: 1,
+    })
+    const horizontalWall = wallForProductionConnection(
+      geometry,
+      topology,
+      { ...DEFAULT_MAZE_CONFIG, uniformCorridorWidthMeters: 2 },
+      {
+        id: 'south-passage',
+        fromRegionId: 'node-0-0',
+        toRegionId: 'node-1-0',
+        witness: { axis: 'horizontal', coordinate: 9, start: 2, end: 4, position: { x: 3, y: 9 } },
+      },
+    )
+    expect(horizontalWall).toEqual({
+      id: 'designated-south-passage',
+      kind: 'straight',
+      start: { x: 2.5, y: 9 },
+      end: { x: 3.5, y: 9 },
+      thicknessMeters: 1,
+    })
+  })
+
   it.each(['single-wall-addition', 'single-wall-removal'] as const)(
     'publishes independently verified production wall states for %s',
     async (mode) => {
@@ -242,11 +356,69 @@ describe('production candidate pipeline', () => {
       expect(candidate.metadata.fullyVerified).toBe(mode === 'single-wall-addition')
       expect(candidate.difficulty?.scope).toBe('wall-removed')
       if (mode === 'single-wall-removal') {
-        expect(candidate.modificationCandidates.entries.some(({ modification, impact }) =>
+        const entry = candidate.modificationCandidates.entries.find(({ modification, impact }) =>
           modification.kind === 'wall' && modification.action === 'remove'
           && modification.wallId === pair.wall.id && impact.status === 'complete',
-        )).toBe(true)
+        )
+        expect(entry?.impact.status).toBe('complete')
+        if (!entry || entry.impact.status !== 'complete') throw new Error('Expected wall impact')
+        const changed = entry.impact.modifiedGeometry.gridAllocation
+        const overlay = entry.impact.candidateOverlay.geometry.gridAllocation
+        const withoutWall = pair.withoutWall.geometry.gridAllocation
+        const withWall = pair.withWall.geometry.gridAllocation
+        if (!changed || !overlay || !withoutWall || !withWall) throw new Error('Expected grid allocation')
+        for (const key of ['columnCenters', 'rowCenters', 'columnBoundaries', 'rowBoundaries'] as const) {
+          const original = overlay[key][0]
+          changed[key][0] += 1
+          expect(overlay[key][0]).toBe(original)
+          expect(withoutWall[key][0]).toBe(original)
+          withWall[key][0] += 1
+          expect(withoutWall[key][0]).toBe(original)
+        }
       }
+    },
+  )
+
+  it('constructs and publishes the chamber reservation selected for a tight footprint', async () => {
+    const harness = makeHarness(1)
+    const snapshot = useConfigurationStore.getState().snapshotPending()
+    const job = harness.pipeline.generate({
+      ...snapshot,
+      config: { ...snapshot.config, widthMeters: 13, depthMeters: 10, targetTopologyNodes: 4 },
+    })
+    const request = harness.workers[0].requests[0]
+    if (!request) throw new Error(`Expected generation request: ${JSON.stringify(await job)}`)
+    expect(request.payload.allocation?.chambers.map(({ nodeId }) => nodeId))
+      .toEqual(['node-0-0', 'node-0-1'])
+    completeRequest(harness.workers[0])
+    const outcome = await job
+    expect(outcome, JSON.stringify(outcome)).toMatchObject({ status: 'complete' })
+    if (outcome.status !== 'complete') throw new Error('Expected verified candidate')
+    expect(outcome.candidate.geometry.chambers.map(({ areaMetersSquared }) => areaMetersSquared)).toEqual([16, 36])
+    expect(outcome.candidate.metadata.verificationStatus).toBe('solvable')
+  })
+
+  it.each(['single-wall-addition', 'single-wall-removal'] as const)(
+    'publishes %s with increment-aligned half-metre wall surfaces',
+    async (mode) => {
+      const harness = makeHarness(1)
+      const snapshot = optimizationSnapshot(useConfigurationStore.getState().snapshotPending())
+      const job = harness.pipeline.generate({
+        ...snapshot,
+        config: {
+          ...snapshot.config,
+          strategy: 'generate-once',
+          solvabilityMode: mode,
+          targetTopologyNodes: 4,
+          wallThicknessMeters: 0.5,
+          uniformCorridorWidthMeters: 1,
+        },
+      })
+      completeRequest(harness.workers[0])
+      const outcome = await job
+      expect(outcome, JSON.stringify(outcome)).toMatchObject({ status: 'complete' })
+      if (outcome.status !== 'complete') throw new Error('Expected verified wall pair')
+      expect(outcome.candidate.togglePair).toBeDefined()
     },
   )
 
@@ -317,22 +489,16 @@ describe('production candidate pipeline', () => {
     const snapshot = optimizationSnapshot(useConfigurationStore.getState().snapshotPending())
     const job = harness.pipeline.generate({
       ...snapshot,
+      chambers: snapshot.chambers.map((chamber) => ({ ...chamber, enabled: false })),
       config: {
         ...snapshot.config, strategy: 'generate-once',
-        widthMeters: 160, depthMeters: 80, targetTopologyNodes: 4,
+        widthMeters: 160, depthMeters: 80, targetTopologyNodes: 900,
       },
     })
     const request = harness.workers[0].requests[0]
-    if (!request) throw new Error('Expected generation request')
+    if (!request) throw new Error(`Expected generation request: ${JSON.stringify(await job)}`)
     const result = builtCandidate(request.payload)
     if (!result.geometry) throw new Error('Expected constructed geometry')
-    result.geometry.walls.push(...Array.from({ length: 60 }, (_, index) => ({
-      id: `route-limit-${index}`,
-      kind: 'straight' as const,
-      start: { x: 2 + (index % 30) * 2, y: 2 + Math.floor(index / 30) * 6 },
-      end: { x: 2 + (index % 30) * 2, y: 5 + Math.floor(index / 30) * 6 },
-      thicknessMeters: 1,
-    })))
     harness.workers[0].complete(request, result)
     const outcome = await job
     expect(outcome, outcome.status === 'failed' ? outcome.message : '').toMatchObject({
@@ -343,7 +509,32 @@ describe('production candidate pipeline', () => {
       },
     })
     expect(harness.published).toHaveLength(1)
-  })
+  }, 60_000)
+
+  it('generates a 400-node candidate with both default chambers', async () => {
+    const harness = makeHarness(1)
+    const snapshot = optimizationSnapshot(useConfigurationStore.getState().snapshotPending())
+    const job = harness.pipeline.generate({
+      ...snapshot,
+      config: {
+        ...snapshot.config, strategy: 'generate-once',
+        widthMeters: 160, depthMeters: 80, targetTopologyNodes: 400,
+      },
+    })
+    const request = harness.workers[0].requests[0]
+    if (!request) throw new Error(`Expected generation request: ${JSON.stringify(await job)}`)
+    expect([request.payload.rows, request.payload.columns]).toEqual([8, 50])
+    const allocation = request.payload.allocation
+    if (!allocation) throw new Error('Expected physical allocation')
+    expect(allocation.chambers.map((room) => room.areaMetersSquared)).toEqual([16, 36])
+    expect(allocation.widthMeters / allocation.depthMeters).toBeCloseTo(2)
+    completeRequest(harness.workers[0])
+    const outcome = await job
+    expect(outcome).toMatchObject({
+      status: 'complete',
+      candidate: { metadata: { verificationStatus: 'solvable', fullyVerified: true } },
+    })
+  }, 180_000)
 
   it('calculates structural complexity when required objectives share a location', async () => {
     const harness = makeHarness(1)
@@ -430,24 +621,42 @@ describe('production candidate pipeline', () => {
     const outcome = await job
     expect(outcome).toMatchObject({ status: 'complete' })
     if (outcome.status !== 'complete') throw new Error('Expected generated candidate')
-    const walls = outcome.candidate.geometry.walls
-    expect(walls).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        id: 'perimeter-north',
-        kind: 'straight',
-        start: { x: 0.5, y: 0.5 },
-        end: { x: 39.5, y: 0.5 },
-        thicknessMeters: 1,
-      }),
-      expect.objectContaining({
-        id: 'perimeter-south',
-        kind: 'straight',
-        start: { x: 0.5, y: 39.5 },
-        end: { x: 39.5, y: 39.5 },
-        thicknessMeters: 1,
-      }),
-    ]))
+    const { geometry, topology } = outcome.candidate
+    const northWall = geometry.walls.find((wall) =>
+      wall.kind === 'straight' && wall.start.y === wall.end.y
+      && wall.start.y - wall.thicknessMeters / 2 === 0,
+    )
+    expect(northWall).toBeDefined()
+    if (!northWall) throw new Error('Expected physical north boundary')
+    expect(validatePhysicalCandidate(topology, geometry, 1).status).toBe('valid')
+    expect(validatePhysicalCandidate(topology, {
+      ...geometry,
+      walls: geometry.walls.filter((wall) => wall.id !== northWall.id),
+    }, 1).status).toBe('invalid')
   })
+
+  it('publishes a physically verified 100-node candidate with both default chambers', async () => {
+    const harness = makeHarness(1)
+    const snapshot = useConfigurationStore.getState().snapshotPending()
+    const job = harness.pipeline.generate({
+      ...snapshot,
+      config: { ...DEFAULT_MAZE_CONFIG },
+    })
+    expect(harness.workers[0].requests).toHaveLength(1)
+    completeRequest(harness.workers[0])
+    const outcome = await job
+    expect(outcome, outcome.status === 'failed' ? outcome.message : '').toMatchObject({ status: 'complete' })
+    if (outcome.status !== 'complete') throw new Error('Expected generated candidate')
+    expect(outcome.candidate.topology.nodes.length).toBeGreaterThanOrEqual(100)
+    expect(outcome.candidate.geometry.chambers.map((chamber) => chamber.areaMetersSquared).sort((a, b) => a - b))
+      .toEqual([16, 36])
+    expect(validatePhysicalCandidate(
+      outcome.candidate.topology,
+      outcome.candidate.geometry,
+      snapshot.config.minimumPassageWidthMeters,
+    ).status).toBe('valid')
+    expect(outcome.candidate.metadata.verificationStatus).toBe('solvable')
+  }, 30_000)
 
   it('publishes the submitted snapshot without overwriting newer pending edits', async () => {
     const harness = makeHarness(1)
@@ -519,13 +728,13 @@ describe('production candidate pipeline', () => {
     const job = harness.pipeline.generate(targetSnapshot)
     const request = harness.workers[0].requests[0]
 
-    expect(request.payload).toMatchObject({ rows: 4, columns: 5 })
+    expect(request.payload).toMatchObject({ rows: 3, columns: 6 })
     completeRequest(harness.workers[0])
     const outcome = await job
 
     expect(outcome).toMatchObject({ status: 'complete' })
     if (outcome.status !== 'complete') return
-    expect(outcome.candidate.topology.nodes).toHaveLength(20)
+    expect(outcome.candidate.topology.nodes).toHaveLength(18)
     expect(outcome.candidate.metadata.id).toBe(outcome.candidate.geometry.levelId)
   })
 
@@ -586,7 +795,7 @@ describe('production candidate pipeline', () => {
 
     const outcome = await job
 
-    expect(outcome, outcome.status === 'failed' ? outcome.message : '').toMatchObject({
+    expect(outcome, JSON.stringify(outcome)).toMatchObject({
       status: 'complete',
     })
     if (outcome.status !== 'complete') return
@@ -804,11 +1013,14 @@ describe('production candidate pipeline', () => {
           configuration: progressionConfiguration,
         },
       }
+      const dimensions = deriveTopologyDimensions(configuration)
+      if (dimensions.status !== 'selected') throw new Error('Expected physical allocation')
       const payload: CandidateBuildPayload = {
         configuration,
         candidateIndex: 0,
-        rows: 4,
-        columns: 4,
+        rows: dimensions.rows,
+        columns: dimensions.columns,
+        allocation: dimensions.allocation,
         totalCandidates: 1,
       }
       const candidate = builtCandidate(payload)
@@ -943,6 +1155,26 @@ describe('production candidate pipeline', () => {
       reason: 'resource-exhausted',
     })
     expect(harness.workers.flatMap((worker) => worker.requests)).toHaveLength(0)
+  })
+
+  it('does not publish or report infeasibility when bounded chamber sizing cannot establish a layout', async () => {
+    const harness = makeHarness(1)
+    const snapshot = useConfigurationStore.getState().snapshotPending()
+    const outcome = await harness.pipeline.generate({
+      ...snapshot,
+      config: { ...snapshot.config, widthMeters: 20, depthMeters: 20, targetTopologyNodes: 16 },
+      chambers: snapshot.chambers.map((chamber) =>
+        chamber.id === 'general' ? { ...chamber, areaMetersSquared: 24.1 } : chamber,
+      ),
+    })
+
+    expect(outcome).toMatchObject({
+      status: 'incomplete',
+      reason: 'resource-exhausted',
+      message: expect.stringContaining('bounded physical-allocation search'),
+    })
+    expect(harness.workers.flatMap((worker) => worker.requests)).toHaveLength(0)
+    expect(harness.published).toHaveLength(0)
   })
 
   it('supersedes older jobs and publishes only the newer request', async () => {
@@ -1167,7 +1399,13 @@ describe('production candidate pipeline', () => {
     expect(changedConfiguration.geometry?.levelId).not.toBe(first.geometry?.levelId)
     expect(changedTarget.geometry?.levelId).not.toBe(first.geometry?.levelId)
     expect(first.algorithmVersion).toBe(changedConfiguration.algorithmVersion)
-    expect(first.algorithmVersion).toContain('topology-sizing-v2')
+    expect(first.algorithmVersion).toContain('topology-sizing-v6')
+    expect(first.algorithmVersion).toContain('structural-complexity-v2')
+    expect(first.geometry?.levelId).not.toBe(deriveCandidateId(
+      configuration,
+      0,
+      first.algorithmVersion.replace('structural-complexity-v2', 'structural-complexity-v1'),
+    ))
     expect(first.geometry?.levelId).not.toBe(deriveCandidateId(
       configuration,
       0,
@@ -1180,7 +1418,7 @@ describe('production candidate pipeline', () => {
     const result = builtCandidate({
       configuration: {
         ...snapshot,
-        chambers: ['final-a', 'final-b'].map((id) => ({
+        chambers: ['final-a', 'final-b', 'final-c', 'final-d', 'final-e'].map((id) => ({
           id,
           type: 'final-goal' as const,
           enabled: true,
@@ -1198,6 +1436,77 @@ describe('production candidate pipeline', () => {
     expect(result.geometry).toBeNull()
     expect(result.issues).toEqual([
       'Enabled chambers cannot be assigned to distinct topology cells.',
+    ])
+  })
+
+  it('deterministically assigns chambers to distinct cells when preferred cells collide', () => {
+    const snapshot = useConfigurationStore.getState().snapshotPending()
+    const payload: CandidateBuildPayload = {
+      configuration: {
+        ...snapshot,
+        chambers: ['final-a', 'final-b'].map((id) => ({
+          id,
+          type: 'final-goal' as const,
+          enabled: true,
+          areaMetersSquared: 16,
+          minimumAreaMetersSquared: 16,
+          maximumAreaMetersSquared: 64,
+        })),
+      },
+      candidateIndex: 0,
+      rows: 2,
+      columns: 2,
+      totalCandidates: 1,
+    }
+
+    const first = builtCandidate(payload)
+    const repeated = builtCandidate(payload)
+    expect(first.issues).toEqual([])
+    expect(first.geometry?.chambers.map((chamber) => chamber.id)).toEqual(['final-a', 'final-b'])
+    expect(first.geometry?.chambers[0].points).not.toEqual(first.geometry?.chambers[1].points)
+    expect(first.geometry?.chambers).toEqual(repeated.geometry?.chambers)
+  })
+
+  it('rejects duplicate topology node identities rather than looping during chamber assignment', () => {
+    const snapshot = useConfigurationStore.getState().snapshotPending()
+    const node = {
+      id: 'node-0-0',
+      row: 0,
+      column: 0,
+      kind: 'corridor' as const,
+      region: 'branching' as const,
+    }
+
+    expect(assignChambersToTopology(snapshot, {
+      mode: 'maze',
+      seed: 'duplicate-identities',
+      nodes: [node, { ...node }],
+      edges: [],
+    })).toBeNull()
+  })
+
+  it('reserves different preferred nodes for general, subgoal, and final-goal chambers', () => {
+    const snapshot = useConfigurationStore.getState().snapshotPending()
+    const topology = {
+      mode: 'maze' as const,
+      seed: 'chamber-kinds',
+      nodes: [0, 1, 2, 3].map((column) => ({
+        id: `node-0-${column}`,
+        row: 0,
+        column,
+        kind: 'corridor' as const,
+        region: 'branching' as const,
+      })),
+      edges: [],
+    }
+
+    expect(assignChambersToTopology({
+      ...snapshot,
+      chambers: snapshot.chambers.map((chamber) => ({ ...chamber, enabled: true })),
+    }, topology)?.map(({ config, nodeId }) => [config.type, nodeId])).toEqual([
+      ['general', 'node-0-0'],
+      ['subgoal', 'node-0-2'],
+      ['final-goal', 'node-0-3'],
     ])
   })
 })
