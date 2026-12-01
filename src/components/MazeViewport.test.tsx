@@ -383,7 +383,9 @@ describe("read-only maze viewport", () => {
       .querySelector("line")!;
     expect(svg.contains(scale)).toBe(false);
     expect(line).toBeInTheDocument();
-    expect(screen.getByLabelText("Scale indicator")).toHaveTextContent("0.01 m");
+    expect(screen.getByLabelText("Scale indicator")).toHaveTextContent(
+      "0.01 m",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Fit" }));
     expect(svg).toHaveAttribute("viewBox", "0 0 1 1");
   });

@@ -24,6 +24,10 @@ The application SHALL reconstruct navigable regions and connections independentl
 - **WHEN** straight or circular geometry is analyzed
 - **THEN** both forms SHALL use consistent minimum-clearance predicates and numerical tolerances
 
+#### Scenario: Polar and Cartesian transitions are reconstructed
+- **WHEN** mixed geometry joins polar and Cartesian regions
+- **THEN** physical navigation SHALL independently reconstruct the transition from authoritative walls and reject gaps, overlaps, shortcuts, or insufficient clearance
+
 ### Requirement: Door portals are physical and logical entities
 A door SHALL have explicit physical opening, clearance, connected regions, and logical accessibility conditions.
 

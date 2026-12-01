@@ -84,6 +84,7 @@ The viewport SHALL support grid visibility, scale indicators, and dimension anno
 #### Scenario: Grid density adapts to zoom
 - **WHEN** zoom changes the grid density
 - **THEN** the viewport SHALL adapt minor-line visibility without moving or rescaling the physical grid alignment
+- **AND** this adaptive suppression SHALL apply only to the interactive viewport, never to exported grid detail
 
 #### Scenario: Scale and dimensions remain outside the maze
 - **WHEN** scale or dimension annotations are enabled

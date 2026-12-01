@@ -1032,7 +1032,15 @@ Angular widths, radial widths and curved-wall thickness must be evaluated in phy
 
 The existing signed arc convention must remain consistent across construction, validation and rendering.
 
-This document does not approve implementation of additional circular or mixed geometry functionality during the orthogonal remediation.
+### V1 circular and mixed construction
+
+Circular geometry uses a concentric polar ring-sector topology with true circular arcs, radial walls, angular wraparound, and a circular physical perimeter. Its diameter is bounded by the smaller configured design dimension; rendered dimensions report the actual occupied diameter. Entrance and exit preferences resolve to cardinal angular sectors and relative positions within those sectors, with independent deterministic randomization and distinct openings.
+
+Mixed geometry combines connected polar and Cartesian regions inside a rectangular perimeter; one polar region is sufficient for V1. Transitions must be physically constructed and validated rather than rendered as a coordinate transform.
+
+Configured rectangular chambers retain their exact usable areas and minimum clearances. A candidate that cannot preserve a chamber, endpoint, increment, clearance, or transition constraint must be explicitly rejected; generation must not omit or reinterpret configuration.
+
+Validate the narrowest angular-sector cross-section, radial clearance, construction increments, wall intersections, and polar/Cartesian transitions from authoritative wall surfaces. Independent navigation, progression, difficulty, determinism, identity, and export contracts apply unchanged.
 
 Avoid premature generalized geometry abstractions that are not justified by current requirements.
 

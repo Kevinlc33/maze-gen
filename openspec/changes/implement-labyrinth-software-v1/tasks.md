@@ -73,6 +73,7 @@
 
 - [x] 8.1 Implement versioned project JSON with progression-schema validation, stable anchor/dependency round-trips, legacy-version compatibility, migration rejection, and geometry revalidation; verify supported, legacy, malformed, and unsupported-progression-version tests pass.
 - [x] 8.2 Implement configurable-resolution PNG export and SVG export from the shared scene model; verify physical proportions and optional overlays in integration tests.
+  - Historical completion is preserved. Later live acceptance identified export-fidelity gaps not covered by this task's completion record; F-43 tracks their Section 10 remediation.
 - [x] 8.3 Implement compact versioned URL-fragment payload encoding including progression schema, stable anchor identities, and selected-candidate metadata; verify share round-trip tests preserve configuration and candidate identity.
 - [x] 8.4 Implement payload length limits, schema validation, numerical bounds, generator compatibility checks, and reconstruction progress; verify malformed, oversized, and unsupported payload tests pass.
 - [x] 8.5 Implement Copy Share Link and Copy Share Text feedback; verify both controls include accurate, completed-design-only information.
@@ -92,7 +93,9 @@
 - [ ] 10.4 Run unit, property, integration, lint, build, and end-to-end verification; verify no known critical correctness defects remain and production builds succeed.
 - [ ] 10.5 Complete V1 PRD review against implementation, update compatibility and deployment documentation, and verify every requirement has a passing test or explicit documented limitation.
 - [ ] 10.6 Add independent reference mazes and sharing reconstruction tests across compatible and unsupported generator versions; verify identical geometry and explicit incompatibility behavior.
+  - F-42 — Share URLs currently serialize the entire rendered candidate under the 12000-character encoded limit. Replace this with compact seeded reconstruction during Section 10, preserving selected-candidate identity and explicit generator-version compatibility. Full project JSON may retain authoritative geometry.
 - [ ] 10.7 Add the complete unit, property, adversarial, independent-reference, sharing, integration, and end-to-end test matrix; verify every PRD test category has executable coverage or an explicit V1 limitation.
+- [ ] 10.8 F-43 — Replace viewport-SVG cloning with a self-contained export scene built from authoritative rendered geometry, the entire maze with padding, and selected overlays. Preserve all construction-increment grid lines (or one display-unit interval without increments), full SVG vector detail, physical proportions, scale, dimensions, markers, and curved geometry. Default to an opaque white background, high-contrast walls, distinguishable major/minor grid lines, and embedded styles. Support configurable PNG output at a default 50 px/m equivalent with explicit canvas resource limits and actionable failures. Add decoded-PNG and SVG regressions for resolution, background/colors, grid spacing, zoom/pan independence, overlays, and export fidelity. F-42 and F-43 remain deferred until Section 10; task 8.2 remains a historical completion record and does not complete this remediation.
 
 ## 11. Orthogonal Geometry Remediation (Architecture Section 25)
 

@@ -3,7 +3,11 @@ import type { MazeGeometry, StraightWall } from "../core/geometry/models";
 import { buildSvgScene } from "../core/geometry/svgScene";
 import type { CompletionRouteResult } from "../core/verification/verifiedCompletionRoute";
 import type { UnitSystem } from "../core/domain/types";
-import { METERS_PER_UNIT, metersToLength, unitLabel } from "../core/geometry/units";
+import {
+  METERS_PER_UNIT,
+  metersToLength,
+  unitLabel,
+} from "../core/geometry/units";
 
 interface MazeViewportProps {
   geometry: MazeGeometry;
@@ -598,12 +602,16 @@ export function MazeViewport({
         )}
       </svg>
       {scale && (
-        <div className="viewport-scale" role="group" aria-label="Scale indicator">
+        <div
+          className="viewport-scale"
+          role="group"
+          aria-label="Scale indicator"
+        >
           <svg viewBox="0 0 180 24" aria-hidden="true">
             <line
               x1="10"
               y1="14"
-              x2={10 + Math.min(160, scaleLengthMeters / width * 160)}
+              x2={10 + Math.min(160, (scaleLengthMeters / width) * 160)}
               y2="14"
               stroke="#171a21"
               strokeWidth="2"

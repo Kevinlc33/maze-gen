@@ -42,9 +42,7 @@ function decodeBase64Url(value: string): string {
   const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
   const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
   const binary = atob(padded);
-  const bytes = Uint8Array.from(binary, (character) =>
-    character.charCodeAt(0),
-  );
+  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
@@ -79,7 +77,8 @@ export function parseProjectJson(text: string): DecodedPersistenceResult {
   } catch {
     throw new Error("The project file is not valid JSON.");
   }
-  if (!isRecord(value)) throw new Error("The project file has an invalid shape.");
+  if (!isRecord(value))
+    throw new Error("The project file has an invalid shape.");
   if (value.schemaVersion !== PROJECT_SCHEMA_VERSION) {
     throw new Error(
       `Unsupported project schema version: ${String(value.schemaVersion)}.`,
@@ -108,9 +107,7 @@ function validatePersistenceSnapshot(snapshot: ConfigurationSnapshot): void {
   }
   const issues = [
     ...validateMazeConfig(snapshot.config),
-    ...validateChambers(
-      snapshot.chambers.map((chamber) => ({ ...chamber })),
-    ),
+    ...validateChambers(snapshot.chambers.map((chamber) => ({ ...chamber }))),
   ];
   if (
     snapshot.progressionInput.status === "configured" &&
@@ -162,7 +159,9 @@ function validatePersistenceCandidate(candidate: RenderedCandidate): void {
     candidate.metadata.algorithmVersion !==
     CANDIDATE_GENERATOR_ALGORITHM_VERSION
   ) {
-    throw new Error("The project candidate uses incompatible algorithm versions.");
+    throw new Error(
+      "The project candidate uses incompatible algorithm versions.",
+    );
   }
 }
 
@@ -199,7 +198,8 @@ export function decodeSharePayload(encoded: string): DecodedPersistenceResult {
   } catch {
     throw new Error("The share payload is not valid JSON.");
   }
-  if (!isRecord(value)) throw new Error("The share payload has an invalid shape.");
+  if (!isRecord(value))
+    throw new Error("The share payload has an invalid shape.");
   if (value.schemaVersion !== SHARE_SCHEMA_VERSION) {
     throw new Error(
       `Unsupported share schema version: ${String(value.schemaVersion)}.`,

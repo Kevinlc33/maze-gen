@@ -20,6 +20,10 @@ The application SHALL export rendered designs as SVG and SHALL preserve physical
 - **WHEN** the user enables optional grid, dimensions, objectives, doors, or candidate overlays
 - **THEN** the export SHALL include the selected presentation without altering the stored geometry
 
+#### Scenario: Curved geometry is exported
+- **WHEN** circular or mixed geometry is exported
+- **THEN** SVG output SHALL preserve the authoritative signed arc sweeps, wall thicknesses, and actual physical dimensions without substituting a transformed orthogonal drawing
+
 ### Requirement: Versioned project JSON
 The application SHALL save and load a versioned native project containing parameters, walls, solid regions, chambers, metadata, and algorithm versions.
 
@@ -176,6 +180,7 @@ Version 1 SHALL not require server-side link shortening, hosted maze storage, ac
 - **THEN** documentation SHALL state whether reconstruction is supported and SHALL fail explicitly otherwise
 
 ### Requirement: Persistence and sharing feedback reflects completed operations
+
 Save, Load, and Share controls SHALL remain unavailable or clearly identify their unavailable state until their operations are implemented, and SHALL report success only after the requested operation succeeds.
 
 #### Scenario: Placeholder operation is selected
@@ -189,3 +194,40 @@ Save, Load, and Share controls SHALL remain unavailable or clearly identify thei
 #### Scenario: Implemented operation succeeds
 - **WHEN** an implemented file or clipboard operation completes successfully
 - **THEN** the interface SHALL report success only after that completion
+
+### Requirement: Export scenes are independent of viewport state
+
+PNG and SVG exports SHALL be composed as self-contained scenes from authoritative rendered geometry and selected overlays, independently of the interactive viewport's zoom, pan, screen dimensions, or adaptive presentation state.
+
+#### Scenario: An export scene is composed
+- **WHEN** PNG or SVG export is requested
+- **THEN** the export SHALL include the entire maze within appropriately padded bounds and SHALL include only the selected overlays
+- **AND** it SHALL NOT clone or inherit viewport transforms, clipping, screen dimensions, or adaptive grid suppression
+
+### Requirement: Export grid and presentation fidelity
+
+Exported grid lines SHALL preserve every configured construction-increment interval, or one display-unit interval when construction increments are disabled. Exports SHALL retain distinguishable major and minor grid lines, use a high-contrast wall presentation, default to an opaque white background, and embed all required presentation styles.
+
+#### Scenario: An export grid is rendered
+- **WHEN** a selected grid overlay is included in an export
+- **THEN** every required minor interval SHALL be present regardless of viewport zoom or screen size, and major lines SHALL remain distinguishable from minor lines
+
+#### Scenario: An export is opened independently
+- **WHEN** an exported SVG is opened outside the application
+- **THEN** its opaque white background, wall contrast, grid styling, and selected overlays SHALL render without external stylesheets or viewport state
+
+### Requirement: Export resolution and resource limits
+
+PNG export SHALL support configurable resolution, defaulting to an equivalent of 50 pixels per physical meter, and SHALL enforce explicit canvas resource limits. Exports SHALL preserve physical proportions, scale, dimensions, markers, and authoritative curved geometry. SVG export SHALL retain full vector detail.
+
+#### Scenario: PNG resolution is selected
+- **WHEN** a PNG is exported without changing the resolution setting
+- **THEN** its maze drawing scale SHALL default to 50 pixels per physical meter, excluding export padding, and configurable resolutions SHALL preserve physical proportions
+
+#### Scenario: PNG canvas exceeds a resource limit
+- **WHEN** the requested PNG dimensions exceed an explicit canvas resource limit
+- **THEN** export SHALL fail with an actionable resource-limit result rather than silently reducing resolution, suppressing detail, or claiming success
+
+#### Scenario: Export fidelity is verified
+- **WHEN** decoded PNG and exported SVG regression tests inspect an export
+- **THEN** they SHALL verify resolution, opaque background and colors, grid interval spacing, independence from viewport zoom and pan, selected overlays, physical proportions, dimensions, markers, and curved geometry fidelity

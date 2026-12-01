@@ -1627,7 +1627,7 @@ export function reconstructPhysicalNavigation(
       issues.push({
         code: "invalid-wall",
         message:
-          "Physical navigation currently requires orthogonal straight wall footprints.",
+          "Physical navigation requires a geometry-specific curved reconstruction.",
         entityId: wall.id,
       });
       continue;

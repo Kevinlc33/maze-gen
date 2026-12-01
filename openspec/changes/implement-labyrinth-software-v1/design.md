@@ -37,6 +37,8 @@ For circular walls, the x-axis points right and the y-axis points down. Angle ze
 
 Rationale: rendering, clearance, JSON, and sharing need one representation with deterministic predicates. Alternative unit-specific geometry would duplicate conversion and precision behavior.
 
+Circular generation uses concentric polar ring-sector cells with angular wraparound, radial interfaces, true circular arcs, and a circular perimeter whose diameter is bounded by the smaller configured dimension. Mixed generation joins a polar region to a Cartesian region within a rectangular perimeter. Both modes retain the ordinary topology-to-physical-validation-to-progression pipeline; they do not warp orthogonal geometry for display. Endpoint preferences map to cardinal angular sectors for circular perimeters. Rectangular chambers retain their exact configured usable areas or the candidate is explicitly rejected when the physical layout cannot accommodate them.
+
 ### 3. Independent navigation reconstruction
 
 The topology generator produces intended graph relationships, while a separate navigation builder reconstructs traversable regions from wall footprints and door portals. Candidate eligibility requires agreement between intended connections and reconstructed physical connectivity, plus detection of unintended shortcuts.
@@ -137,11 +139,13 @@ Save, Load, and Share controls remain disabled or clearly labeled unavailable un
 
 Rationale: a success-shaped placeholder misrepresents persisted or copied data and can cause users to rely on an operation that did not occur.
 
-### 11. Shared SVG representation
+### 11. Authoritative geometry and independent export scenes
 
-Build an authoritative geometry-to-SVG scene model, render it in the viewport, and serialize the same scene for SVG export. PNG export rasterizes that representation with the selected resolution and overlays.
+Build an authoritative geometry-to-SVG scene model from rendered geometry. The interactive viewport composes that scene for its available screen dimensions and may apply viewport-specific zoom, pan, and adaptive grid density. Export composition SHALL instead build a self-contained scene directly from authoritative rendered geometry and selected overlays, calculate bounds around the entire maze with appropriate padding, and remain independent of viewport transforms, clipping, screen size, and adaptive presentation state.
 
-Rationale: one representation prevents SVG and PNG export from drifting. Alternative independent canvas and SVG renderers would duplicate geometry and annotation logic.
+Exported SVG SHALL retain full vector detail and embed its presentation styles. PNG SHALL rasterize the export scene at a configurable resolution defaulting to 50 pixels per physical meter, excluding padding. Both formats preserve physical proportions, scale, dimensions, markers, curved geometry, selected overlays, and every construction-increment grid interval (or one display-unit interval when increments are disabled). Export presentation defaults to an opaque white background, high-contrast walls, and distinguishable major and minor grid lines. Explicit canvas resource limits produce actionable failures rather than silently reducing resolution or omitting detail.
+
+Rationale: sharing authoritative geometry prevents renderers from drifting, while separate scene composition prevents interactive viewport state from degrading export fidelity. Alternative cloning of the viewport SVG couples output to screen size, zoom, pan, and adaptive grid suppression.
 
 ### 12. Versioned persistence and sharing
 

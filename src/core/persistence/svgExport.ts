@@ -32,7 +32,8 @@ export async function exportPngFile(
     const image = await new Promise<HTMLImageElement>((resolve, reject) => {
       const element = new Image();
       element.onload = () => resolve(element);
-      element.onerror = () => reject(new Error("Unable to render the SVG export."));
+      element.onerror = () =>
+        reject(new Error("Unable to render the SVG export."));
       element.src = url;
     });
     const viewBox = svg.viewBox.baseVal;

@@ -78,8 +78,7 @@ describe("project JSON and share payload persistence", () => {
       parseProjectJson(
         JSON.stringify({
           schemaVersion: 999,
-          generatorAlgorithmVersion:
-            CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+          generatorAlgorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
           snapshot,
           candidate,
         }),

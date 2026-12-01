@@ -172,6 +172,10 @@ The sidebar SHALL support grid, dimensions, scale, objective and chamber markers
 - **WHEN** a display-only parameter changes
 - **THEN** the pending and rendered geometry SHALL remain unchanged
 
+#### Scenario: PNG export resolution is configured
+- **WHEN** the user selects a PNG export resolution
+- **THEN** the export setting SHALL default to 50 pixels per physical meter, SHALL remain configurable within explicit canvas resource limits, and SHALL NOT alter maze geometry
+
 ### Requirement: Typed progression configuration
 Pending configuration SHALL support a versioned `ProgressionConfigurationV1` with mode, named anchors, objectives, portals, and exit dependencies.
 

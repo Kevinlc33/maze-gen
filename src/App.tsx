@@ -216,8 +216,7 @@ function App() {
           ...chamber,
         })),
         difficultyWeights: { ...reconstructed.snapshot.difficultyWeights },
-        wallPlacementPreference:
-          reconstructed.snapshot.wallPlacementPreference,
+        wallPlacementPreference: reconstructed.snapshot.wallPlacementPreference,
         progressionInput: reconstructed.snapshot.progressionInput,
       });
       useApplicationStore
@@ -250,9 +249,7 @@ function App() {
       useApplicationStore.getState().reportSuccess("SVG export completed.");
     } catch (error) {
       reportFailure(
-        error instanceof Error
-          ? error.message
-          : "Unable to export the SVG.",
+        error instanceof Error ? error.message : "Unable to export the SVG.",
       );
     }
   };
@@ -274,9 +271,7 @@ function App() {
       useApplicationStore.getState().reportSuccess("PNG export completed.");
     } catch (error) {
       reportFailure(
-        error instanceof Error
-          ? error.message
-          : "Unable to export the PNG.",
+        error instanceof Error ? error.message : "Unable to export the PNG.",
       );
     }
   };
@@ -297,9 +292,7 @@ function App() {
         .reportSuccess("Project saved successfully.");
     } catch (error) {
       reportFailure(
-        error instanceof Error
-          ? error.message
-          : "Unable to save the project.",
+        error instanceof Error ? error.message : "Unable to save the project.",
       );
     }
   };
@@ -318,9 +311,7 @@ function App() {
         wallPlacementPreference: decoded.snapshot.wallPlacementPreference,
         progressionInput: decoded.snapshot.progressionInput,
       });
-      useApplicationStore
-        .getState()
-        .completeGeneration(decoded.candidate);
+      useApplicationStore.getState().completeGeneration(decoded.candidate);
       useApplicationStore
         .getState()
         .reportSuccess("Project loaded successfully.");
@@ -345,9 +336,7 @@ function App() {
         window.location.href,
       );
       await navigator.clipboard.writeText(url);
-      useApplicationStore
-        .getState()
-        .reportSuccess("Share link copied.");
+      useApplicationStore.getState().reportSuccess("Share link copied.");
     } catch (error) {
       reportFailure(
         error instanceof Error
@@ -371,9 +360,7 @@ function App() {
       await navigator.clipboard.writeText(
         createShareText(renderedCandidate, renderedSnapshot, url),
       );
-      useApplicationStore
-        .getState()
-        .reportSuccess("Share text copied.");
+      useApplicationStore.getState().reportSuccess("Share text copied.");
     } catch (error) {
       reportFailure(
         error instanceof Error
@@ -443,10 +430,7 @@ function App() {
           >
             Save Project
           </button>
-          <button
-            type="button"
-            onClick={() => loadInputRef.current?.click()}
-          >
+          <button type="button" onClick={() => loadInputRef.current?.click()}>
             Load Project
           </button>
           <input

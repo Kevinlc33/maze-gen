@@ -139,6 +139,23 @@ The generator SHALL support orthogonal, circular-arc, and mixed geometry.
 - **WHEN** circular geometry is generated
 - **THEN** arc defining dimensions and endpoints SHALL satisfy the construction increment and physical clearance rules
 
+#### Scenario: Circular geometry uses a polar grid
+- **WHEN** circular geometry is generated
+- **THEN** its topology SHALL use concentric ring-sector cells, radial interfaces, angular wraparound, true circular arcs, and a circular perimeter whose diameter does not exceed the smaller configured dimension
+- **AND** reported physical dimensions SHALL describe the actual occupied diameter
+
+#### Scenario: Mixed geometry joins polar and Cartesian regions
+- **WHEN** mixed geometry is generated
+- **THEN** at least one polar region SHALL be physically connected to a Cartesian region inside the configured rectangular perimeter, with the transition validated as physical geometry
+
+#### Scenario: Curved allocation cannot preserve configuration
+- **WHEN** a circular or mixed candidate cannot preserve configured rectangular chambers, endpoint preferences, construction increments, or minimum clearance
+- **THEN** generation SHALL reject the candidate explicitly without dropping or reinterpreting those constraints
+
+#### Scenario: Circular endpoints resolve to angular sectors
+- **WHEN** circular geometry uses cardinal perimeter preferences
+- **THEN** each preference SHALL resolve deterministically to its cardinal angular sector and relative position, including independent random choices and distinct non-overlapping openings
+
 ### Requirement: Design area and perimeter walls
 The maximum rectangular design area SHALL constrain physical geometry and SHALL NOT act as an invisible physical wall. Generated orthogonal mazes SHALL have explicit perimeter walls inside the bounds and intentional entrance and exit openings.
 
