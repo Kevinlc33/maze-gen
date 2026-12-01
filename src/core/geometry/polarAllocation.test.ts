@@ -20,12 +20,15 @@ describe("allocatePolarGrid", () => {
     expect(result.occupiedDiameterMeters).toBeLessThanOrEqual(40);
     expect(result.layout.radialBoundariesMeters[0]).toBe(0);
     const radialWalls = result.layout.radialBoundariesMeters.slice(1);
+    const radialPitch =
+      (radialWalls[1] ?? radialWalls[0] ?? 0) - (radialWalls[0] ?? 0);
     expect(
       radialWalls
         .slice(1)
         .every(
           (radius, index) =>
-            radius - (radialWalls[index] ?? radius) - 1 >= 1,
+            Math.abs(radius - (radialWalls[index] ?? radius) - radialPitch) <
+            1e-9,
         ),
     ).toBe(true);
     expect(
@@ -34,14 +37,24 @@ describe("allocatePolarGrid", () => {
       ],
     ).toBeCloseTo(
       (result.layout.radialBoundariesMeters[1] ?? 0) +
-        (radialWalls.length - 1) * 2,
+        (radialWalls.length - 1) * radialPitch,
     );
-    expect(result.layout.angularBoundariesRadians).toHaveLength(
-      result.layout.gridNodeIds[0]!.length + 1,
+    expect(result.layout.gridNodeIds[0]).toEqual(["polar-hub"]);
+    expect(result.layout.ringSectorCounts?.length).toBe(
+      result.layout.gridNodeIds.length - 1,
     );
-    expect(
-      result.layout.gridNodeIds[0]!.every((nodeId) => nodeId === "polar-hub"),
-    ).toBe(true);
+    result.layout.ringSectorCounts?.forEach((sectors, ring) => {
+      const interfaceRadius =
+        result.layout.radialBoundariesMeters[ring + 1] ?? 0;
+      expect(
+        2 * interfaceRadius * Math.sin(Math.PI / sectors) - 1,
+      ).toBeGreaterThanOrEqual(1);
+    });
+    result.layout.ringAngularBoundariesRadians?.forEach((boundaries, ring) => {
+      expect(result.layout.gridNodeIds[ring + 1]?.length).toBe(
+        boundaries.length - 1,
+      );
+    });
   });
 
   it("rejects dimensions that cannot satisfy increment-aligned wall inputs", () => {

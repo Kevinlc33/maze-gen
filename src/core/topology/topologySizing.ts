@@ -56,7 +56,10 @@ function polarDimensionsResult(
     return { status: result.status, message: result.message };
   }
   const rows = result.layout.gridNodeIds.length;
-  const columns = result.layout.gridNodeIds[0]?.length ?? 0;
+  const columns = result.layout.gridNodeIds.reduce(
+    (maximum, row) => Math.max(maximum, row.length),
+    0,
+  );
   return {
     status: "selected",
     rows,

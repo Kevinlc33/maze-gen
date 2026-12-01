@@ -142,18 +142,30 @@ The generator SHALL support orthogonal, circular-arc, and mixed geometry.
 
 #### Scenario: Circular geometry uses a polar grid
 - **WHEN** circular geometry is generated
-- **THEN** its topology SHALL use concentric ring-sector cells, radial interfaces, angular wraparound, true circular arcs, and a circular perimeter whose diameter does not exceed the smaller configured dimension
-- **AND** reported physical dimensions SHALL describe the actual occupied diameter
+- **THEN** its topology SHALL use radius-dependent ring-sector counts, a compact hub, meaningful interior subdivision, radial interfaces, angular wraparound, true circular arcs, and a circular perimeter whose diameter does not exceed the configured diameter
+- **AND** independently reconstructed inter-ring adjacency SHALL reflect actual physical surfaces even where sector boundaries differ
+- **AND** reported occupied diameter and physical corridor-width range SHALL be measured from authoritative geometry, not requested bounds
 
 #### Scenario: Mixed geometry joins polar and Cartesian regions
 - **WHEN** mixed geometry is generated
 - **THEN** one polar region SHALL be physically connected to one Cartesian region inside the configured rectangular perimeter by exactly one clearance-valid transition passage in the unmodified topology
 - **AND** both regions SHALL use globally unique identities in the unified topology
 - **AND** additional regions and transition passages SHALL be deferred beyond V1
+- **AND** both regions SHALL consist of constructed physical geometry; transition metadata or a coordinate transform alone SHALL NOT satisfy this requirement
+
+#### Scenario: Parent and child sectors meet at ring interfaces
+- **WHEN** adjacent polar rings use different sector counts
+- **THEN** the child sectors SHALL be deterministic subdivisions of their parent sector intervals with no gaps, overlaps, or unmatched wall endpoints
+- **AND** each interface opening SHALL satisfy minimum clearance measured from constructed wall surfaces
 
 #### Scenario: Curved allocation cannot preserve configuration
 - **WHEN** a circular or mixed candidate cannot preserve configured rectangular chambers, endpoint preferences, construction increments, or minimum clearance
 - **THEN** generation SHALL reject the candidate explicitly without dropping or reinterpreting those constraints
+
+#### Scenario: A configured chamber is allocated in curved or mixed geometry
+- **WHEN** one or more chambers are enabled in circular or mixed geometry
+- **THEN** each SHALL be reserved before topology generation as a rectangular physical room with exact usable area, valid construction increments, nonoverlapping reservation, and explicitly connected access
+- **AND** its usable area and access SHALL be independently checked from physical surfaces
 
 #### Scenario: Circular endpoints resolve to angular sectors
 - **WHEN** circular geometry uses cardinal perimeter preferences

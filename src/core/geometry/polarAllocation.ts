@@ -127,7 +127,21 @@ export function allocatePolarGrid(
     availableRadius,
     constructionIncrementMeters,
   );
-  const radialPitch = minimumPassageWidthMeters + wallThicknessMeters;
+  const baseRadialPitch = minimumPassageWidthMeters + wallThicknessMeters;
+  const minimumHubRadius = constructionIncrementMeters ?? baseRadialPitch;
+  const minimumRingCenterRadius = minimumHubRadius + baseRadialPitch / 2;
+  const curvatureAllowance =
+    2 *
+    (Math.hypot(minimumRingCenterRadius, wallThicknessMeters / 2) -
+      minimumRingCenterRadius);
+  const unquantizedRadialPitch = baseRadialPitch + curvatureAllowance;
+  const radialPitch =
+    constructionIncrementMeters === null
+      ? unquantizedRadialPitch
+      : Math.ceil(
+          (unquantizedRadialPitch - EPSILON) / constructionIncrementMeters,
+        ) * constructionIncrementMeters;
+  const minimumChord = minimumPassageWidthMeters + wallThicknessMeters;
   if (!Number.isFinite(outerRadius) || outerRadius <= radialPitch) {
     return {
       status: "infeasible",
@@ -140,10 +154,10 @@ export function allocatePolarGrid(
     | {
         hubRadius: number;
         outerRadius: number;
-        sectors: number;
         ringCount: number;
         nodeCount: number;
         angularClearance: number;
+        ringSectorCounts: number[];
       }
     | undefined;
   const smallestHubRadius = constructionIncrementMeters ?? radialPitch;
@@ -159,46 +173,106 @@ export function allocatePolarGrid(
     );
     if (ringCount < 1) continue;
     const occupiedOuterRadius = hubRadius + ringCount * radialPitch;
-    const firstRingInnerSurfaceRadius = hubRadius + wallThicknessMeters / 2;
-    const minimumChord = minimumPassageWidthMeters + wallThicknessMeters;
-    if (minimumChord >= 2 * firstRingInnerSurfaceRadius) continue;
-    const maximumSectors = Math.min(
-      MAX_POLAR_SECTORS,
-      Math.floor(
-        Math.PI / Math.asin(minimumChord / (2 * firstRingInnerSurfaceRadius)),
-      ),
-    );
-    const sectors = Math.max(
-      3,
-      Math.ceil((targetTopologyNodes - 1) / ringCount),
-    );
-    if (sectors > maximumSectors) continue;
-    const angularClearance =
-      2 * firstRingInnerSurfaceRadius * Math.sin(Math.PI / sectors) -
-      wallThicknessMeters;
-    if (angularClearance + EPSILON < minimumPassageWidthMeters) continue;
-    const nodeCount = 1 + ringCount * sectors;
+    const ringSectorCounts: number[] = [];
+    let minimumAngularClearance = Number.POSITIVE_INFINITY;
+    let nodeCount = 1;
+    let angularLayoutValid = true;
+    for (let ringIndex = 0; ringIndex < ringCount; ringIndex += 1) {
+      const innerRadius = hubRadius + ringIndex * radialPitch;
+      const outerRingRadius =
+        hubRadius + (ringIndex + 1) * radialPitch - wallThicknessMeters / 2;
+      const midRadius = (innerRadius + outerRingRadius) / 2;
+      if (minimumChord >= 2 * innerRadius) {
+        angularLayoutValid = false;
+        break;
+      }
+      const maximumSectors = Math.min(
+        MAX_POLAR_SECTORS,
+        Math.floor(Math.PI / Math.asin(minimumChord / (2 * innerRadius))),
+      );
+      const parentSectors = ringSectorCounts[ringIndex - 1] ?? 1;
+      const idealSectors = Math.max(
+        3,
+        Math.ceil((2 * Math.PI * midRadius) / minimumChord),
+      );
+      let sectors = Math.ceil(idealSectors / parentSectors) * parentSectors;
+      if (sectors > maximumSectors) {
+        sectors = Math.floor(maximumSectors / parentSectors) * parentSectors;
+      }
+      const clearanceAtInnerSurface = (count: number) =>
+        2 * innerRadius * Math.sin(Math.PI / count) - wallThicknessMeters;
+      while (
+        sectors <= maximumSectors &&
+        clearanceAtInnerSurface(sectors) + EPSILON < minimumPassageWidthMeters
+      ) {
+        sectors += parentSectors;
+      }
+      if (
+        sectors > maximumSectors ||
+        clearanceAtInnerSurface(sectors) + EPSILON < minimumPassageWidthMeters
+      ) {
+        angularLayoutValid = false;
+        break;
+      }
+      ringSectorCounts.push(sectors);
+      minimumAngularClearance = Math.min(
+        minimumAngularClearance,
+        clearanceAtInnerSurface(sectors),
+      );
+      nodeCount += sectors;
+    }
+    if (!angularLayoutValid) continue;
+    if (nodeCount < targetTopologyNodes) {
+      const outerRingIndex = ringSectorCounts.length - 1;
+      const outerSectors = ringSectorCounts[outerRingIndex];
+      if (outerRingIndex < 0 || outerSectors === undefined) continue;
+      const innerRadius = hubRadius + outerRingIndex * radialPitch;
+      const parentSectors = ringSectorCounts[outerRingIndex - 1] ?? 1;
+      const maxOuterSectors = Math.min(
+        MAX_POLAR_SECTORS,
+        Math.floor(Math.PI / Math.asin(minimumChord / (2 * innerRadius))),
+      );
+      let expanded = outerSectors;
+      while (
+        nodeCount < targetTopologyNodes &&
+        expanded + parentSectors <= maxOuterSectors
+      ) {
+        expanded += parentSectors;
+        nodeCount += parentSectors;
+      }
+      ringSectorCounts[outerRingIndex] = expanded;
+      if (nodeCount < targetTopologyNodes) continue;
+      minimumAngularClearance = Number.POSITIVE_INFINITY;
+      for (
+        let ringIndex = 0;
+        ringIndex < ringSectorCounts.length;
+        ringIndex += 1
+      ) {
+        const sectors = ringSectorCounts[ringIndex];
+        if (sectors === undefined) continue;
+        const innerRadius = hubRadius + ringIndex * radialPitch;
+        minimumAngularClearance = Math.min(
+          minimumAngularClearance,
+          2 * innerRadius * Math.sin(Math.PI / sectors) - wallThicknessMeters,
+        );
+      }
+    }
     if (nodeCount > MAX_POLAR_CELLS) continue;
     if (
       !selected ||
-      occupiedOuterRadius > selected.outerRadius + EPSILON ||
-      (Math.abs(occupiedOuterRadius - selected.outerRadius) <= EPSILON &&
-        nodeCount < selected.nodeCount) ||
-      (Math.abs(occupiedOuterRadius - selected.outerRadius) <= EPSILON &&
-        nodeCount === selected.nodeCount &&
-        hubRadius < selected.hubRadius) ||
-      (Math.abs(occupiedOuterRadius - selected.outerRadius) <= EPSILON &&
-        nodeCount === selected.nodeCount &&
+      nodeCount < selected.nodeCount ||
+      (nodeCount === selected.nodeCount && hubRadius < selected.hubRadius) ||
+      (nodeCount === selected.nodeCount &&
         hubRadius === selected.hubRadius &&
-        sectors < selected.sectors)
+        occupiedOuterRadius > selected.outerRadius + EPSILON)
     ) {
       selected = {
         hubRadius,
         outerRadius: occupiedOuterRadius,
-        sectors,
         ringCount,
         nodeCount,
-        angularClearance,
+        angularClearance: minimumAngularClearance,
+        ringSectorCounts,
       };
     }
   }
@@ -221,14 +295,14 @@ export function allocatePolarGrid(
     radialBoundariesMeters.push(selected.hubRadius + ring * radialPitch);
   }
   radialBoundariesMeters.push(selected.outerRadius);
-  const angularBoundariesRadians = angleBoundaries(selected.sectors);
   const hubNodeId = "polar-hub";
-  const gridNodeIds: Array<Array<string | null>> = [
-    Array.from({ length: selected.sectors }, () => hubNodeId),
-  ];
+  const gridNodeIds: Array<Array<string | null>> = [[hubNodeId]];
   const nodeCentersById: Record<string, Point2D> = {
     [hubNodeId]: center,
   };
+  const ringAngularBoundariesRadians: number[][] = [];
+  const ringSectorCounts = [...selected.ringSectorCounts];
+  let minimumAngularClearance = Number.POSITIVE_INFINITY;
   for (let ring = 0; ring < selected.ringCount; ring += 1) {
     const innerRadius = radialBoundariesMeters[ring + 1];
     const outerRingRadius = radialBoundariesMeters[ring + 2];
@@ -238,11 +312,23 @@ export function allocatePolarGrid(
         message: "Polar ring boundaries are incomplete.",
       };
     }
+    const sectors = ringSectorCounts[ring];
+    if (sectors === undefined) {
+      return {
+        status: "infeasible",
+        message: "Polar sector allocation is incomplete.",
+      };
+    }
+    const angularBoundaries = angleBoundaries(sectors);
+    ringAngularBoundariesRadians.push(angularBoundaries);
+    const clearance =
+      2 * innerRadius * Math.sin(Math.PI / sectors) - wallThicknessMeters;
+    minimumAngularClearance = Math.min(minimumAngularClearance, clearance);
     const row: string[] = [];
-    for (let sector = 0; sector < selected.sectors; sector += 1) {
+    for (let sector = 0; sector < sectors; sector += 1) {
       const nodeId = `polar-${ring}-${sector}`;
-      const startAngle = angularBoundariesRadians[sector];
-      const endAngle = angularBoundariesRadians[sector + 1];
+      const startAngle = angularBoundaries[sector];
+      const endAngle = angularBoundaries[sector + 1];
       if (startAngle === undefined || endAngle === undefined) {
         return {
           status: "infeasible",
@@ -258,16 +344,35 @@ export function allocatePolarGrid(
     }
     gridNodeIds.push(row);
   }
+  const actualNodeCount =
+    1 + ringSectorCounts.reduce((sum, sectors) => sum + sectors, 0);
+  if (actualNodeCount < targetTopologyNodes) {
+    return {
+      status: "infeasible",
+      message:
+        "No polar ring-sector allocation satisfies the target node count and minimum physical clearances.",
+    };
+  }
+  const angularBoundariesRadians =
+    ringAngularBoundariesRadians[ringAngularBoundariesRadians.length - 1] ??
+    angleBoundaries(ringSectorCounts[ringSectorCounts.length - 1] ?? 3);
   return {
     status: "allocated",
     layout: {
       center,
       radialBoundariesMeters,
       angularBoundariesRadians,
+      ringAngularBoundariesRadians,
+      ringSectorCounts,
+      corridorWidthRangeMeters: [
+        minimumPassageWidthMeters,
+        Math.max(minimumPassageWidthMeters, minimumAngularClearance),
+      ],
+      minimumAngularClearanceMeters: minimumAngularClearance,
       gridNodeIds,
       nodeCentersById,
     },
-    activeNodeCount: selected.nodeCount,
+    activeNodeCount: actualNodeCount,
     radialClearanceMeters: radialPitch - wallThicknessMeters,
     narrowestAngularClearanceMeters: selected.angularClearance,
     occupiedDiameterMeters: 2 * selected.outerRadius + wallThicknessMeters,

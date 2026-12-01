@@ -63,6 +63,29 @@ export function cloneGeometry(geometry: MazeGeometry): MazeGeometry {
             angularBoundariesRadians: [
               ...geometry.polarGrid.angularBoundariesRadians,
             ],
+            ...(geometry.polarGrid.ringAngularBoundariesRadians
+              ? {
+                  ringAngularBoundariesRadians:
+                    geometry.polarGrid.ringAngularBoundariesRadians.map(
+                      (boundaries) => [...boundaries],
+                    ),
+                }
+              : {}),
+            ...(geometry.polarGrid.ringSectorCounts
+              ? {
+                  ringSectorCounts: [
+                    ...geometry.polarGrid.ringSectorCounts,
+                  ],
+                }
+              : {}),
+            ...(geometry.polarGrid.corridorWidthRangeMeters
+              ? {
+                  corridorWidthRangeMeters: [
+                    geometry.polarGrid.corridorWidthRangeMeters[0],
+                    geometry.polarGrid.corridorWidthRangeMeters[1],
+                  ] as [number, number],
+                }
+              : {}),
             gridNodeIds: geometry.polarGrid.gridNodeIds.map((row) => [...row]),
             nodeCentersById: Object.fromEntries(
               Object.entries(geometry.polarGrid.nodeCentersById).map(
@@ -81,6 +104,17 @@ export function cloneGeometry(geometry: MazeGeometry): MazeGeometry {
       ...chamber,
       points: chamber.points.map((point) => ({ ...point })),
     })),
+    ...(geometry.mixedTransition
+      ? {
+          mixedTransition: {
+            ...geometry.mixedTransition,
+            position: { ...geometry.mixedTransition.position },
+            normal: { ...geometry.mixedTransition.normal },
+            tangent: { ...geometry.mixedTransition.tangent },
+            sourceWallIds: [...geometry.mixedTransition.sourceWallIds],
+          },
+        }
+      : {}),
     portals: geometry.portals.map((portal) => ({
       ...portal,
       position: { ...portal.position },

@@ -190,6 +190,24 @@ function App() {
     ...validateMazeConfig(pending),
     ...validateChambers(chambers),
   ];
+  const polarCenter = renderedCandidate?.geometry.polarGrid?.center;
+  const occupiedDiameter = polarCenter
+    ? renderedCandidate?.geometry.walls.reduce<number | null>(
+        (diameter, wall) => {
+          if (
+            wall.kind !== "circular" ||
+            wall.center.x !== polarCenter.x ||
+            wall.center.y !== polarCenter.y
+          )
+            return diameter;
+          const wallDiameter = 2 * wall.radiusMeters + wall.thicknessMeters;
+          return diameter === null
+            ? wallDiameter
+            : Math.max(diameter, wallDiameter);
+        },
+        null,
+      )
+    : null;
   const hasRenderedDesign = renderedDesignId !== null;
   const candidateOverlays =
     renderedCandidate?.modificationCandidates.entries.flatMap((entry, index) =>
@@ -483,7 +501,8 @@ function App() {
             </select>
           </label>
           <label>
-            Width ({unitLabel(pending.units)})
+            {pending.geometry === "circular" ? "Diameter" : "Width"} (
+            {unitLabel(pending.units)})
             <input
               type="number"
               min="0"
@@ -495,41 +514,51 @@ function App() {
                     )
                   : ""
               }
-              onChange={(event) =>
+              onChange={(event) => {
+                const widthMeters = lengthToMeters(
+                  event.currentTarget.valueAsNumber,
+                  pending.units,
+                );
                 setPending({
-                  widthMeters: lengthToMeters(
-                    event.currentTarget.valueAsNumber,
-                    pending.units,
-                  ),
-                })
+                  widthMeters,
+                  ...(pending.geometry === "circular"
+                    ? { depthMeters: widthMeters }
+                    : {}),
+                });
+              }}
+              aria-label={
+                pending.geometry === "circular"
+                  ? "Design diameter"
+                  : "Design width"
               }
-              aria-label="Design width"
             />
           </label>
-          <label>
-            Depth ({unitLabel(pending.units)})
-            <input
-              type="number"
-              min="0"
-              step="any"
-              value={
-                Number.isFinite(pending.depthMeters)
-                  ? displayNumber(
-                      metersToLength(pending.depthMeters, pending.units),
-                    )
-                  : ""
-              }
-              onChange={(event) =>
-                setPending({
-                  depthMeters: lengthToMeters(
-                    event.currentTarget.valueAsNumber,
-                    pending.units,
-                  ),
-                })
-              }
-              aria-label="Design depth"
-            />
-          </label>
+          {pending.geometry !== "circular" && (
+            <label>
+              Depth ({unitLabel(pending.units)})
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={
+                  Number.isFinite(pending.depthMeters)
+                    ? displayNumber(
+                        metersToLength(pending.depthMeters, pending.units),
+                      )
+                    : ""
+                }
+                onChange={(event) =>
+                  setPending({
+                    depthMeters: lengthToMeters(
+                      event.currentTarget.valueAsNumber,
+                      pending.units,
+                    ),
+                  })
+                }
+                aria-label="Design depth"
+              />
+            </label>
+          )}
         </fieldset>
         <fieldset>
           <legend>Physical Construction</legend>
@@ -876,6 +905,18 @@ function App() {
                 setPending({
                   geometry: event.currentTarget
                     .value as typeof pending.geometry,
+                  ...(event.currentTarget.value === "circular"
+                    ? {
+                        widthMeters: Math.min(
+                          pending.widthMeters,
+                          pending.depthMeters,
+                        ),
+                        depthMeters: Math.min(
+                          pending.widthMeters,
+                          pending.depthMeters,
+                        ),
+                      }
+                    : {}),
                 })
               }
               aria-label="Geometry mode"
@@ -1073,22 +1114,46 @@ function App() {
             <>
               <p>Rendered maze: {renderedCandidate.metadata.id}</p>
               <dl aria-label="Generated geometry metrics">
-                <dt>Actual generated dimensions</dt>
+                <dt>
+                  {renderedSnapshot?.config.geometry === "circular"
+                    ? "Actual occupied diameter"
+                    : "Actual generated dimensions"}
+                </dt>
                 <dd>
-                  {displayNumber(
-                    metersToLength(
-                      renderedCandidate.geometry.boundsWidthMeters,
-                      renderedSnapshot?.config.units ?? pending.units,
-                    ),
-                  )}{" "}
-                  {unitLabel(renderedSnapshot?.config.units ?? pending.units)} ×{" "}
-                  {displayNumber(
-                    metersToLength(
-                      renderedCandidate.geometry.boundsDepthMeters,
-                      renderedSnapshot?.config.units ?? pending.units,
-                    ),
-                  )}{" "}
-                  {unitLabel(renderedSnapshot?.config.units ?? pending.units)}
+                  {renderedSnapshot?.config.geometry === "circular" ? (
+                    occupiedDiameter == null ? (
+                      "Unavailable"
+                    ) : (
+                      `${displayNumber(
+                        metersToLength(
+                          occupiedDiameter,
+                          renderedSnapshot.config.units,
+                        ),
+                      )} ${unitLabel(renderedSnapshot.config.units)}`
+                    )
+                  ) : (
+                    <>
+                      {displayNumber(
+                        metersToLength(
+                          renderedCandidate.geometry.boundsWidthMeters,
+                          renderedSnapshot?.config.units ?? pending.units,
+                        ),
+                      )}{" "}
+                      {unitLabel(
+                        renderedSnapshot?.config.units ?? pending.units,
+                      )}{" "}
+                      ×{" "}
+                      {displayNumber(
+                        metersToLength(
+                          renderedCandidate.geometry.boundsDepthMeters,
+                          renderedSnapshot?.config.units ?? pending.units,
+                        ),
+                      )}{" "}
+                      {unitLabel(
+                        renderedSnapshot?.config.units ?? pending.units,
+                      )}
+                    </>
+                  )}
                 </dd>
                 <dt>Actual corridor width</dt>
                 <dd>

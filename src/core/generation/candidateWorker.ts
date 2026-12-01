@@ -209,15 +209,26 @@ export function buildCandidate(
     };
   }
   if (payload.polarLayout) {
+    const polarLayout = payload.polarLayout;
     const topologyRequest = {
       rows: payload.rows,
       columns: payload.columns,
       mode: config.topology,
       seed: config.seed,
       candidateIndex: payload.candidateIndex,
-      gridNodeIds: payload.polarLayout.gridNodeIds,
-      nodeCentersById: payload.polarLayout.nodeCentersById,
+      gridNodeIds: polarLayout.gridNodeIds,
+      nodeCentersById: polarLayout.nodeCentersById,
+      polarLayout,
       wrapColumns: true,
+      chamberNodeIds: payload.configuration.chambers
+        .filter((chamber) => chamber.enabled)
+        .map((_, index) =>
+          polarLayout.gridNodeIds[1]?.[
+            (index * 2) %
+              (polarLayout.gridNodeIds[1]?.length ?? 1)
+          ],
+        )
+        .filter((nodeId): nodeId is string => Boolean(nodeId)),
     } as const;
     const initialTopology = generateIntendedTopology({
       ...topologyRequest,
@@ -260,6 +271,7 @@ export function buildCandidate(
         anchorResolutionFailure: null,
       };
     }
+    let portalAssignments: OrthogonalPortalAssignment[] = [];
     if (payload.configuration.progressionInput.status === "configured") {
       const plan = planCandidateAnchorMappings(
         payload.configuration.progressionInput.configuration,
@@ -284,18 +296,10 @@ export function buildCandidate(
         };
       }
       if (plan.portalAssignments.length > 0) {
-        return {
-          candidateIndex: payload.candidateIndex,
-          seed,
-          algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
-          topology,
-          geometry: null,
-          issues: [
-            "Polar construction cannot omit configured progression portals.",
-          ],
-          anchorMappings,
-          anchorResolutionFailure: null,
-        };
+        portalAssignments = plan.portalAssignments.map((assignment) => ({
+          ...assignment,
+          dependencies: [...assignment.dependencies],
+        }));
       }
       anchorMappings = plan.mappings;
     }
@@ -312,6 +316,7 @@ export function buildCandidate(
       payload.polarLayout,
       payload.candidateIndex,
       payload.configuration.chambers,
+      portalAssignments,
     );
     const candidateId = deriveCandidateId(
       payload.configuration,

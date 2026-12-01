@@ -27,6 +27,21 @@ Tests SHALL include nearly touching walls, tangent arcs, coincident boundaries, 
 - **WHEN** an adversarial geometry case is evaluated
 - **THEN** it SHALL produce a conclusive valid or invalid result and SHALL never be presented as a valid candidate by a false topology match
 
+### Requirement: Circular and mixed production acceptance
+Independent adversarial fixtures and browser tests SHALL generate actual circular and mixed candidates through the production pipeline and validate physical results rather than metadata alone.
+
+#### Scenario: A circular candidate is accepted
+- **WHEN** a circular candidate is published
+- **THEN** independent assertions SHALL verify physical routes, wall intersections, surface clearance, chamber area and access, portal interfaces, perimeter continuity, and absence of inaccessible pockets, obstructions, pinches, or protrusions
+
+#### Scenario: A mixed candidate is accepted
+- **WHEN** a mixed candidate is published
+- **THEN** independent assertions SHALL verify constructed Cartesian and polar regions, unified topology, the single physical transition, its measured clearance, and routes through that transition
+
+#### Scenario: Evidence metadata disagrees with geometry
+- **WHEN** a declared passage, chamber, portal, or transition is absent or obstructed in constructed geometry
+- **THEN** the independent fixture SHALL reject the candidate regardless of its metadata
+
 ### Requirement: Independent reference cases
 Reference mazes SHALL have connectivity and verification expectations established independently from the generator's intended graph.
 

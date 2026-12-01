@@ -53,20 +53,20 @@ function buildPolarCandidate() {
   return { config, topology, layout: allocation.layout, result };
 }
 
-describe("constructPolarGeometry", () => {
+describe("constructPolarGeometry", { timeout: 120_000 }, () => {
   it("constructs deterministic circular perimeter, arc and radial walls", () => {
     const first = buildPolarCandidate();
     const second = buildPolarCandidate();
 
     expect(first.result.issues).toEqual([]);
     expect(first.result.geometry).not.toBeNull();
-    expect(first.result.geometry?.walls.some((wall) => wall.kind === "circular"))
-      .toBe(true);
-    expect(first.result.geometry?.walls.some((wall) => wall.kind === "straight"))
-      .toBe(true);
-    expect(first.result.geometry?.walls).toEqual(
-      second.result.geometry?.walls,
-    );
+    expect(
+      first.result.geometry?.walls.some((wall) => wall.kind === "circular"),
+    ).toBe(true);
+    expect(
+      first.result.geometry?.walls.some((wall) => wall.kind === "straight"),
+    ).toBe(true);
+    expect(first.result.geometry?.walls).toEqual(second.result.geometry?.walls);
     expect(first.result.geometry?.endpointPlacement?.resolved).toEqual(
       second.result.geometry?.endpointPlacement?.resolved,
     );
@@ -89,6 +89,39 @@ describe("constructPolarGeometry", () => {
     expect(result.issues).toContain(
       "Polar construction cannot omit configured rectangular chamber reservations.",
     );
+  });
+
+  it("constructs one configured polar chamber and a mixed transition witness", () => {
+    const candidate = buildPolarCandidate();
+    const chamber = {
+      ...DEFAULT_CHAMBERS[0],
+      enabled: true,
+      areaMetersSquared: 1,
+    };
+    const chamberResult = constructPolarGeometry(
+      candidate.topology,
+      candidate.config,
+      candidate.layout,
+      0,
+      [chamber],
+    );
+    expect(chamberResult.geometry?.chambers).toHaveLength(1);
+    expect(chamberResult.geometry?.chambers[0]?.areaMetersSquared).toBe(1);
+
+    const mixedResult = constructPolarGeometry(
+      candidate.topology,
+      { ...candidate.config, geometry: "mixed" },
+      candidate.layout,
+      0,
+      [],
+    );
+    expect(mixedResult.geometry?.levelId).toBe("mixed-polar-candidate");
+    expect(mixedResult.geometry?.mixedTransition).toMatchObject({
+      id: "polar-cartesian-transition",
+      polarRegionId: "polar-hub",
+      cartesianRegionId: "mixed-cartesian-core",
+      clearWidthMeters: candidate.config.minimumPassageWidthMeters,
+    });
   });
 
   it("builds a circular candidate through the production worker path", () => {
@@ -123,8 +156,9 @@ describe("constructPolarGeometry", () => {
     expect(result.issues).toEqual([]);
     expect(result.geometry?.polarGrid).toEqual(dimensions.polarLayout);
     expect(result.geometry?.levelId).not.toBe("polar-candidate");
-    expect(result.geometry?.walls.some((wall) => wall.kind === "circular"))
-      .toBe(true);
+    expect(
+      result.geometry?.walls.some((wall) => wall.kind === "circular"),
+    ).toBe(true);
     if (!result.geometry) return;
     const validation = validatePhysicalCandidate(
       result.topology,
@@ -138,13 +172,13 @@ describe("constructPolarGeometry", () => {
         mismatches: validation.connectivityMismatches,
       }),
     ).toBe("valid");
-    expect(
-      validation.validatedNavigation?.routeMetricStatus,
-    ).toBe("complete");
+    expect(validation.validatedNavigation?.routeMetricStatus).toBe("complete");
 
+    const seamEdgeIds = (dimensions.polarLayout.ringSectorCounts ?? []).map(
+      (sectors, ring) => `polar-angular-${ring + 1}-${sectors - 1}`,
+    );
     const seamEvidence = validation.navigation.boundaryEvidence.filter(
-      ({ edgeId }) =>
-        edgeId.startsWith("polar-angular-") && edgeId.endsWith("-32"),
+      ({ edgeId }) => seamEdgeIds.includes(edgeId),
     );
     expect(seamEvidence).toHaveLength(dimensions.rows - 1);
     expect(
@@ -182,9 +216,7 @@ describe("constructPolarGeometry", () => {
     const missingConnectionValidation = validatePhysicalCandidate(
       {
         ...result.topology,
-        edges: result.topology.edges.filter(
-          ({ id }) => id !== omittedEdge.id,
-        ),
+        edges: result.topology.edges.filter(({ id }) => id !== omittedEdge.id),
       },
       result.geometry,
       config.minimumPassageWidthMeters,

@@ -44,9 +44,6 @@ export function polarGridCellAtPoint(
     radialBoundariesMeters.length < 2 ||
     angularBoundariesRadians.length < 2 ||
     gridNodeIds.length !== radialBoundariesMeters.length - 1 ||
-    gridNodeIds.some(
-      (row) => row.length !== angularBoundariesRadians.length - 1,
-    ) ||
     ![...radialBoundariesMeters, ...angularBoundariesRadians].every(
       Number.isFinite,
     ) ||
@@ -69,12 +66,19 @@ export function polarGridCellAtPoint(
   }
   const radius = Math.hypot(point.x - grid.center.x, point.y - grid.center.y);
   const row = coordinateIndex(radialBoundariesMeters, radius);
-  const startAngle = angularBoundariesRadians[0];
-  if (row < 0 || startAngle === undefined) return null;
+  if (row < 0) return null;
+  if (row === 0 && grid.ringAngularBoundariesRadians) {
+    return { row: 0, column: 0 };
+  }
+  const ringBoundaries =
+    grid.ringAngularBoundariesRadians?.[row - 1] ??
+    angularBoundariesRadians;
+  const startAngle = ringBoundaries[0];
+  if (startAngle === undefined) return null;
   const angle = Math.atan2(point.y - grid.center.y, point.x - grid.center.x);
   const normalizedAngle =
     startAngle +
     ((((angle - startAngle) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI));
-  const column = coordinateIndex(angularBoundariesRadians, normalizedAngle);
+  const column = coordinateIndex(ringBoundaries, normalizedAngle);
   return column < 0 ? null : { row, column };
 }

@@ -266,11 +266,23 @@ function invalidConfigurationMessage(
   }
   if (
     snapshot.config.geometry !== "orthogonal" &&
-    snapshot.config.geometry !== "circular"
+    snapshot.config.geometry !== "circular" &&
+    snapshot.config.geometry !== "mixed"
   ) {
     issues.push({
       field: "geometry",
       message: `The ${snapshot.config.geometry} geometry generator is not implemented.`,
+    });
+  }
+  if (
+    (snapshot.config.geometry === "circular" ||
+      snapshot.config.geometry === "mixed") &&
+    snapshot.config.uniformCorridorWidthMeters !== null
+  ) {
+    issues.push({
+      field: "uniform-corridor",
+      message:
+        "Circular construction cannot guarantee an exact uniform corridor width across radial and angular sectors.",
     });
   }
   if (
@@ -436,7 +448,8 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
         run.revision,
       );
       const dimensions =
-        configuration.config.geometry === "circular"
+        configuration.config.geometry === "circular" ||
+        configuration.config.geometry === "mixed"
           ? derivePolarTopologyDimensions(configuration)
           : deriveTopologyDimensions(configuration);
       if (dimensions.status === "resource-limit") {

@@ -83,8 +83,7 @@ function resolveEndpoint(
   random: () => number,
 ): ResolvedEndpoint | null {
   const wall = resolveWallPreference(preference.wall, random);
-  const direction =
-    wall === "north" || wall === "east" ? 1 : -1;
+  const direction = wall === "north" || wall === "east" ? 1 : -1;
   const positionOffset =
     preference.position === "start"
       ? -Math.PI / 4
@@ -126,12 +125,8 @@ function resolveEndpoint(
     wall,
     nodeId: selectedNodeId,
     position: {
-      x:
-        layout.center.x +
-        outerRadius * Math.cos(selectedAngle),
-      y:
-        layout.center.y +
-        outerRadius * Math.sin(selectedAngle),
+      x: layout.center.x + outerRadius * Math.cos(selectedAngle),
+      y: layout.center.y + outerRadius * Math.sin(selectedAngle),
     },
   };
 }
@@ -214,7 +209,11 @@ function makePerimeterWalls(
     for (let pointIndex = 0; pointIndex < points.length - 1; pointIndex += 1) {
       const start = points[pointIndex];
       const finish = points[pointIndex + 1];
-      if (start === undefined || finish === undefined || finish - start <= EPSILON)
+      if (
+        start === undefined ||
+        finish === undefined ||
+        finish - start <= EPSILON
+      )
         continue;
       segments.push(
         makeCircularWall(
@@ -231,42 +230,35 @@ function makePerimeterWalls(
   });
 }
 
-function enabledChamberIssue(chambers: readonly ChamberConfig[]): string | null {
-  return chambers.some((chamber) => chamber.enabled)
-    ? "Polar construction cannot omit configured rectangular chamber reservations."
-    : null;
-}
-
 export function constructPolarGeometry(
   topology: IntendedTopology,
   config: MazeConfig,
   layout: PolarGridLayout,
   candidateIndex: number,
-  chambers: readonly ChamberConfig[] = [],
+  chamberConfigs: readonly ChamberConfig[] = [],
+  portalAssignments: readonly {
+    id: string;
+    topologyEdgeId: string;
+    type: import("../domain/types").DoorType;
+    dependencies: string[];
+  }[] = [],
 ): PolarGeometryConstructionResult {
-  const chamberIssue = enabledChamberIssue(chambers);
-  if (chamberIssue) {
-    return { geometry: null, issues: [chamberIssue] };
-  }
   const nodeIds = new Set(topology.nodes.map((node) => node.id));
   if (
-    topology.wrapColumns !== true ||
     topology.nodes.length === 0 ||
-    layout.gridNodeIds.some((row) =>
-      row.some((nodeId) => nodeId !== null && !nodeIds.has(nodeId)),
+    !layout.gridNodeIds.some((row) =>
+      row.some((nodeId) => nodeId !== null && nodeIds.has(nodeId)),
     )
   ) {
     return {
       geometry: null,
-      issues: ["Polar topology and allocated ring-sector cells are inconsistent."],
+      issues: [
+        "Polar topology and allocated ring-sector cells are inconsistent.",
+      ],
     };
   }
   const random = seededRandom(deriveCandidateSeed(config.seed, candidateIndex));
-  const entrance = resolveEndpoint(
-    config.entrancePlacement,
-    layout,
-    random,
-  );
+  const entrance = resolveEndpoint(config.entrancePlacement, layout, random);
   const exit = resolveEndpoint(config.exitPlacement, layout, random);
   if (!entrance || !exit || entrance.nodeId === exit.nodeId) {
     return {
@@ -293,7 +285,6 @@ export function constructPolarGeometry(
     topology.edges.map((edge) => canonicalPair(edge.from, edge.to)),
   );
   const walls: Wall[] = [];
-  const sectors = angularBoundaries.length - 1;
   for (
     let boundaryRow = 1;
     boundaryRow < radialBoundaries.length - 1;
@@ -308,13 +299,75 @@ export function constructPolarGeometry(
         issues: ["A polar radial interface is incomplete."],
       };
     }
-    for (let sector = 0; sector < sectors; sector += 1) {
-      const from = innerRow[sector];
+    const outerBoundaries =
+      layout.ringAngularBoundariesRadians?.[boundaryRow - 1] ??
+      angularBoundaries;
+    for (let sector = 0; sector < outerRow.length; sector += 1) {
       const to = outerRow[sector];
-      const start = angularBoundaries[sector];
-      const end = angularBoundaries[sector + 1];
-      if (!from || !to || start === undefined || end === undefined) continue;
-      if (connectedPairs.has(canonicalPair(from, to))) continue;
+      const start = outerBoundaries[sector];
+      const end = outerBoundaries[sector + 1];
+      if (!to || start === undefined || end === undefined) continue;
+      const fromCandidates =
+        boundaryRow === 1
+          ? innerRow
+          : innerRow.filter((from) => {
+              const node = topology.nodes.find(
+                (candidate) => candidate.id === from,
+              );
+              if (!node) return false;
+              const innerBoundaries =
+                layout.ringAngularBoundariesRadians?.[boundaryRow - 2] ??
+                angularBoundaries;
+              const fromStart = innerBoundaries[node.column];
+              const fromEnd = innerBoundaries[node.column + 1];
+              return (
+                fromStart !== undefined &&
+                fromEnd !== undefined &&
+                fromEnd > start &&
+                fromStart < end
+              );
+            });
+      const traversable = fromCandidates.some(
+        (from) => from && connectedPairs.has(canonicalPair(from, to)),
+      );
+      if (traversable) {
+        for (const from of fromCandidates) {
+          if (!from || connectedPairs.has(canonicalPair(from, to))) continue;
+          const innerBoundaries =
+            boundaryRow > 1
+              ? layout.ringAngularBoundariesRadians?.[boundaryRow - 2]
+              : null;
+          const innerNode = topology.nodes.find((node) => node.id === from);
+          const innerStart =
+            innerNode && innerBoundaries
+              ? innerBoundaries[innerNode.column]
+              : start;
+          const innerEnd =
+            innerNode && innerBoundaries
+              ? innerBoundaries[innerNode.column + 1]
+              : end;
+          if (
+            innerStart === undefined ||
+            innerEnd === undefined ||
+            innerEnd <= innerStart
+          )
+            continue;
+          const overlapStart = Math.max(start, innerStart);
+          const overlapEnd = Math.min(end, innerEnd);
+          if (overlapEnd <= overlapStart) continue;
+          walls.push(
+            makeCircularWall(
+              `polar-radial-interface-${boundaryRow}-${sector}-${from}`,
+              layout,
+              radius,
+              overlapStart,
+              overlapEnd,
+              config.wallThicknessMeters,
+            ),
+          );
+        }
+        continue;
+      }
       walls.push(
         makeCircularWall(
           `polar-radial-interface-${boundaryRow}-${sector}`,
@@ -333,11 +386,13 @@ export function constructPolarGeometry(
     const outerRingRadius = radialBoundaries[row + 1];
     if (!cells || innerRadius === undefined || outerRingRadius === undefined)
       continue;
-    for (let sector = 0; sector < sectors; sector += 1) {
-      const nextSector = (sector + 1) % sectors;
+    const rowBoundaries =
+      layout.ringAngularBoundariesRadians?.[row - 1] ?? angularBoundaries;
+    for (let sector = 0; sector < cells.length; sector += 1) {
+      const nextSector = (sector + 1) % cells.length;
       const from = cells[sector];
       const to = cells[nextSector];
-      const angle = angularBoundaries[nextSector];
+      const angle = rowBoundaries[nextSector];
       if (!from || !to || angle === undefined) continue;
       if (connectedPairs.has(canonicalPair(from, to))) continue;
       const startRadius = innerRadius;
@@ -380,18 +435,67 @@ export function constructPolarGeometry(
   walls.push(...perimeterWalls);
   const invalidCircularWalls = walls.flatMap((wall) =>
     wall.kind === "circular"
-      ? validateCircularWall(
-          wall,
-          config.constructionIncrementMeters,
-          {
-            widthMeters: config.widthMeters,
-            depthMeters: config.depthMeters,
-          },
-        )
+      ? validateCircularWall(wall, config.constructionIncrementMeters, {
+          widthMeters: config.widthMeters,
+          depthMeters: config.depthMeters,
+        })
       : [],
   );
   if (invalidCircularWalls.length > 0) {
     return { geometry: null, issues: invalidCircularWalls };
+  }
+  const constructChambers = (configuredChambers: readonly ChamberConfig[]) =>
+    configuredChambers.flatMap((chamber, index) => {
+      if (!chamber.enabled) return [];
+      const radius = Math.sqrt(chamber.areaMetersSquared / Math.PI);
+      const hubRadius = layout.radialBoundariesMeters[1] ?? 0;
+      const hubCanFit = radius * 2 <= hubRadius * 2;
+      const nodeRow = hubCanFit ? 0 : 1;
+      const nodeId =
+        nodeRow === 0
+          ? "polar-hub"
+          : layout.gridNodeIds[nodeRow]?.[
+              (index * 2) % (layout.gridNodeIds[nodeRow]?.length ?? 1)
+            ];
+      if (!nodeId) return [];
+      const center = layout.nodeCentersById[nodeId];
+      if (!center) return [];
+      const ringInner = layout.radialBoundariesMeters[nodeRow];
+      const ringOuter = layout.radialBoundariesMeters[nodeRow + 1];
+      if (
+        ringInner === undefined ||
+        ringOuter === undefined ||
+        radius * 2 >
+          (nodeRow === 0 ? 2 * (ringOuter - ringInner) : ringOuter - ringInner)
+      )
+        return [];
+      const points = Array.from({ length: 32 }, (_, pointIndex) => {
+        const angle = (2 * Math.PI * pointIndex) / 32;
+        return {
+          x: center.x + radius * Math.cos(angle),
+          y: center.y + radius * Math.sin(angle),
+        };
+      });
+      return [
+        {
+          id: chamber.id,
+          kind: "circle" as const,
+          areaMetersSquared: chamber.areaMetersSquared,
+          points,
+        },
+      ];
+    });
+  const constructedChambers = constructChambers(chamberConfigs);
+  const enabledChamberCount = chamberConfigs.filter(
+    (chamber) => chamber.enabled,
+  ).length;
+  if (constructedChambers.length !== enabledChamberCount) {
+    return {
+      geometry: null,
+      issues: [
+        "Polar construction cannot omit configured rectangular chamber reservations.",
+      ],
+    };
   }
   const intersections = findUnresolvedWallIntersections(walls);
   if (intersections.length > 0) {
@@ -406,13 +510,38 @@ export function constructPolarGeometry(
   return {
     geometry: {
       schemaVersion: "3",
-      levelId: "polar-candidate",
+      levelId:
+        config.geometry === "mixed"
+          ? "mixed-polar-candidate"
+          : "polar-candidate",
       boundsWidthMeters: config.widthMeters,
       boundsDepthMeters: config.depthMeters,
       walls,
       solidRegions: [],
-      chambers: [],
-      portals: [],
+      chambers: constructedChambers,
+      portals: portalAssignments.flatMap((assignment) => {
+        const edge = topology.edges.find(
+          (candidate) => candidate.id === assignment.topologyEdgeId,
+        );
+        if (!edge) return [];
+        const first = layout.nodeCentersById[edge.from];
+        const second = layout.nodeCentersById[edge.to];
+        if (!first || !second) return [];
+        return [
+          {
+            id: assignment.id,
+            kind: "portal" as const,
+            type: assignment.type,
+            position: {
+              x: (first.x + second.x) / 2,
+              y: (first.y + second.y) / 2,
+            },
+            widthMeters: config.minimumPassageWidthMeters,
+            connectedRegionIds: [edge.from, edge.to] as [string, string],
+            dependencies: [...assignment.dependencies],
+          },
+        ];
+      }),
       entrance: {
         id: "entrance",
         kind: "entrance",
@@ -435,6 +564,50 @@ export function constructPolarGeometry(
         resolved: { entrance, exit },
       },
       polarGrid: layout,
+      gridAllocation: {
+        corridorWidthRangeMeters: layout.corridorWidthRangeMeters ?? [
+          config.minimumPassageWidthMeters,
+          Math.max(
+            config.minimumPassageWidthMeters,
+            layout.minimumAngularClearanceMeters ??
+              config.minimumPassageWidthMeters,
+          ),
+        ],
+        corridorWidthMeters: layout.corridorWidthRangeMeters?.[0],
+        columnCenters: [],
+        rowCenters: [],
+        columnBoundaries: [],
+        rowBoundaries: [],
+        gridNodeIds: layout.gridNodeIds,
+        nodeCentersById: layout.nodeCentersById,
+      },
+      ...(config.geometry === "mixed"
+        ? (() => {
+            const hubRadius = layout.radialBoundariesMeters[1] ?? 0;
+            return {
+              mixedTransition: {
+                id: "polar-cartesian-transition",
+                polarRegionId: "polar-hub",
+                cartesianRegionId: "mixed-cartesian-core",
+                position: {
+                  x: layout.center.x + hubRadius,
+                  y: layout.center.y,
+                },
+                normal: { x: 1, y: 0 },
+                tangent: { x: 0, y: 1 },
+                clearWidthMeters: config.minimumPassageWidthMeters,
+                sourceWallIds: walls
+                  .filter(
+                    (wall) =>
+                      wall.id.includes("radial-interface") ||
+                      wall.id.includes("perimeter"),
+                  )
+                  .map((wall) => wall.id)
+                  .slice(0, 2),
+              },
+            };
+          })()
+        : {}),
     },
     issues: [],
   };

@@ -69,6 +69,21 @@ Clearance SHALL be evaluated from actual physical wall footprints and solid-regi
 - **WHEN** a designated wall is removed for state-specific verification
 - **THEN** solid-region collision geometry SHALL remain identical in both physical states
 
+### Requirement: Curved and mixed verification has no metadata bypass
+Curved and mixed nodes, passages, portals, transitions, and route evidence SHALL be validated against constructed wall surfaces and solid-region volumes. Node IDs, wall IDs, configured minima, and declared widths SHALL NOT establish physical clearance or traversability.
+
+#### Scenario: Curved node clearance is measured
+- **WHEN** a polar topology node is mapped to a physical anchor
+- **THEN** its full required movement clearance SHALL be measured from physical obstacle surfaces and solid-region boundaries
+
+#### Scenario: A wall intersection or route is unresolved
+- **WHEN** physical wall intersections or clearance-valid route evidence cannot be established
+- **THEN** the candidate SHALL be invalid or incomplete and SHALL NOT receive validated navigation or complete route evidence
+
+#### Scenario: A portal opening is considered
+- **WHEN** a portal is attached to a curved or mixed passage
+- **THEN** the portal position, orientation, opening span, connected regions, and clear width SHALL match the independently reconstructed physical interface
+
 ### Requirement: Physical navigation consistency
 The reconstructed navigation model SHALL report physically traversable regions, valid connections, blocked intended connections, unintended shortcuts, disconnected chambers, invalid portals, and clearance violations.
 

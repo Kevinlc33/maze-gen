@@ -72,6 +72,10 @@ export interface PolarGridLayout {
   center: Point2D;
   radialBoundariesMeters: number[];
   angularBoundariesRadians: number[];
+  ringAngularBoundariesRadians?: number[][];
+  ringSectorCounts?: number[];
+  corridorWidthRangeMeters?: [number, number];
+  minimumAngularClearanceMeters?: number;
   gridNodeIds: Array<Array<string | null>>;
   nodeCentersById: Record<string, Point2D>;
 }
@@ -89,6 +93,16 @@ export interface MazeGeometry {
   exit: EntranceExit;
   endpointPlacement?: EndpointPlacementMetadata;
   polarGrid?: PolarGridLayout;
+  mixedTransition?: {
+    id: string;
+    polarRegionId: string;
+    cartesianRegionId: string;
+    position: Point2D;
+    normal: Point2D;
+    tangent: Point2D;
+    clearWidthMeters: number;
+    sourceWallIds: string[];
+  };
   gridAllocation?: {
     corridorWidthMeters?: number;
     corridorWidthRangeMeters?: [number, number];

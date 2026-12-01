@@ -730,6 +730,28 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     expect(harness.published).toHaveLength(1);
   });
 
+  it("does not ignore a circular uniform corridor-width requirement", async () => {
+    const harness = makeHarness(1);
+    const snapshot = useConfigurationStore.getState().snapshotPending();
+    const outcome = await harness.pipeline.generate({
+      ...snapshot,
+      config: {
+        ...snapshot.config,
+        geometry: "circular",
+        uniformCorridorWidthMeters: 2,
+      },
+    });
+
+    expect(outcome).toMatchObject({
+      status: "failed",
+      message: expect.stringContaining("uniform corridor width"),
+    });
+    expect(harness.published).toHaveLength(0);
+    expect(
+      harness.workers.every((worker) => worker.requests.length === 0),
+    ).toBe(true);
+  });
+
   it("uses independently validated circular navigation for progression and difficulty", async () => {
     const harness = makeHarness(1);
     const snapshot = optimizationSnapshot(
