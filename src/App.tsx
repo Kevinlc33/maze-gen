@@ -1,59 +1,112 @@
-import './App.css'
-import { GenerationProgress } from './components/GenerationProgress'
-import { DifficultyScorePanel, SubmittedDifficultySummary } from './components/DifficultyScorePanel'
-import { MazeViewport } from './components/MazeViewport'
-import { createBrowserPipeline } from './core/generation/browserPipeline'
-import { useConfigurationStore } from './core/config/configurationStore'
+import "./App.css";
+import { GenerationProgress } from "./components/GenerationProgress";
+import {
+  DifficultyScorePanel,
+  SubmittedDifficultySummary,
+} from "./components/DifficultyScorePanel";
+import { MazeViewport } from "./components/MazeViewport";
+import { createBrowserPipeline } from "./core/generation/browserPipeline";
+import { useConfigurationStore } from "./core/config/configurationStore";
+import { resolveGenerationSeed } from "./core/config/seed";
+import { validateChambers, validateMazeConfig } from "./core/config/validation";
 import {
   parseProgressionConfigurationJson,
   validateProgressionConfiguration,
-} from './core/config/progressionConfiguration'
-import { useApplicationStore } from './core/state/applicationStore'
-import type { ProgressionConfigurationInput } from './core/domain/types'
+} from "./core/config/progressionConfiguration";
+import { useApplicationStore } from "./core/state/applicationStore";
+import type {
+  PerimeterPositionPreference,
+  PerimeterWallPreference,
+  ProgressionConfigurationInput,
+} from "./core/domain/types";
 
-type ApplicationPipeline = ReturnType<typeof createBrowserPipeline>
+type ApplicationPipeline = ReturnType<typeof createBrowserPipeline>;
 
-let applicationPipeline: ApplicationPipeline | null = null
+let applicationPipeline: ApplicationPipeline | null = null;
 
 function getApplicationPipeline(): ApplicationPipeline {
-  if (applicationPipeline) return applicationPipeline
+  if (applicationPipeline) return applicationPipeline;
   applicationPipeline = createBrowserPipeline({
     onStart: () => useApplicationStore.getState().startGeneration(),
-    onProgress: (progress) => useApplicationStore.getState().reportProgress(progress),
+    onProgress: (progress) =>
+      useApplicationStore.getState().reportProgress(progress),
     onPublish: (candidate, configuration) => {
-      useConfigurationStore.getState().setRenderedSnapshot(configuration)
-      useApplicationStore.getState().completeGeneration(candidate)
+      useConfigurationStore.getState().setRenderedSnapshot(configuration);
+      useApplicationStore.getState().completeGeneration(candidate);
     },
-    onIncomplete: (message) => useApplicationStore.getState().incompleteGeneration(message),
+    onIncomplete: (message) =>
+      useApplicationStore.getState().incompleteGeneration(message),
     onCancel: () => useApplicationStore.getState().cancelGeneration(),
-    onFailure: (message) => useApplicationStore.getState().failGeneration(message),
-  })
-  return applicationPipeline
+    onFailure: (message) =>
+      useApplicationStore.getState().failGeneration(message),
+  });
+  return applicationPipeline;
 }
 
 function startGeneration(): void {
   try {
-    const snapshot = useConfigurationStore.getState().snapshotPending()
-    void getApplicationPipeline().generate(snapshot).catch((error: unknown) => {
-      useApplicationStore.getState().failGeneration(
-        error instanceof Error ? error.message : 'Candidate generation failed unexpectedly.',
-      )
-    })
+    const configurationStore = useConfigurationStore.getState();
+    const seed = resolveGenerationSeed(configurationStore.pending);
+    const snapshot = configurationStore.snapshotPending(seed);
+    void getApplicationPipeline()
+      .generate(snapshot)
+      .catch((error: unknown) => {
+        useApplicationStore
+          .getState()
+          .failGeneration(
+            error instanceof Error
+              ? error.message
+              : "Candidate generation failed unexpectedly.",
+          );
+      });
   } catch (error) {
-    useApplicationStore.getState().failGeneration(
-      error instanceof Error ? error.message : 'Unable to start candidate generation.',
-    )
+    useApplicationStore
+      .getState()
+      .failGeneration(
+        error instanceof Error
+          ? error.message
+          : "Unable to start candidate generation.",
+      );
   }
 }
 
+async function copyRenderedSeed(
+  seed: string,
+  reportSuccess: (message: string) => void,
+  reportFailure: (message: string) => void,
+): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(seed);
+    reportSuccess("Rendered generation seed copied.");
+  } catch (error) {
+    reportFailure(
+      error instanceof Error
+        ? `Unable to copy rendered generation seed: ${error.message}`
+        : "Unable to copy rendered generation seed.",
+    );
+  }
+}
+
+function positionLabel(
+  position: PerimeterPositionPreference,
+  wall: PerimeterWallPreference,
+): string {
+  if (position === "random") return "Random";
+  if (position === "middle") return "Middle";
+  if (wall === "random") return position === "start" ? "Start" : "End";
+  const horizontal = wall === "north" || wall === "south";
+  if (position === "start") return horizontal ? "Left" : "Top";
+  return horizontal ? "Right" : "Bottom";
+}
+
 function cancelGeneration(): void {
-  applicationPipeline?.cancel()
+  applicationPipeline?.cancel();
 }
 
 function progressionEditorValue(input: ProgressionConfigurationInput): string {
-  if (input.status === 'invalid') return input.raw
-  if (input.status === 'absent') return ''
-  return JSON.stringify(input.configuration, null, 2)
+  if (input.status === "invalid") return input.raw;
+  if (input.status === "absent") return "";
+  return JSON.stringify(input.configuration, null, 2);
 }
 
 function App() {
@@ -64,26 +117,55 @@ function App() {
     feedback,
     progress,
     reportFailure,
-  } = useApplicationStore()
-  const pending = useConfigurationStore((state) => state.pending)
-  const setPending = useConfigurationStore((state) => state.setPending)
-  const wallPlacementPreference = useConfigurationStore((state) => state.wallPlacementPreference)
-  const setWallPlacementPreference = useConfigurationStore((state) => state.setWallPlacementPreference)
-  const difficultyWeights = useConfigurationStore((state) => state.difficultyWeights)
-  const setDifficultyWeights = useConfigurationStore((state) => state.setDifficultyWeights)
-  const progressionInput = useConfigurationStore((state) => state.progressionInput)
-  const setProgressionInput = useConfigurationStore((state) => state.setProgressionInput)
-  const progressionIssues = progressionInput.status === 'invalid'
-    ? [{ field: 'progression', message: progressionInput.message }]
-    : progressionInput.status === 'configured'
-      ? validateProgressionConfiguration(progressionInput.configuration)
-      : []
-  const hasRenderedDesign = renderedDesignId !== null
-  const candidateOverlays = renderedCandidate?.modificationCandidates.entries.flatMap((entry, index) =>
-    entry.impact.status === 'complete' && entry.impact.modified.physicalValidation.status === 'valid'
-      ? [{ id: `${index + 1}: ${entry.modification.kind} ${entry.modification.action}`, geometry: entry.impact.candidateOverlay.geometry }]
-      : [],
-  ) ?? []
+  } = useApplicationStore();
+  const pending = useConfigurationStore((state) => state.pending);
+  const setPending = useConfigurationStore((state) => state.setPending);
+  const chambers = useConfigurationStore((state) => state.chambers);
+  const setChamber = useConfigurationStore((state) => state.setChamber);
+  const renderedSnapshot = useConfigurationStore(
+    (state) => state.renderedSnapshot,
+  );
+  const wallPlacementPreference = useConfigurationStore(
+    (state) => state.wallPlacementPreference,
+  );
+  const setWallPlacementPreference = useConfigurationStore(
+    (state) => state.setWallPlacementPreference,
+  );
+  const difficultyWeights = useConfigurationStore(
+    (state) => state.difficultyWeights,
+  );
+  const setDifficultyWeights = useConfigurationStore(
+    (state) => state.setDifficultyWeights,
+  );
+  const progressionInput = useConfigurationStore(
+    (state) => state.progressionInput,
+  );
+  const setProgressionInput = useConfigurationStore(
+    (state) => state.setProgressionInput,
+  );
+  const progressionIssues =
+    progressionInput.status === "invalid"
+      ? [{ field: "progression", message: progressionInput.message }]
+      : progressionInput.status === "configured"
+        ? validateProgressionConfiguration(progressionInput.configuration)
+        : [];
+  const configurationIssues = [
+    ...validateMazeConfig(pending),
+    ...validateChambers(chambers),
+  ];
+  const hasRenderedDesign = renderedDesignId !== null;
+  const candidateOverlays =
+    renderedCandidate?.modificationCandidates.entries.flatMap((entry, index) =>
+      entry.impact.status === "complete" &&
+      entry.impact.modified.physicalValidation.status === "valid"
+        ? [
+            {
+              id: `${index + 1}: ${entry.modification.kind} ${entry.modification.action}`,
+              geometry: entry.impact.candidateOverlay.geometry,
+            },
+          ]
+        : [],
+    ) ?? [];
 
   return (
     <main className="app-shell">
@@ -96,18 +178,54 @@ function App() {
           <button type="button" onClick={startGeneration}>
             Generate
           </button>
-          <button type="button" onClick={startGeneration} disabled={!hasRenderedDesign || jobStatus === 'running'}>
+          <button
+            type="button"
+            onClick={startGeneration}
+            disabled={!hasRenderedDesign || jobStatus === "running"}
+          >
             Regenerate
           </button>
-          <button type="button" onClick={cancelGeneration} disabled={jobStatus !== 'running'}>
+          <button
+            type="button"
+            onClick={cancelGeneration}
+            disabled={jobStatus !== "running"}
+          >
             Cancel
           </button>
-          <button type="button" disabled={!hasRenderedDesign} onClick={() => reportFailure('PNG export unavailable until rendering is implemented')}>Export PNG</button>
-          <button type="button" disabled={!hasRenderedDesign} onClick={() => reportFailure('SVG export unavailable until rendering is implemented')}>Export SVG</button>
-          <button type="button" disabled title="Not yet available">Save Project</button>
-          <button type="button" disabled title="Not yet available">Load Project</button>
-          <button type="button" disabled title="Not yet available">Copy Share Link</button>
-          <button type="button" disabled title="Not yet available">Copy Share Text</button>
+          <button
+            type="button"
+            disabled={!hasRenderedDesign}
+            onClick={() =>
+              reportFailure(
+                "PNG export unavailable until rendering is implemented",
+              )
+            }
+          >
+            Export PNG
+          </button>
+          <button
+            type="button"
+            disabled={!hasRenderedDesign}
+            onClick={() =>
+              reportFailure(
+                "SVG export unavailable until rendering is implemented",
+              )
+            }
+          >
+            Export SVG
+          </button>
+          <button type="button" disabled title="Not yet available">
+            Save Project
+          </button>
+          <button type="button" disabled title="Not yet available">
+            Load Project
+          </button>
+          <button type="button" disabled title="Not yet available">
+            Copy Share Link
+          </button>
+          <button type="button" disabled title="Not yet available">
+            Copy Share Text
+          </button>
         </div>
       </header>
 
@@ -120,8 +238,12 @@ function App() {
             <input
               type="number"
               min="1"
-              value={Number.isFinite(pending.widthMeters) ? pending.widthMeters : ''}
-              onChange={(event) => setPending({ widthMeters: event.currentTarget.valueAsNumber })}
+              value={
+                Number.isFinite(pending.widthMeters) ? pending.widthMeters : ""
+              }
+              onChange={(event) =>
+                setPending({ widthMeters: event.currentTarget.valueAsNumber })
+              }
               aria-label="Design width"
             />
           </label>
@@ -130,11 +252,156 @@ function App() {
             <input
               type="number"
               min="1"
-              value={Number.isFinite(pending.depthMeters) ? pending.depthMeters : ''}
-              onChange={(event) => setPending({ depthMeters: event.currentTarget.valueAsNumber })}
+              value={
+                Number.isFinite(pending.depthMeters) ? pending.depthMeters : ""
+              }
+              onChange={(event) =>
+                setPending({ depthMeters: event.currentTarget.valueAsNumber })
+              }
               aria-label="Design depth"
             />
           </label>
+        </fieldset>
+        <fieldset>
+          <legend>Physical Construction</legend>
+          <label>
+            Wall thickness (m)
+            <input
+              type="number"
+              min="0.1"
+              step="0.1"
+              value={
+                Number.isFinite(pending.wallThicknessMeters)
+                  ? pending.wallThicknessMeters
+                  : ""
+              }
+              onChange={(event) =>
+                setPending({
+                  wallThicknessMeters: event.currentTarget.valueAsNumber,
+                })
+              }
+              aria-label="Wall thickness"
+            />
+          </label>
+          <label>
+            Minimum passage width (m)
+            <input
+              type="number"
+              min="0.1"
+              step="0.1"
+              value={
+                Number.isFinite(pending.minimumPassageWidthMeters)
+                  ? pending.minimumPassageWidthMeters
+                  : ""
+              }
+              onChange={(event) =>
+                setPending({
+                  minimumPassageWidthMeters: event.currentTarget.valueAsNumber,
+                })
+              }
+              aria-label="Minimum passage width"
+            />
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              aria-label="Use uniform corridor width"
+              checked={pending.uniformCorridorWidthMeters !== null}
+              onChange={(event) =>
+                setPending({
+                  uniformCorridorWidthMeters: event.currentTarget.checked
+                    ? pending.minimumPassageWidthMeters
+                    : null,
+                })
+              }
+            />
+            Use uniform corridor width
+          </label>
+          <label>
+            Uniform corridor width (m)
+            <input
+              type="number"
+              min="0.1"
+              step="0.1"
+              disabled={pending.uniformCorridorWidthMeters === null}
+              value={pending.uniformCorridorWidthMeters ?? ""}
+              onChange={(event) =>
+                setPending({
+                  uniformCorridorWidthMeters: event.currentTarget.valueAsNumber,
+                })
+              }
+              aria-label="Uniform corridor width"
+            />
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              aria-label="Use construction increment"
+              checked={pending.constructionIncrementMeters !== null}
+              onChange={(event) =>
+                setPending({
+                  constructionIncrementMeters: event.currentTarget.checked
+                    ? 0.5
+                    : null,
+                })
+              }
+            />
+            Use construction increment
+          </label>
+          <label>
+            Construction increment (m)
+            <input
+              type="number"
+              min="0.1"
+              step="0.1"
+              disabled={pending.constructionIncrementMeters === null}
+              value={pending.constructionIncrementMeters ?? ""}
+              onChange={(event) =>
+                setPending({
+                  constructionIncrementMeters:
+                    event.currentTarget.valueAsNumber,
+                })
+              }
+              aria-label="Construction increment"
+            />
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>Chambers</legend>
+          {chambers.map((chamber) => (
+            <div key={chamber.id}>
+              <label>
+                <input
+                  type="checkbox"
+                  aria-label={`Enable ${chamber.type} chamber`}
+                  checked={chamber.enabled}
+                  onChange={(event) =>
+                    setChamber(chamber.id, {
+                      enabled: event.currentTarget.checked,
+                    })
+                  }
+                />
+                Enable {chamber.type} chamber
+              </label>
+              <label>
+                {chamber.type} chamber area (m²)
+                <input
+                  type="number"
+                  min={chamber.minimumAreaMetersSquared}
+                  max={chamber.maximumAreaMetersSquared}
+                  step="1"
+                  disabled={!chamber.enabled}
+                  value={chamber.areaMetersSquared}
+                  onChange={(event) =>
+                    setChamber(chamber.id, {
+                      areaMetersSquared: event.currentTarget.valueAsNumber,
+                    })
+                  }
+                  aria-label={`${chamber.type} chamber area`}
+                />
+              </label>
+            </div>
+          ))}
         </fieldset>
         <fieldset>
           <legend>Topology</legend>
@@ -142,9 +409,12 @@ function App() {
             Mode
             <select
               value={pending.topology}
-              onChange={(event) => setPending({
-                topology: event.currentTarget.value as typeof pending.topology,
-              })}
+              onChange={(event) =>
+                setPending({
+                  topology: event.currentTarget
+                    .value as typeof pending.topology,
+                })
+              }
               aria-label="Topology mode"
             >
               <option value="maze">Maze</option>
@@ -158,12 +428,16 @@ function App() {
               type="number"
               min="4"
               step="1"
-              value={Number.isSafeInteger(pending.targetTopologyNodes)
-                ? pending.targetTopologyNodes
-                : ''}
-              onChange={(event) => setPending({
-                targetTopologyNodes: event.currentTarget.valueAsNumber,
-              })}
+              value={
+                Number.isSafeInteger(pending.targetTopologyNodes)
+                  ? pending.targetTopologyNodes
+                  : ""
+              }
+              onChange={(event) =>
+                setPending({
+                  targetTopologyNodes: event.currentTarget.valueAsNumber,
+                })
+              }
               aria-label="Minimum topology nodes"
             />
           </label>
@@ -175,9 +449,12 @@ function App() {
             <select
               aria-label="Solvability mode"
               value={pending.solvabilityMode}
-              onChange={(event) => setPending({
-                solvabilityMode: event.currentTarget.value as typeof pending.solvabilityMode,
-              })}
+              onChange={(event) =>
+                setPending({
+                  solvabilityMode: event.currentTarget
+                    .value as typeof pending.solvabilityMode,
+                })
+              }
             >
               <option value="standard-solvable">Standard solvable</option>
               <option value="single-wall-addition">Single-wall addition</option>
@@ -189,9 +466,11 @@ function App() {
             <select
               aria-label="Designated-wall placement"
               value={wallPlacementPreference}
-              onChange={(event) => setWallPlacementPreference(
-                event.currentTarget.value as typeof wallPlacementPreference,
-              )}
+              onChange={(event) =>
+                setWallPlacementPreference(
+                  event.currentTarget.value as typeof wallPlacementPreference,
+                )
+              }
             >
               <option value="automatic">Automatic</option>
               <option value="early">Early</option>
@@ -199,35 +478,44 @@ function App() {
               <option value="late">Late</option>
             </select>
           </label>
-          {progressionInput.status === 'absent' ? (
+          {progressionInput.status === "absent" ? (
             <button
               type="button"
-              onClick={() => setProgressionInput({
-                status: 'configured',
-                configuration: {
-                  schemaVersion: 1,
-                  mode: 'unordered',
-                  anchors: [],
-                  objectives: [],
-                  portals: [],
-                  exitDependencies: [],
-                },
-              })}
+              onClick={() =>
+                setProgressionInput({
+                  status: "configured",
+                  configuration: {
+                    schemaVersion: 1,
+                    mode: "unordered",
+                    anchors: [],
+                    objectives: [],
+                    portals: [],
+                    exitDependencies: [],
+                  },
+                })
+              }
             >
               Configure progression
             </button>
           ) : (
             <>
-              <p>Logical anchors are resolved to physical locations for each candidate.</p>
+              <p>
+                Logical anchors are resolved to physical locations for each
+                candidate.
+              </p>
               <label>
                 Progression configuration (JSON)
                 <textarea
                   aria-label="Progression configuration JSON"
                   aria-invalid={progressionIssues.length > 0}
                   value={progressionEditorValue(progressionInput)}
-                  onChange={(event) => setProgressionInput(
-                    parseProgressionConfigurationJson(event.currentTarget.value),
-                  )}
+                  onChange={(event) =>
+                    setProgressionInput(
+                      parseProgressionConfigurationJson(
+                        event.currentTarget.value,
+                      ),
+                    )
+                  }
                   rows={12}
                   spellCheck={false}
                 />
@@ -241,7 +529,7 @@ function App() {
               )}
               <button
                 type="button"
-                onClick={() => setProgressionInput({ status: 'absent' })}
+                onClick={() => setProgressionInput({ status: "absent" })}
               >
                 Remove progression configuration
               </button>
@@ -254,9 +542,12 @@ function App() {
             Mode
             <select
               value={pending.geometry}
-              onChange={(event) => setPending({
-                geometry: event.currentTarget.value as typeof pending.geometry,
-              })}
+              onChange={(event) =>
+                setPending({
+                  geometry: event.currentTarget
+                    .value as typeof pending.geometry,
+                })
+              }
               aria-label="Geometry mode"
             >
               <option value="orthogonal">Orthogonal</option>
@@ -266,26 +557,161 @@ function App() {
           </label>
         </fieldset>
         <fieldset>
+          <legend>Seed</legend>
+          <label>
+            Seed mode
+            <select
+              aria-label="Seed mode"
+              value={pending.seedMode}
+              onChange={(event) =>
+                setPending({
+                  seedMode: event.currentTarget
+                    .value as typeof pending.seedMode,
+                })
+              }
+            >
+              <option value="random">Random</option>
+              <option value="fixed">Fixed</option>
+            </select>
+          </label>
+          <label>
+            Fixed seed
+            <input
+              type="text"
+              aria-label="Fixed seed"
+              disabled={pending.seedMode !== "fixed"}
+              value={pending.seed}
+              onChange={(event) =>
+                setPending({ seed: event.currentTarget.value })
+              }
+            />
+          </label>
+          <p>Random mode creates a fresh seed for every generation job.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Entrance placement</legend>
+          <label>
+            Wall
+            <select
+              aria-label="Entrance wall"
+              value={pending.entrancePlacement.wall}
+              onChange={(event) =>
+                setPending({
+                  entrancePlacement: {
+                    ...pending.entrancePlacement,
+                    wall: event.currentTarget.value as PerimeterWallPreference,
+                  },
+                })
+              }
+            >
+              <option value="north">North</option>
+              <option value="south">South</option>
+              <option value="east">East</option>
+              <option value="west">West</option>
+              <option value="random">Random</option>
+            </select>
+          </label>
+          <label>
+            Position
+            <select
+              aria-label="Entrance position"
+              value={pending.entrancePlacement.position}
+              onChange={(event) =>
+                setPending({
+                  entrancePlacement: {
+                    ...pending.entrancePlacement,
+                    position: event.currentTarget
+                      .value as PerimeterPositionPreference,
+                  },
+                })
+              }
+            >
+              {(["start", "middle", "end", "random"] as const).map(
+                (position) => (
+                  <option key={position} value={position}>
+                    {positionLabel(position, pending.entrancePlacement.wall)}
+                  </option>
+                ),
+              )}
+            </select>
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>Exit placement</legend>
+          <label>
+            Wall
+            <select
+              aria-label="Exit wall"
+              value={pending.exitPlacement.wall}
+              onChange={(event) =>
+                setPending({
+                  exitPlacement: {
+                    ...pending.exitPlacement,
+                    wall: event.currentTarget.value as PerimeterWallPreference,
+                  },
+                })
+              }
+            >
+              <option value="north">North</option>
+              <option value="south">South</option>
+              <option value="east">East</option>
+              <option value="west">West</option>
+              <option value="random">Random</option>
+            </select>
+          </label>
+          <label>
+            Position
+            <select
+              aria-label="Exit position"
+              value={pending.exitPlacement.position}
+              onChange={(event) =>
+                setPending({
+                  exitPlacement: {
+                    ...pending.exitPlacement,
+                    position: event.currentTarget
+                      .value as PerimeterPositionPreference,
+                  },
+                })
+              }
+            >
+              {(["start", "middle", "end", "random"] as const).map(
+                (position) => (
+                  <option key={position} value={position}>
+                    {positionLabel(position, pending.exitPlacement.wall)}
+                  </option>
+                ),
+              )}
+            </select>
+          </label>
+        </fieldset>
+        <fieldset>
           <legend>Generation</legend>
           <label>
             Generation strategy
             <select
               value={pending.strategy}
-              onChange={(event) => setPending({
-                strategy: event.currentTarget.value as typeof pending.strategy,
-              })}
+              onChange={(event) =>
+                setPending({
+                  strategy: event.currentTarget
+                    .value as typeof pending.strategy,
+                })
+              }
             >
               <option value="generate-once">Generate Once</option>
-              <option value="optimize-preferences">Optimize for Preferences</option>
+              <option value="optimize-preferences">
+                Optimize for Preferences
+              </option>
             </select>
           </label>
           <label>
             Optimization effort
             <select
               value={pending.effort}
-              onChange={(event) => setPending({
-                effort: event.currentTarget.value as typeof pending.effort,
-              })}
+              onChange={(event) =>
+                setPending({
+                  effort: event.currentTarget.value as typeof pending.effort,
+                })
+              }
             >
               <option value="fast">Fast</option>
               <option value="balanced">Balanced</option>
@@ -298,20 +724,72 @@ function App() {
           weights={difficultyWeights}
           onWeightsChange={setDifficultyWeights}
         />
+        {configurationIssues.length > 0 && (
+          <ul role="alert" aria-label="Physical configuration errors">
+            {configurationIssues.map((issue, index) => (
+              <li key={`${issue.field}-${index}`}>{issue.message}</li>
+            ))}
+          </ul>
+        )}
       </aside>
 
       <section className="viewport-panel" aria-label="Maze viewport">
         <div className="viewport-empty">
-          <p className="job-status" role="status">Status: {feedback}</p>
+          <p className="job-status" role="status">
+            Status: {feedback}
+          </p>
           {progress && <GenerationProgress progress={progress} />}
           {renderedCandidate ? (
             <>
               <p>Rendered maze: {renderedCandidate.metadata.id}</p>
+              <dl aria-label="Generated geometry metrics">
+                <dt>Actual generated dimensions</dt>
+                <dd>
+                  {renderedCandidate.geometry.boundsWidthMeters} m ×{" "}
+                  {renderedCandidate.geometry.boundsDepthMeters} m
+                </dd>
+                <dt>Actual corridor width</dt>
+                <dd>
+                  {renderedCandidate.geometry.gridAllocation
+                    ?.corridorWidthMeters ?? "Unavailable"}{" "}
+                  m
+                </dd>
+                <dt>Achieved topology-node count</dt>
+                <dd>{renderedCandidate.topology.nodes.length}</dd>
+              </dl>
               <p>
-                Verification: {renderedCandidate.metadata.verificationStatus} ({renderedCandidate.metadata.verificationScope})
+                Rendered generation seed:{" "}
+                <code aria-label="Rendered generation seed">
+                  {renderedSnapshot?.config.seed ?? "Unavailable"}
+                </code>
+              </p>
+              <button
+                type="button"
+                disabled={!renderedSnapshot}
+                onClick={() =>
+                  renderedSnapshot &&
+                  void copyRenderedSeed(
+                    renderedSnapshot.config.seed,
+                    useApplicationStore.getState().reportSuccess,
+                    useApplicationStore.getState().reportFailure,
+                  )
+                }
+              >
+                Copy rendered seed
+              </button>
+              <p>
+                Rendered candidate seed:{" "}
+                <code>{renderedCandidate.metadata.seed}</code>
+              </p>
+              <p>
+                Verification: {renderedCandidate.metadata.verificationStatus} (
+                {renderedCandidate.metadata.verificationScope})
               </p>
               {renderedCandidate.togglePair && (
-                <p>Toggle pair verified: wall present unsolvable; wall removed solvable.</p>
+                <p>
+                  Toggle pair verified: wall present unsolvable; wall removed
+                  solvable.
+                </p>
               )}
               {renderedCandidate.difficulty && (
                 <SubmittedDifficultySummary
@@ -319,11 +797,19 @@ function App() {
                   scope={renderedCandidate.difficulty.scope}
                 />
               )}
-              {renderedCandidate.completionRoute?.status === 'unavailable' && (
-                <p>Completion route unavailable: {renderedCandidate.completionRoute.reason}.</p>
+              {renderedCandidate.completionRoute?.status === "unavailable" && (
+                <p>
+                  Completion route unavailable:{" "}
+                  {renderedCandidate.completionRoute.reason}.
+                </p>
               )}
-              {renderedCandidate.modificationCandidates.status !== 'complete' && (
-                <p>Candidate analysis {renderedCandidate.modificationCandidates.status}: {renderedCandidate.modificationCandidates.reason}.</p>
+              {renderedCandidate.modificationCandidates.status !==
+                "complete" && (
+                <p>
+                  Candidate analysis{" "}
+                  {renderedCandidate.modificationCandidates.status}:{" "}
+                  {renderedCandidate.modificationCandidates.reason}.
+                </p>
               )}
               <MazeViewport
                 key={renderedCandidate.metadata.id}
@@ -335,14 +821,20 @@ function App() {
               />
             </>
           ) : (
-            <svg viewBox="0 0 800 500" role="img" aria-label="Read-only maze viewport">
-              <text x="400" y="250" textAnchor="middle" fill="currentColor">No rendered maze</text>
+            <svg
+              viewBox="0 0 800 500"
+              role="img"
+              aria-label="Read-only maze viewport"
+            >
+              <text x="400" y="250" textAnchor="middle" fill="currentColor">
+                No rendered maze
+              </text>
             </svg>
           )}
         </div>
       </section>
     </main>
-  )
+  );
 }
 
-export default App
+export default App;

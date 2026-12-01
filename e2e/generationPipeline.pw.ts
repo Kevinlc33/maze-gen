@@ -4,6 +4,8 @@ import AxeBuilder from '@axe-core/playwright'
 test('Generate publishes only a verified browser-worker candidate', async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('Design width').fill('60')
+  await page.getByLabel('Seed mode').selectOption('fixed')
+  await page.getByLabel('Fixed seed').fill('browser-e2e-reproducible-seed')
   await page.getByRole('button', { name: 'Generate', exact: true }).click()
 
   await expect(page.getByRole('status')).toContainText('Generation complete', { timeout: 30_000 })

@@ -98,6 +98,22 @@ Chamber interiors SHALL preserve configured usable area and construction increme
 ### Requirement: Entrance and exit are ordinary-corridor openings
 The entrance and final exit SHALL be perimeter openings connected to ordinary corridor nodes, never chamber nodes. Chambers SHALL be internal maze features and MAY contain subgoals but SHALL NOT be required. External entrance and exit rooms SHALL remain outside maze generation, topology, verification and difficulty analysis.
 
+#### Scenario: Endpoint preferences resolve to physical interfaces
+- **WHEN** endpoint wall and position preferences are submitted
+- **THEN** each preference SHALL resolve to the nearest feasible perimeter corridor interface using the submitted seed for randomized choices, and the resolved wall, position, and logical terminal node SHALL be retained
+
+#### Scenario: Same-wall endpoints are distinct
+- **WHEN** entrance and exit resolve to one perimeter wall
+- **THEN** they SHALL use distinct logical terminal nodes and nonoverlapping physical openings
+
+#### Scenario: Explicit endpoint placements conflict
+- **WHEN** both explicit endpoint preferences resolve to the same terminal interface or overlapping openings
+- **THEN** the candidate SHALL be rejected with an actionable conflict rather than silently moving either endpoint
+
+#### Scenario: Randomized endpoint placements conflict
+- **WHEN** randomized endpoint preferences have multiple feasible placements
+- **THEN** the generator SHALL resolve a nonconflicting pair deterministically from the submitted seed
+
 #### Scenario: A chamber is configured
 - **WHEN** one or more internal chambers are enabled
 - **THEN** no chamber assignment SHALL occupy the entrance or exit node, and external rooms SHALL not be generated or included in maze geometry
@@ -158,6 +174,10 @@ Generation SHALL reserve chamber space before topology generation or determinist
 
 ### Requirement: Generation parameters participate in reproducibility
 A candidate SHALL account for dimensions, units, topology, geometry mode, passage width, corridor width, wall thickness, increments, chambers, objectives, progression, doors, solvability, wall placement, structural targets, weights, seed, strategy, and effort.
+
+#### Scenario: Endpoint preferences and resolution participate in identity
+- **WHEN** a candidate is identified or its evidence is persisted
+- **THEN** its endpoint preferences and resolved physical endpoints, including their logical terminal nodes, SHALL be bound to the appropriate candidate identity and provenance
 
 #### Scenario: Deterministic candidate selection
 - **WHEN** all relevant parameters and algorithm versions are identical

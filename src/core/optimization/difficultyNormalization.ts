@@ -1,16 +1,17 @@
-import type { DifficultyMetricValues } from './difficultyMetrics'
+import type { DifficultyMetricValues } from "./difficultyMetrics";
 
-export const DIFFICULTY_REFERENCE_SCALES: Readonly<DifficultyMetricValues> = Object.freeze({
-  distanceMeters: 100,
-  decisionComplexityBits: 16,
-  requiredBacktrackingMeters: 40,
-  misleadingBranches: 16,
-  progressionComplexity: 16,
-})
+export const DIFFICULTY_REFERENCE_SCALES: Readonly<DifficultyMetricValues> =
+  Object.freeze({
+    distanceMeters: 100,
+    decisionComplexityBits: 16,
+    requiredBacktrackingMeters: 40,
+    misleadingBranches: 16,
+    progressionComplexity: 16,
+  });
 
 function normalizeValue(value: number, scale: number): number {
-  if (value === 0) return 0
-  return value / (value + scale)
+  if (value === 0) return 0;
+  return value / (value + scale);
 }
 
 export function normalizeDifficultyMetrics(
@@ -37,5 +38,5 @@ export function normalizeDifficultyMetrics(
       values.progressionComplexity,
       DIFFICULTY_REFERENCE_SCALES.progressionComplexity,
     ),
-  }
+  };
 }

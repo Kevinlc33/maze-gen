@@ -34,9 +34,21 @@ The application SHALL reject unsupported or contradictory parameters before gene
 ### Requirement: Reproduction uses explicit seeds
 The application SHALL allow a user seed or generate a seed and SHALL derive candidate seeds deterministically.
 
+#### Scenario: Random seed is the default
+- **WHEN** a generation job is submitted in random seed mode
+- **THEN** the application SHALL generate a fresh base seed for that job, resolve it before creating the immutable snapshot, and retain it with the rendered design
+
+#### Scenario: Fixed seed reproduces a design
+- **WHEN** the user submits a fixed seed with otherwise identical configuration and compatible algorithm versions
+- **THEN** base-seed resolution, candidate derivation, optimization, selected identity, and generated geometry SHALL be reproducible
+
 #### Scenario: Identical inputs reproduce results
 - **WHEN** identical parameters, seed, and algorithm version are supplied
 - **THEN** candidate generation and selection SHALL produce identical geometry and logical configuration
+
+#### Scenario: Rendered seed is inspected
+- **WHEN** a design is rendered
+- **THEN** the actual resolved base seed SHALL be displayed and copyable independently of later pending seed edits
 
 ### Requirement: Configuration includes the complete V1 parameter set
 The sidebar SHALL expose design area and units, topology, geometry mode, wall thickness, minimum passage width, construction increment, corridor width, chambers, objectives, progression, doors, solvability mode, designated-wall placement, structural-complexity target, difficulty weights, optimization strategy, effort, seed, display, export, and sharing options.
@@ -48,6 +60,36 @@ The sidebar SHALL expose design area and units, topology, geometry mode, wall th
 #### Scenario: Display unit is meters or feet
 - **WHEN** the user selects meters or feet
 - **THEN** canonical metric geometry SHALL remain unchanged while annotations and entry values use the selected unit
+
+#### Scenario: Physical constraints and chambers are configured
+- **WHEN** the user edits wall thickness, minimum passage width, optional uniform corridor width, construction increment, or an individual chamber's enablement or area
+- **THEN** only pending configuration SHALL change and the existing validation and physical constraints SHALL remain in force
+
+### Requirement: Seed mode is explicit
+Pending configuration SHALL distinguish random and fixed base-seed modes, with random as the default. A generation job SHALL use a fresh random base seed or the supplied fixed seed, resolve that choice before snapshotting, and retain the resolved seed in the immutable job and rendered configuration.
+
+#### Scenario: Regeneration uses random mode
+- **WHEN** Generate or Regenerate is submitted again without changing pending configuration in random mode
+- **THEN** the new job SHALL receive a fresh base seed rather than reusing a prior rendered seed or the legacy `maze-default` value
+
+#### Scenario: Fixed mode uses the supplied seed
+- **WHEN** a non-empty fixed seed is submitted
+- **THEN** it SHALL be used unchanged as the base seed for deterministic candidate derivation
+
+### Requirement: Perimeter endpoint preferences are configurable
+Entrance and exit SHALL have independent wall and position preferences. Walls SHALL be north, south, east, west, or random; positions SHALL be start, middle, end, or random. Defaults SHALL be entrance south/middle and exit north/middle.
+
+#### Scenario: Endpoint orientation labels are presented
+- **WHEN** the selected wall is north or south
+- **THEN** start, middle, and end SHALL be presented as left, middle, and right
+
+#### Scenario: Endpoint orientation labels are presented vertically
+- **WHEN** the selected wall is east or west
+- **THEN** start, middle, and end SHALL be presented as top, middle, and bottom
+
+#### Scenario: Endpoint preferences remain pending
+- **WHEN** either endpoint preference changes
+- **THEN** the current rendered geometry SHALL remain unchanged until a valid generation job publishes
 
 #### Scenario: Structural target is configured
 - **WHEN** the user changes the structural-complexity target

@@ -1,29 +1,35 @@
-import { describe, expect, it } from 'vitest'
-import type { MazeGeometry } from './models'
-import { validateEndpoints } from './endpoints'
-import { cloneGeometry } from './clone'
+import { describe, expect, it } from "vitest";
+import type { MazeGeometry } from "./models";
+import { validateEndpoints } from "./endpoints";
+import { cloneGeometry } from "./clone";
 
-describe('maze geometry serialization', () => {
-  it('round trips stable wall, chamber, portal, entrance, and exit data', () => {
+describe("maze geometry serialization", () => {
+  it("round trips stable wall, chamber, portal, entrance, and exit data", () => {
     const geometry: MazeGeometry = {
-      schemaVersion: '2',
-      levelId: 'level-1',
+      schemaVersion: "2",
+      levelId: "level-1",
       boundsWidthMeters: 40,
       boundsDepthMeters: 40,
       walls: [
         {
-          id: 'wall-1',
-          kind: 'straight',
+          id: "wall-1",
+          kind: "straight",
           start: { x: 0, y: 0 },
           end: { x: 10, y: 0 },
           thicknessMeters: 1,
         },
       ],
-      solidRegions: [{ id: 'solid-1', kind: 'rectangle', bounds: { minX: 6, maxX: 8, minY: 6, maxY: 8 } }],
+      solidRegions: [
+        {
+          id: "solid-1",
+          kind: "rectangle",
+          bounds: { minX: 6, maxX: 8, minY: 6, maxY: 8 },
+        },
+      ],
       chambers: [
         {
-          id: 'chamber-1',
-          kind: 'rectangle',
+          id: "chamber-1",
+          kind: "rectangle",
           areaMetersSquared: 16,
           points: [
             { x: 1, y: 1 },
@@ -35,41 +41,41 @@ describe('maze geometry serialization', () => {
       ],
       portals: [
         {
-          id: 'door-1',
-          kind: 'portal',
-          type: 'ordinary',
+          id: "door-1",
+          kind: "portal",
+          type: "ordinary",
           position: { x: 5, y: 2 },
           widthMeters: 1,
-          connectedRegionIds: ['region-1', 'region-2'],
+          connectedRegionIds: ["region-1", "region-2"],
           dependencies: [],
         },
       ],
       entrance: {
-        id: 'entrance',
-        kind: 'entrance',
+        id: "entrance",
+        kind: "entrance",
         position: { x: 0, y: 20 },
-        connectedRegionId: 'region-1',
+        connectedRegionId: "region-1",
       },
       exit: {
-        id: 'exit',
-        kind: 'exit',
+        id: "exit",
+        kind: "exit",
         position: { x: 40, y: 20 },
-        connectedRegionId: 'region-2',
+        connectedRegionId: "region-2",
       },
-    }
+    };
 
-    const restored = JSON.parse(JSON.stringify(geometry)) as MazeGeometry
+    const restored = JSON.parse(JSON.stringify(geometry)) as MazeGeometry;
 
-    expect(restored).toEqual(geometry)
-    expect(restored.walls[0].id).toBe('wall-1')
-    expect(restored.entrance.kind).toBe('entrance')
-    expect(restored.exit.kind).toBe('exit')
-  })
+    expect(restored).toEqual(geometry);
+    expect(restored.walls[0].id).toBe("wall-1");
+    expect(restored.entrance.kind).toBe("entrance");
+    expect(restored.exit.kind).toBe("exit");
+  });
 
-  it('rejects inaccessible or out-of-bounds endpoints', () => {
+  it("rejects inaccessible or out-of-bounds endpoints", () => {
     const geometry: MazeGeometry = {
-      schemaVersion: '2',
-      levelId: 'level-1',
+      schemaVersion: "2",
+      levelId: "level-1",
       boundsWidthMeters: 40,
       boundsDepthMeters: 40,
       walls: [],
@@ -77,46 +83,71 @@ describe('maze geometry serialization', () => {
       chambers: [],
       portals: [],
       entrance: {
-        id: 'entrance',
-        kind: 'entrance',
+        id: "entrance",
+        kind: "entrance",
         position: { x: -1, y: 20 },
-        connectedRegionId: '',
+        connectedRegionId: "",
       },
       exit: {
-        id: 'exit',
-        kind: 'exit',
+        id: "exit",
+        kind: "exit",
         position: { x: 41, y: 20 },
-        connectedRegionId: '',
+        connectedRegionId: "",
       },
-    }
+    };
 
-    expect(validateEndpoints(geometry).map((issue) => issue.field)).toEqual(['entrance', 'exit'])
-  })
+    expect(validateEndpoints(geometry).map((issue) => issue.field)).toEqual([
+      "entrance",
+      "exit",
+    ]);
+  });
 
-  it('deep-clones solid geometry so wall changes cannot alter the source solids', () => {
+  it("deep-clones solid geometry so wall changes cannot alter the source solids", () => {
     const geometry: MazeGeometry = {
-      schemaVersion: '2',
-      levelId: 'solid-clone',
+      schemaVersion: "2",
+      levelId: "solid-clone",
       boundsWidthMeters: 10,
       boundsDepthMeters: 10,
-      walls: [{ id: 'wall', kind: 'straight', start: { x: 2, y: 1 }, end: { x: 2, y: 9 }, thicknessMeters: 1 }],
-      solidRegions: [{
-        id: 'solid',
-        kind: 'rectangle',
-        bounds: { minX: 4, maxX: 6, minY: 4, maxY: 6 },
-      }],
+      walls: [
+        {
+          id: "wall",
+          kind: "straight",
+          start: { x: 2, y: 1 },
+          end: { x: 2, y: 9 },
+          thicknessMeters: 1,
+        },
+      ],
+      solidRegions: [
+        {
+          id: "solid",
+          kind: "rectangle",
+          bounds: { minX: 4, maxX: 6, minY: 4, maxY: 6 },
+        },
+      ],
       chambers: [],
       portals: [],
-      entrance: { id: 'in', kind: 'entrance', position: { x: 1, y: 1 }, connectedRegionId: 'a' },
-      exit: { id: 'out', kind: 'exit', position: { x: 9, y: 9 }, connectedRegionId: 'b' },
-    }
-    const cloned = cloneGeometry(geometry)
-    cloned.walls = []
+      entrance: {
+        id: "in",
+        kind: "entrance",
+        position: { x: 1, y: 1 },
+        connectedRegionId: "a",
+      },
+      exit: {
+        id: "out",
+        kind: "exit",
+        position: { x: 9, y: 9 },
+        connectedRegionId: "b",
+      },
+    };
+    const cloned = cloneGeometry(geometry);
+    cloned.walls = [];
 
-    expect(cloned.solidRegions).toEqual(geometry.solidRegions)
-    expect(cloned.solidRegions).not.toBe(geometry.solidRegions)
-    expect(cloned.solidRegions[0].bounds).not.toBe(geometry.solidRegions[0].bounds)
-    cloned.solidRegions[0].bounds.minX = 5
-    expect(geometry.solidRegions[0].bounds.minX).toBe(4)
-  })
-})
+    expect(cloned.solidRegions).toEqual(geometry.solidRegions);
+    expect(cloned.solidRegions).not.toBe(geometry.solidRegions);
+    expect(cloned.solidRegions[0].bounds).not.toBe(
+      geometry.solidRegions[0].bounds,
+    );
+    cloned.solidRegions[0].bounds.minX = 5;
+    expect(geometry.solidRegions[0].bounds.minX).toBe(4);
+  });
+});

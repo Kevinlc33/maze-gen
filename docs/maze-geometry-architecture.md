@@ -420,6 +420,14 @@ The viewport must render actual perimeter geometry rather than fabricate an encl
 
 If the occupied maze footprint differs from the configured maximum design bounds, the distinction must be represented truthfully.
 
+### 8.5 Configurable endpoint placement
+
+Entrance and exit preferences are independent. Each preference selects north, south, east, west, or random, and start, middle, end, or random. The default entrance is south/middle and the default exit is north/middle. Start/middle/end refer to left/middle/right on north/south walls and top/middle/bottom on east/west walls.
+
+Resolve each preference to the nearest feasible perimeter corridor interface. Use the submitted seed for deterministic randomized wall and position selection and tie-breaking. Reject conflicting explicit placements. Randomized choices must resolve to distinct, nonoverlapping openings and distinct ordinary-corridor terminal nodes, including when both endpoints share a wall. Endpoints must never be assigned to chambers.
+
+Resolved endpoint walls, positions, terminal nodes, and authored preferences are part of the design's reproducibility contract. Do not assume a fixed entrance side, exit side, corner cell, or separation between endpoints.
+
 ## 9. Topology resolution and physical sizing
 
 ### 9.1 Distinct quantities
@@ -1111,6 +1119,12 @@ Do not silently reinterpret legacy configurations under incompatible semantics.
 
 Implementation of unrelated persistence functionality remains outside the immediate remediation.
 
+### 20.6 Seed and endpoint compatibility
+
+Random is the default seed mode and creates a fresh base seed per submitted generation job. Resolve the seed before creating the immutable job snapshot. Fixed mode uses the supplied seed unchanged. Candidate seed derivation, optimization selection, identity, and provenance remain deterministic from the resolved base seed and candidate index. Display and copy the actual base seed retained by the rendered configuration; later pending edits must not change it.
+
+Persist both seed mode and the resolved base seed. A reconstruction or share payload must use the resolved seed rather than generating another random seed. Endpoint preferences and resolved perimeter wall/position/logical-node results must be included in appropriate candidate identity, provenance, and persisted project/share data.
+
 ## 21. Independent geometric acceptance fixtures
 
 Add independently specified geometric fixtures before or alongside remediation.
@@ -1218,7 +1232,7 @@ For each fixture, record:
 - Expected overlay availability.
 - Per-axis spatial utilization and chamber interior aspect ratios.
 
-The three failed live-acceptance viewport configurations are mandatory repeatable regressions: orthogonal mazes configured at 40 m × 40 m, 120 m × 80 m and 160 m × 80 m. Each must demonstrate at least 75% occupied utilization on both design axes, bounded local chamber footprints, continuous corridor spacing, and entrance and exit openings attached to ordinary corridor nodes.
+The live-acceptance viewport configurations are mandatory repeatable regressions: orthogonal mazes configured at 40 m × 40 m / 100 nodes, 40 m × 40 m / 300 nodes, 120 m × 80 m / 100 nodes, and 160 m × 80 m / 400 nodes. Each must demonstrate at least 75% occupied utilization on both design axes, bounded local chamber footprints, continuous corridor spacing, and entrance and exit openings attached to ordinary corridor nodes. Inspect the physical configuration controls, resolved and copyable seed, actual generated dimensions, corridor width, and achieved topology-node count in the production application.
 
 Visual fixtures must demonstrate recognizable maze geometry, continuous corridors, intentional perimeter openings and genuine chambers.
 
@@ -1374,6 +1388,7 @@ This section describes the current remediation effort. It is an implementation w
 - Document deterministic sizing and corridor-width policies.
 - Document chamber target accounting.
 - Define physical clearance and quantization semantics.
+- Reconcile random/fixed seed management, configurable perimeter endpoint placement, and physical configuration controls with the affected OpenSpec contracts.
 - Add explicit tracked remediation tasks and dependencies.
 - Preserve existing task IDs and completion history.
 
@@ -1424,6 +1439,9 @@ Adapt all directly affected production paths:
 - Candidate publication.
 - Verified route overlays.
 - Physical viewport rendering.
+- Seed resolution before immutable job snapshotting and rendered-seed presentation.
+- Perimeter endpoint preference resolution and same-wall opening verification.
+- Pending physical-configuration controls and authoritative generated-dimension readouts.
 
 Do not leave required functionality implemented only as disconnected helpers.
 

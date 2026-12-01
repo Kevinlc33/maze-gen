@@ -1,228 +1,416 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
-import type { MazeGeometry } from '../core/geometry/models'
-import { MazeViewport } from './MazeViewport'
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { MazeGeometry } from "../core/geometry/models";
+import { MazeViewport } from "./MazeViewport";
 
 const geometry: MazeGeometry = {
-  schemaVersion: '2',
-  levelId: 'viewport-reference',
+  schemaVersion: "2",
+  levelId: "viewport-reference",
   boundsWidthMeters: 20,
   boundsDepthMeters: 10,
-  walls: [{ id: 'wall', kind: 'straight', start: { x: 2, y: 3 }, end: { x: 8, y: 3 }, thicknessMeters: 0.5 }],
+  walls: [
+    {
+      id: "wall",
+      kind: "straight",
+      start: { x: 2, y: 3 },
+      end: { x: 8, y: 3 },
+      thicknessMeters: 0.5,
+    },
+  ],
   solidRegions: [],
   chambers: [],
   portals: [],
-  entrance: { id: 'in', kind: 'entrance', position: { x: 1, y: 1 }, connectedRegionId: 'a' },
-  exit: { id: 'out', kind: 'exit', position: { x: 19, y: 9 }, connectedRegionId: 'b' },
-}
+  entrance: {
+    id: "in",
+    kind: "entrance",
+    position: { x: 1, y: 1 },
+    connectedRegionId: "a",
+  },
+  exit: {
+    id: "out",
+    kind: "exit",
+    position: { x: 19, y: 9 },
+    connectedRegionId: "b",
+  },
+};
 
-describe('read-only maze viewport', () => {
-  it('renders authoritative dimensions and navigates without mutating geometry', () => {
-    const before = structuredClone(geometry)
-    render(<MazeViewport geometry={geometry} />)
-    const svg = screen.getByRole('img', { name: 'Read-only maze viewport' })
-    expect(svg).toHaveAttribute('viewBox', '0 0 20 10')
-    const wall = screen.getByTestId('wall-wall')
-    expect(wall).toHaveAttribute('x1', '2')
-    expect(wall).toHaveAttribute('stroke-width', '0.5')
-    expect(wall).toHaveAttribute('stroke-linecap', 'square')
-    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
-    expect(svg).not.toHaveAttribute('viewBox', '0 0 20 10')
-    const zoomed = svg.getAttribute('viewBox')
-    fireEvent.click(screen.getByRole('button', { name: 'Pan right' }))
-    expect(svg.getAttribute('viewBox')).not.toBe(zoomed)
-    fireEvent.click(screen.getByRole('button', { name: 'Fit' }))
-    expect(svg).toHaveAttribute('viewBox', '0 0 20 10')
-    expect(geometry).toEqual(before)
-  })
+describe("read-only maze viewport", () => {
+  it("renders authoritative dimensions and navigates without mutating geometry", () => {
+    const before = structuredClone(geometry);
+    render(<MazeViewport geometry={geometry} />);
+    const svg = screen.getByRole("img", { name: "Read-only maze viewport" });
+    expect(svg).toHaveAttribute("viewBox", "0 0 20 10");
+    const wall = screen.getByTestId("wall-wall");
+    expect(wall).toHaveAttribute("x1", "2");
+    expect(wall).toHaveAttribute("stroke-width", "0.5");
+    expect(wall).toHaveAttribute("stroke-linecap", "square");
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(svg).not.toHaveAttribute("viewBox", "0 0 20 10");
+    const zoomed = svg.getAttribute("viewBox");
+    fireEvent.click(screen.getByRole("button", { name: "Pan right" }));
+    expect(svg.getAttribute("viewBox")).not.toBe(zoomed);
+    fireEvent.click(screen.getByRole("button", { name: "Fit" }));
+    expect(svg).toHaveAttribute("viewBox", "0 0 20 10");
+    expect(geometry).toEqual(before);
+  });
 
-  it('toggles grid, scale, and dimension annotations without changing geometry', () => {
-    const before = structuredClone(geometry)
-    render(<MazeViewport geometry={geometry} />)
-    fireEvent.click(screen.getByLabelText('Grid'))
-    fireEvent.click(screen.getByLabelText('Scale'))
-    fireEvent.click(screen.getByLabelText('Dimensions'))
-    expect(screen.getByLabelText('Grid overlay')).toBeInTheDocument()
-    expect(screen.getByLabelText('Scale indicator')).toHaveTextContent('m')
-    expect(screen.getByLabelText('Dimension annotations')).toHaveTextContent('20 m')
-    fireEvent.click(screen.getByLabelText('Grid'))
-    fireEvent.click(screen.getByLabelText('Scale'))
-    fireEvent.click(screen.getByLabelText('Dimensions'))
-    expect(screen.queryByLabelText('Grid overlay')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Scale indicator')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Dimension annotations')).not.toBeInTheDocument()
-    expect(geometry).toEqual(before)
-  })
+  it("toggles grid, scale, and dimension annotations without changing geometry", () => {
+    const before = structuredClone(geometry);
+    render(<MazeViewport geometry={geometry} />);
+    fireEvent.click(screen.getByLabelText("Grid"));
+    fireEvent.click(screen.getByLabelText("Scale"));
+    fireEvent.click(screen.getByLabelText("Dimensions"));
+    expect(screen.getByLabelText("Grid overlay")).toBeInTheDocument();
+    expect(screen.getByLabelText("Scale indicator")).toHaveTextContent("m");
+    expect(screen.getByLabelText("Dimension annotations")).toHaveTextContent(
+      "20 m",
+    );
+    fireEvent.click(screen.getByLabelText("Grid"));
+    fireEvent.click(screen.getByLabelText("Scale"));
+    fireEvent.click(screen.getByLabelText("Dimensions"));
+    expect(screen.queryByLabelText("Grid overlay")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Scale indicator")).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Dimension annotations"),
+    ).not.toBeInTheDocument();
+    expect(geometry).toEqual(before);
+  });
 
-  it('pans in both axes and zooms back out without changing the geometry', () => {
-    const before = structuredClone(geometry)
-    render(<MazeViewport geometry={geometry} />)
-    const svg = screen.getByRole('img', { name: 'Read-only maze viewport' })
-    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
-    const initial = svg.getAttribute('viewBox')
-    fireEvent.click(screen.getByRole('button', { name: 'Pan left' }))
-    expect(svg.getAttribute('viewBox')).not.toBe(initial)
-    fireEvent.click(screen.getByRole('button', { name: 'Pan right' }))
-    expect(svg.getAttribute('viewBox')).toBe(initial)
-    fireEvent.click(screen.getByRole('button', { name: 'Pan up' }))
-    expect(svg.getAttribute('viewBox')).not.toBe(initial)
-    fireEvent.click(screen.getByRole('button', { name: 'Pan down' }))
-    expect(svg.getAttribute('viewBox')).toBe(initial)
-    fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }))
-    expect(svg).toHaveAttribute('viewBox', '0 0 20 10')
-    expect(geometry).toEqual(before)
-  })
+  it("pans in both axes and zooms back out without changing the geometry", () => {
+    const before = structuredClone(geometry);
+    render(<MazeViewport geometry={geometry} />);
+    const svg = screen.getByRole("img", { name: "Read-only maze viewport" });
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    const initial = svg.getAttribute("viewBox");
+    fireEvent.click(screen.getByRole("button", { name: "Pan left" }));
+    expect(svg.getAttribute("viewBox")).not.toBe(initial);
+    fireEvent.click(screen.getByRole("button", { name: "Pan right" }));
+    expect(svg.getAttribute("viewBox")).toBe(initial);
+    fireEvent.click(screen.getByRole("button", { name: "Pan up" }));
+    expect(svg.getAttribute("viewBox")).not.toBe(initial);
+    fireEvent.click(screen.getByRole("button", { name: "Pan down" }));
+    expect(svg.getAttribute("viewBox")).toBe(initial);
+    fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+    expect(svg).toHaveAttribute("viewBox", "0 0 20 10");
+    expect(geometry).toEqual(before);
+  });
 
-  it('renders an arc, chamber, and physical portal at their actual coordinates', () => {
-    render(<MazeViewport geometry={{
-      ...geometry,
-      walls: [{ id: 'arc', kind: 'circular', center: { x: 10, y: 5 }, radiusMeters: 2, startAngleRadians: 0, endAngleRadians: Math.PI / 2, thicknessMeters: 0.5 }],
-      chambers: [{ id: 'room', kind: 'rectangle', areaMetersSquared: 4, points: [{ x: 1, y: 1 }, { x: 3, y: 1 }, { x: 3, y: 3 }] }],
-      portals: [{ id: 'door', kind: 'portal', type: 'secret', position: { x: 4, y: 5 }, widthMeters: 1, connectedRegionIds: ['a', 'b'], dependencies: [] }],
-    }} />)
-    expect(screen.getByTestId('wall-arc')).toHaveAttribute('d', 'M 12 5 A 2 2 0 0 1 10 7')
-    expect(screen.getByText('secret door').parentElement).toHaveAttribute('cx', '4')
-    expect(document.querySelector('polygon')).toHaveAttribute('points', '1,1 3,1 3,3')
-    const door = screen.getByText('secret door').parentElement!
-    const radius = door.getAttribute('r')
-    fireEvent.click(screen.getByLabelText('Secret doors'))
-    expect(Number(door.getAttribute('r'))).toBe(Number(radius) * 2)
-    fireEvent.click(screen.getByLabelText('Chambers'))
-    expect(document.querySelector('polygon')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByLabelText('Entrance and exit'))
-    expect(screen.queryByText('Entrance')).not.toBeInTheDocument()
-    expect(screen.queryByText('Exit')).not.toBeInTheDocument()
-  })
+  it("renders an arc, chamber, and physical portal at their actual coordinates", () => {
+    render(
+      <MazeViewport
+        geometry={{
+          ...geometry,
+          walls: [
+            {
+              id: "arc",
+              kind: "circular",
+              center: { x: 10, y: 5 },
+              radiusMeters: 2,
+              startAngleRadians: 0,
+              endAngleRadians: Math.PI / 2,
+              thicknessMeters: 0.5,
+            },
+          ],
+          chambers: [
+            {
+              id: "room",
+              kind: "rectangle",
+              areaMetersSquared: 4,
+              points: [
+                { x: 1, y: 1 },
+                { x: 3, y: 1 },
+                { x: 3, y: 3 },
+              ],
+            },
+          ],
+          portals: [
+            {
+              id: "door",
+              kind: "portal",
+              type: "secret",
+              position: { x: 4, y: 5 },
+              widthMeters: 1,
+              connectedRegionIds: ["a", "b"],
+              dependencies: [],
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("wall-arc")).toHaveAttribute(
+      "d",
+      "M 12 5 A 2 2 0 0 1 10 7",
+    );
+    expect(screen.getByText("secret door").parentElement).toHaveAttribute(
+      "cx",
+      "4",
+    );
+    expect(document.querySelector("polygon")).toHaveAttribute(
+      "points",
+      "1,1 3,1 3,3",
+    );
+    const door = screen.getByText("secret door").parentElement!;
+    const radius = door.getAttribute("r");
+    fireEvent.click(screen.getByLabelText("Secret doors"));
+    expect(Number(door.getAttribute("r"))).toBe(Number(radius) * 2);
+    fireEvent.click(screen.getByLabelText("Chambers"));
+    expect(document.querySelector("polygon")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Entrance and exit"));
+    expect(screen.queryByText("Entrance")).not.toBeInTheDocument();
+    expect(screen.queryByText("Exit")).not.toBeInTheDocument();
+  });
 
-  it('renders authoritative solid regions and highlights modified candidate bounds', () => {
+  it("renders authoritative solid regions and highlights modified candidate bounds", () => {
     const reference: MazeGeometry = {
       ...geometry,
-      solidRegions: [{
-        id: 'solid',
-        kind: 'rectangle',
-        bounds: { minX: 4, maxX: 6, minY: 4, maxY: 6 },
-      }],
-    }
+      solidRegions: [
+        {
+          id: "solid",
+          kind: "rectangle",
+          bounds: { minX: 4, maxX: 6, minY: 4, maxY: 6 },
+        },
+      ],
+    };
     const candidate: MazeGeometry = {
       ...reference,
-      solidRegions: [{
-        id: 'solid',
-        kind: 'rectangle',
-        bounds: { minX: 5, maxX: 7, minY: 4, maxY: 6 },
-      }],
-    }
-    render(<MazeViewport geometry={reference} candidateOverlays={[{ id: 'solid-change', geometry: candidate }]} />)
+      solidRegions: [
+        {
+          id: "solid",
+          kind: "rectangle",
+          bounds: { minX: 5, maxX: 7, minY: 4, maxY: 6 },
+        },
+      ],
+    };
+    render(
+      <MazeViewport
+        geometry={reference}
+        candidateOverlays={[{ id: "solid-change", geometry: candidate }]}
+      />,
+    );
 
-    const solid = screen.getByTestId('solid-region-solid')
-    expect(solid).toHaveAttribute('x', '4')
-    expect(solid).toHaveAttribute('width', '2')
-    fireEvent.click(screen.getByLabelText('Difficulty candidates'))
-    expect(screen.getByText('Added solid region: solid').parentElement).toHaveAttribute('x', '5')
-    expect(screen.getByText('Removed solid region: solid').parentElement).toHaveAttribute('x', '4')
-  })
+    const solid = screen.getByTestId("solid-region-solid");
+    expect(solid).toHaveAttribute("x", "4");
+    expect(solid).toHaveAttribute("width", "2");
+    fireEvent.click(screen.getByLabelText("Difficulty candidates"));
+    expect(
+      screen.getByText("Added solid region: solid").parentElement,
+    ).toHaveAttribute("x", "5");
+    expect(
+      screen.getByText("Removed solid region: solid").parentElement,
+    ).toHaveAttribute("x", "4");
+  });
 
-  it('highlights restricted doors and selects an informational candidate without editing geometry', () => {
+  it("highlights restricted doors and selects an informational candidate without editing geometry", () => {
     const reference: MazeGeometry = {
       ...geometry,
-      portals: [{ id: 'locked', kind: 'portal', type: 'subgoal-dependent', position: { x: 4, y: 5 }, widthMeters: 1, connectedRegionIds: ['a', 'b'], dependencies: ['key'] }],
-    }
-    const before = structuredClone(reference)
-    render(<MazeViewport geometry={reference} candidateOverlays={[
-      { id: 'first', geometry: reference },
-      { id: 'second', geometry: { ...reference, walls: [] } },
-    ]} />)
-    const door = screen.getByText('subgoal-dependent door').parentElement!
-    const radius = Number(door.getAttribute('r'))
-    fireEvent.click(screen.getByLabelText('Restricted doors'))
-    expect(Number(door.getAttribute('r'))).toBe(radius * 2)
-    fireEvent.click(screen.getByLabelText('Difficulty candidates'))
-    expect(screen.getByLabelText('Difficulty candidate overlay').querySelectorAll('line')).toHaveLength(0)
-    fireEvent.change(screen.getByLabelText('Candidate overlay'), { target: { value: '1' } })
-    expect(screen.getByText('Removed wall: wall').parentElement).toHaveAttribute('stroke-dasharray')
-    expect(screen.getByText('Removed wall: wall').parentElement).toHaveAttribute('stroke-linecap', 'square')
-    expect(reference).toEqual(before)
-  })
+      portals: [
+        {
+          id: "locked",
+          kind: "portal",
+          type: "subgoal-dependent",
+          position: { x: 4, y: 5 },
+          widthMeters: 1,
+          connectedRegionIds: ["a", "b"],
+          dependencies: ["key"],
+        },
+      ],
+    };
+    const before = structuredClone(reference);
+    render(
+      <MazeViewport
+        geometry={reference}
+        candidateOverlays={[
+          { id: "first", geometry: reference },
+          { id: "second", geometry: { ...reference, walls: [] } },
+        ]}
+      />,
+    );
+    const door = screen.getByText("subgoal-dependent door").parentElement!;
+    const radius = Number(door.getAttribute("r"));
+    fireEvent.click(screen.getByLabelText("Restricted doors"));
+    expect(Number(door.getAttribute("r"))).toBe(radius * 2);
+    fireEvent.click(screen.getByLabelText("Difficulty candidates"));
+    expect(
+      screen
+        .getByLabelText("Difficulty candidate overlay")
+        .querySelectorAll("line"),
+    ).toHaveLength(0);
+    fireEvent.change(screen.getByLabelText("Candidate overlay"), {
+      target: { value: "1" },
+    });
+    expect(
+      screen.getByText("Removed wall: wall").parentElement,
+    ).toHaveAttribute("stroke-dasharray");
+    expect(
+      screen.getByText("Removed wall: wall").parentElement,
+    ).toHaveAttribute("stroke-linecap", "square");
+    expect(reference).toEqual(before);
+  });
 
-  it('shows only added or modified candidate doors, not unchanged doors', () => {
+  it("shows only added or modified candidate doors, not unchanged doors", () => {
     const door = {
-      id: 'existing', kind: 'portal' as const, type: 'ordinary' as const,
-      position: { x: 4, y: 5 }, widthMeters: 1, connectedRegionIds: ['a', 'b'] as [string, string],
+      id: "existing",
+      kind: "portal" as const,
+      type: "ordinary" as const,
+      position: { x: 4, y: 5 },
+      widthMeters: 1,
+      connectedRegionIds: ["a", "b"] as [string, string],
       dependencies: [],
-    }
-    const reference = { ...geometry, portals: [door] }
+    };
+    const reference = { ...geometry, portals: [door] };
     const variant: MazeGeometry = {
       ...reference,
       portals: [
-        { ...door, type: 'subgoal-dependent', dependencies: ['key'] },
-        { ...door, id: 'new', position: { x: 8, y: 5 }, type: 'permanently-inaccessible' },
-      ],
-    }
-    const before = structuredClone(reference)
-    render(<MazeViewport geometry={reference} candidateOverlays={[{ id: 'doors', geometry: variant }]} />)
-    fireEvent.click(screen.getByLabelText('Difficulty candidates'))
-    expect(screen.getByText('Candidate subgoal-dependent door: existing')).toBeInTheDocument()
-    expect(screen.getByText('Candidate permanently-inaccessible door: new')).toBeInTheDocument()
-    expect(reference).toEqual(before)
-  })
-
-  it('keeps the physical scale indicator inside the viewport at maximum zoom', () => {
-    render(<MazeViewport geometry={{ ...geometry, boundsWidthMeters: 1, boundsDepthMeters: 1 }} />)
-    fireEvent.click(screen.getByLabelText('Scale'))
-    for (let index = 0; index < 20; index += 1) {
-      fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
-    }
-    const svg = screen.getByRole('img', { name: 'Read-only maze viewport' })
-    const [x, , width] = svg.getAttribute('viewBox')!.split(' ').map(Number)
-    const line = screen.getByLabelText('Scale indicator').querySelector('line')!
-    const length = Number(line.getAttribute('x2')) - Number(line.getAttribute('x1'))
-    expect(Number(line.getAttribute('x2'))).toBeLessThanOrEqual(x + width)
-    expect(Number(screen.getByLabelText('Scale indicator').textContent?.replace(' m', '')))
-      .toBeCloseTo(length)
-    fireEvent.click(screen.getByRole('button', { name: 'Fit' }))
-    expect(svg).toHaveAttribute('viewBox', '0 0 1 1')
-  })
-
-  it('toggles physical, progression, route, wall, and informational candidate overlays', () => {
-    const before = structuredClone(geometry)
-    const candidateGeometry = { ...geometry, walls: [...geometry.walls, {
-      id: 'candidate-wall', kind: 'straight' as const,
-      start: { x: 10, y: 1 }, end: { x: 10, y: 4 }, thicknessMeters: 0.5,
-    }] }
-    render(<MazeViewport
-      geometry={geometry}
-      objectives={[{ id: 'key', required: true, position: { x: 4, y: 4 } }]}
-      designatedWall={{ id: 'toggle', kind: 'straight', start: { x: 10, y: 1 }, end: { x: 10, y: 4 }, thicknessMeters: 0.5 }}
-      completionRoute={{
-        status: 'complete',
-        algorithmVersion: 'completion-route-v1',
-        provenance: {
-          candidateId: 'viewport-reference', algorithmVersion: 'test',
-          configurationFingerprint: 'geometry', progressionFingerprint: 'progression',
-          progressionSchemaVersion: 1, anchorMappingFingerprint: 'anchors',
+        { ...door, type: "subgoal-dependent", dependencies: ["key"] },
+        {
+          ...door,
+          id: "new",
+          position: { x: 8, y: 5 },
+          type: "permanently-inaccessible",
         },
-        steps: [
-          { kind: 'travel', waypoints: [{ x: 1, y: 1 }, { x: 4, y: 4 }], distanceMeters: 3 },
-          { kind: 'objective-action', objectiveId: 'key', position: { x: 4, y: 4 } },
-          { kind: 'travel', waypoints: [{ x: 4, y: 4 }, { x: 1, y: 1 }], distanceMeters: 3 },
-        ],
-        distanceMeters: 6,
-      }}
-      candidateOverlays={[{ id: 'candidate', geometry: candidateGeometry }]}
-    />)
-    expect(screen.getByText('Required objective: key')).toBeInTheDocument()
-    fireEvent.click(screen.getByLabelText('Completion route'))
-    expect(screen.getByLabelText('Verified completion route').querySelectorAll('polyline')).toHaveLength(2)
-    expect(screen.getByText('Complete objective: key')).toBeInTheDocument()
-    fireEvent.click(screen.getByLabelText('Designated wall'))
-    expect(screen.getByLabelText('Designated wall overlay')).toBeInTheDocument()
-    expect(screen.getByLabelText('Designated wall overlay').querySelector('line')).toHaveAttribute('stroke-linecap', 'square')
-    fireEvent.click(screen.getByLabelText('Difficulty candidates'))
-    expect(screen.getByLabelText('Difficulty candidate overlay')).toBeInTheDocument()
-    expect(screen.getByText('Added wall: candidate-wall')).toBeInTheDocument()
-    expect(screen.getByText('Added wall: candidate-wall').parentElement).toHaveAttribute('stroke-linecap', 'square')
-    expect(screen.getByLabelText('Difficulty candidate overlay').querySelectorAll('line')).toHaveLength(1)
-    fireEvent.click(screen.getByLabelText('Objectives'))
-    expect(screen.queryByText('Required objective: key')).not.toBeInTheDocument()
-    expect(geometry).toEqual(before)
-  })
-})
+      ],
+    };
+    const before = structuredClone(reference);
+    render(
+      <MazeViewport
+        geometry={reference}
+        candidateOverlays={[{ id: "doors", geometry: variant }]}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText("Difficulty candidates"));
+    expect(
+      screen.getByText("Candidate subgoal-dependent door: existing"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Candidate permanently-inaccessible door: new"),
+    ).toBeInTheDocument();
+    expect(reference).toEqual(before);
+  });
+
+  it("keeps the physical scale indicator inside the viewport at maximum zoom", () => {
+    render(
+      <MazeViewport
+        geometry={{ ...geometry, boundsWidthMeters: 1, boundsDepthMeters: 1 }}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText("Scale"));
+    for (let index = 0; index < 20; index += 1) {
+      fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    }
+    const svg = screen.getByRole("img", { name: "Read-only maze viewport" });
+    const [x, , width] = svg.getAttribute("viewBox")!.split(" ").map(Number);
+    const line = screen
+      .getByLabelText("Scale indicator")
+      .querySelector("line")!;
+    const length =
+      Number(line.getAttribute("x2")) - Number(line.getAttribute("x1"));
+    expect(Number(line.getAttribute("x2"))).toBeLessThanOrEqual(x + width);
+    expect(
+      Number(
+        screen.getByLabelText("Scale indicator").textContent?.replace(" m", ""),
+      ),
+    ).toBeCloseTo(length);
+    fireEvent.click(screen.getByRole("button", { name: "Fit" }));
+    expect(svg).toHaveAttribute("viewBox", "0 0 1 1");
+  });
+
+  it("toggles physical, progression, route, wall, and informational candidate overlays", () => {
+    const before = structuredClone(geometry);
+    const candidateGeometry = {
+      ...geometry,
+      walls: [
+        ...geometry.walls,
+        {
+          id: "candidate-wall",
+          kind: "straight" as const,
+          start: { x: 10, y: 1 },
+          end: { x: 10, y: 4 },
+          thicknessMeters: 0.5,
+        },
+      ],
+    };
+    render(
+      <MazeViewport
+        geometry={geometry}
+        objectives={[{ id: "key", required: true, position: { x: 4, y: 4 } }]}
+        designatedWall={{
+          id: "toggle",
+          kind: "straight",
+          start: { x: 10, y: 1 },
+          end: { x: 10, y: 4 },
+          thicknessMeters: 0.5,
+        }}
+        completionRoute={{
+          status: "complete",
+          algorithmVersion: "completion-route-v1",
+          provenance: {
+            candidateId: "viewport-reference",
+            algorithmVersion: "test",
+            configurationFingerprint: "geometry",
+            progressionFingerprint: "progression",
+            progressionSchemaVersion: 1,
+            anchorMappingFingerprint: "anchors",
+          },
+          steps: [
+            {
+              kind: "travel",
+              waypoints: [
+                { x: 1, y: 1 },
+                { x: 4, y: 4 },
+              ],
+              distanceMeters: 3,
+            },
+            {
+              kind: "objective-action",
+              objectiveId: "key",
+              position: { x: 4, y: 4 },
+            },
+            {
+              kind: "travel",
+              waypoints: [
+                { x: 4, y: 4 },
+                { x: 1, y: 1 },
+              ],
+              distanceMeters: 3,
+            },
+          ],
+          distanceMeters: 6,
+        }}
+        candidateOverlays={[{ id: "candidate", geometry: candidateGeometry }]}
+      />,
+    );
+    expect(screen.getByText("Required objective: key")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Completion route"));
+    expect(
+      screen
+        .getByLabelText("Verified completion route")
+        .querySelectorAll("polyline"),
+    ).toHaveLength(2);
+    expect(screen.getByText("Complete objective: key")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Designated wall"));
+    expect(
+      screen.getByLabelText("Designated wall overlay"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Designated wall overlay").querySelector("line"),
+    ).toHaveAttribute("stroke-linecap", "square");
+    fireEvent.click(screen.getByLabelText("Difficulty candidates"));
+    expect(
+      screen.getByLabelText("Difficulty candidate overlay"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Added wall: candidate-wall")).toBeInTheDocument();
+    expect(
+      screen.getByText("Added wall: candidate-wall").parentElement,
+    ).toHaveAttribute("stroke-linecap", "square");
+    expect(
+      screen
+        .getByLabelText("Difficulty candidate overlay")
+        .querySelectorAll("line"),
+    ).toHaveLength(1);
+    fireEvent.click(screen.getByLabelText("Objectives"));
+    expect(
+      screen.queryByText("Required objective: key"),
+    ).not.toBeInTheDocument();
+    expect(geometry).toEqual(before);
+  });
+});

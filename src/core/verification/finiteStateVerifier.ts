@@ -3,102 +3,107 @@ import type {
   ProgressionMode,
   VerificationProvenance,
   VerificationScope,
-} from '../domain/types'
-import { stableFingerprint } from '../config/seed'
-import type { DoorPortal } from '../geometry/models'
-import { GEOMETRY_EPSILON_METERS } from '../geometry/precision'
-import { evaluateDoorAccess } from './doorAccess'
+} from "../domain/types";
+import { stableFingerprint } from "../config/seed";
+import type { DoorPortal } from "../geometry/models";
+import { GEOMETRY_EPSILON_METERS } from "../geometry/precision";
+import { evaluateDoorAccess } from "./doorAccess";
 import {
   ProgressionController,
   type ProgressionObjective,
   type ProgressionState,
-} from './progressionState'
+} from "./progressionState";
 import {
   isValidatedNavigationArtifact,
   PHYSICAL_NAVIGATION_ALGORITHM_VERSION,
   type ValidatedNavigationArtifact,
-} from '../navigation/physicalNavigation'
-import { FINITE_STATE_VERIFIER_ALGORITHM_VERSION } from '../algorithmVersions'
+} from "../navigation/physicalNavigation";
+import { FINITE_STATE_VERIFIER_ALGORITHM_VERSION } from "../algorithmVersions";
 
 export interface ObjectivePlacement extends ProgressionObjective {
-  regionId: string
-  anchorId?: string
+  regionId: string;
+  anchorId?: string;
 }
 
 export interface VerificationConnection {
-  id: string
-  fromRegionId: string
-  toRegionId: string
-  portal?: DoorPortal
+  id: string;
+  fromRegionId: string;
+  toRegionId: string;
+  portal?: DoorPortal;
 }
 
 interface VerificationGraph {
-  minimumPassageWidthMeters: number
-  progressionMode: ProgressionMode
-  orderedRequiredObjectiveIds?: readonly string[]
-  regions: readonly string[]
-  connections: readonly VerificationConnection[]
-  objectives: readonly ObjectivePlacement[]
-  entranceRegionId: string | null
-  exitRegionId: string | null
-  exitDependencies: readonly string[]
+  minimumPassageWidthMeters: number;
+  progressionMode: ProgressionMode;
+  orderedRequiredObjectiveIds?: readonly string[];
+  regions: readonly string[];
+  connections: readonly VerificationConnection[];
+  objectives: readonly ObjectivePlacement[];
+  entranceRegionId: string | null;
+  exitRegionId: string | null;
+  exitDependencies: readonly string[];
 }
 
 export interface ProgressionVerificationConfig {
-  progressionMode: ProgressionMode
-  objectives: readonly ObjectivePlacement[]
-  exitDependencies: readonly string[]
-  orderedRequiredObjectiveIds?: readonly string[]
-  provenance?: ProgressionAnchorProvenance
+  progressionMode: ProgressionMode;
+  objectives: readonly ObjectivePlacement[];
+  exitDependencies: readonly string[];
+  orderedRequiredObjectiveIds?: readonly string[];
+  provenance?: ProgressionAnchorProvenance;
 }
 
 export interface VerificationOptions {
-  maximumStates?: number
-  isCancelled?: () => boolean
+  maximumStates?: number;
+  isCancelled?: () => boolean;
 }
 
 export type VerifiedRouteStep =
-  | { kind: 'movement'; connectionId: string; fromRegionId: string; toRegionId: string }
-  | { kind: 'objective-action'; objectiveId: string; regionId: string }
+  | {
+      kind: "movement";
+      connectionId: string;
+      fromRegionId: string;
+      toRegionId: string;
+    }
+  | { kind: "objective-action"; objectiveId: string; regionId: string };
 
 type SolvabilityOutcome =
   | {
-    status: 'solvable'
-    regionPath: string[]
-    completedObjectiveIds: string[]
-    routeSteps: VerifiedRouteStep[]
-    exploredStates: number
-  }
-  | { status: 'unsolvable'; exploredStates: number }
-  | { status: 'invalid-geometry'; reason: string; exploredStates: 0 }
+      status: "solvable";
+      regionPath: string[];
+      completedObjectiveIds: string[];
+      routeSteps: VerifiedRouteStep[];
+      exploredStates: number;
+    }
+  | { status: "unsolvable"; exploredStates: number }
+  | { status: "invalid-geometry"; reason: string; exploredStates: 0 }
   | {
-    status: 'verification-incomplete'
-    reason: 'cancelled' | 'resource-limit'
-    exploredStates: number
-  }
+      status: "verification-incomplete";
+      reason: "cancelled" | "resource-limit";
+      exploredStates: number;
+    };
 
 export type SolvabilityResult = SolvabilityOutcome & {
-  scope: VerificationScope
-  provenance: VerificationProvenance | null
-}
+  scope: VerificationScope;
+  provenance: VerificationProvenance | null;
+};
 
-export const DEFAULT_MAX_VERIFICATION_STATES = 250_000
-export { FINITE_STATE_VERIFIER_ALGORITHM_VERSION } from '../algorithmVersions'
+export const DEFAULT_MAX_VERIFICATION_STATES = 250_000;
+export { FINITE_STATE_VERIFIER_ALGORITHM_VERSION } from "../algorithmVersions";
 
 interface SearchNode {
-  key: string
-  regionId: string
-  state: ProgressionState
-  previousKey: string | null
-  step: VerifiedRouteStep | null
+  key: string;
+  regionId: string;
+  state: ProgressionState;
+  previousKey: string | null;
+  step: VerifiedRouteStep | null;
 }
 
 function invalidGeometry(reason: string): SolvabilityOutcome {
-  return { status: 'invalid-geometry', reason, exploredStates: 0 }
+  return { status: "invalid-geometry", reason, exploredStates: 0 };
 }
 
 function compareStrings(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 export function fingerprintProgressionAnchorMappings(
@@ -106,164 +111,186 @@ export function fingerprintProgressionAnchorMappings(
 ): string {
   const canonicalAnchorMappings = [...provenance.anchorMappings]
     .sort((left, right) => compareStrings(left.anchorId, right.anchorId))
-    .map((mapping) => mapping.kind === 'objective-location'
-      ? [
-          mapping.anchorId,
-          mapping.kind,
-          mapping.regionId,
-          mapping.position.x,
-          mapping.position.y,
-        ]
-      : [
-          mapping.anchorId,
-          mapping.kind,
-          mapping.portalId,
-          mapping.passageId,
-          mapping.connectionId,
-          mapping.position.x,
-          mapping.position.y,
-        ])
-  return stableFingerprint(JSON.stringify([
-    provenance.schemaVersion,
-    canonicalAnchorMappings,
-  ]))
+    .map((mapping) =>
+      mapping.kind === "objective-location"
+        ? [
+            mapping.anchorId,
+            mapping.kind,
+            mapping.regionId,
+            mapping.position.x,
+            mapping.position.y,
+          ]
+        : [
+            mapping.anchorId,
+            mapping.kind,
+            mapping.portalId,
+            mapping.passageId,
+            mapping.connectionId,
+            mapping.position.x,
+            mapping.position.y,
+          ],
+    );
+  return stableFingerprint(
+    JSON.stringify([provenance.schemaVersion, canonicalAnchorMappings]),
+  );
 }
 
 function verificationProvenance(
   navigation: ValidatedNavigationArtifact,
   progression: ProgressionVerificationConfig | null,
 ): VerificationProvenance {
-  const configurationFingerprint = stableFingerprint(JSON.stringify([
-    PHYSICAL_NAVIGATION_ALGORITHM_VERSION,
-    navigation.candidateId,
-    navigation.minimumPassageWidthMeters,
-    [...navigation.regions].sort(compareStrings),
-    navigation.connections
-      .map((connection) => [
-        connection.id,
-        connection.fromRegionId,
-        connection.toRegionId,
-        connection.portalId ?? null,
-        connection.witness.axis,
-        connection.witness.coordinate,
-        connection.witness.start,
-        connection.witness.end,
-        connection.witness.position.x,
-        connection.witness.position.y,
-      ])
-      .sort((left, right) => compareStrings(String(left[0]), String(right[0]))),
-    navigation.portals
-      .map((portal) => [
-        portal.id,
-        portal.type,
-        portal.position.x,
-        portal.position.y,
-        portal.widthMeters,
-        [...portal.connectedRegionIds].sort(compareStrings),
-        [...portal.dependencies].sort(compareStrings),
-      ])
-      .sort((left, right) => compareStrings(String(left[0]), String(right[0]))),
-    navigation.entranceRegionId,
-    navigation.exitRegionId,
-    navigation.nodeMappings
-      .map((mapping) => [
-        mapping.nodeId,
-        mapping.anchor.x,
-        mapping.anchor.y,
-        mapping.physicalComponentId,
-      ])
-      .sort((left, right) => compareStrings(String(left[0]), String(right[0]))),
-    navigation.boundaryEvidence
-      .map((evidence) => [
-        evidence.edgeId,
-        evidence.from,
-        evidence.to,
-        evidence.expectedTraversable,
-        evidence.physicallyTraversable,
-        evidence.passageWitnesses.map((witness) => [
-          witness.axis,
-          witness.coordinate,
-          witness.start,
-          witness.end,
-          witness.position.x,
-          witness.position.y,
-        ]),
-        evidence.barrierWitness
-          ? [
-              evidence.barrierWitness.axis,
-              evidence.barrierWitness.coordinate,
-              evidence.barrierWitness.start,
-              evidence.barrierWitness.end,
-              evidence.barrierWitness.position.x,
-              evidence.barrierWitness.position.y,
-            ]
-          : null,
-      ])
-      .sort((left, right) => compareStrings(String(left[0]), String(right[0]))),
-    navigation.routeMetricStatus,
-    navigation.routeLocations
-      .map((location) => [
-        location.id,
-        location.regionId,
-        location.position.x,
-        location.position.y,
-        location.kind,
-        location.connectionId ?? null,
-      ])
-      .sort((left, right) => compareStrings(String(left[0]), String(right[0]))),
-    navigation.routeTravel
-      .map((travel) => [
-        travel.fromLocationId,
-        travel.toLocationId,
-        travel.distanceMeters,
-        travel.waypoints.map(({ x, y }) => [x, y]),
-      ])
-      .sort((left, right) =>
-        compareStrings(String(left[0]), String(right[0]))
-        || compareStrings(String(left[1]), String(right[1]))),
-    navigation.routePassages
-      .map((passage) => [
-        passage.connectionId,
-        passage.fromLocationId,
-        passage.toLocationId,
-        passage.distanceMeters,
-        passage.encounterOffsetMeters,
-        passage.portalId ?? null,
-      ])
-      .sort((left, right) =>
-        compareStrings(String(left[0]), String(right[0]))
-        || compareStrings(String(left[1]), String(right[1]))),
-  ]))
+  const configurationFingerprint = stableFingerprint(
+    JSON.stringify([
+      PHYSICAL_NAVIGATION_ALGORITHM_VERSION,
+      navigation.candidateId,
+      navigation.minimumPassageWidthMeters,
+      [...navigation.regions].sort(compareStrings),
+      navigation.connections
+        .map((connection) => [
+          connection.id,
+          connection.fromRegionId,
+          connection.toRegionId,
+          connection.portalId ?? null,
+          connection.witness.axis,
+          connection.witness.coordinate,
+          connection.witness.start,
+          connection.witness.end,
+          connection.witness.position.x,
+          connection.witness.position.y,
+        ])
+        .sort((left, right) =>
+          compareStrings(String(left[0]), String(right[0])),
+        ),
+      navigation.portals
+        .map((portal) => [
+          portal.id,
+          portal.type,
+          portal.position.x,
+          portal.position.y,
+          portal.widthMeters,
+          [...portal.connectedRegionIds].sort(compareStrings),
+          [...portal.dependencies].sort(compareStrings),
+        ])
+        .sort((left, right) =>
+          compareStrings(String(left[0]), String(right[0])),
+        ),
+      navigation.entranceRegionId,
+      navigation.exitRegionId,
+      navigation.nodeMappings
+        .map((mapping) => [
+          mapping.nodeId,
+          mapping.anchor.x,
+          mapping.anchor.y,
+          mapping.physicalComponentId,
+        ])
+        .sort((left, right) =>
+          compareStrings(String(left[0]), String(right[0])),
+        ),
+      navigation.boundaryEvidence
+        .map((evidence) => [
+          evidence.edgeId,
+          evidence.from,
+          evidence.to,
+          evidence.expectedTraversable,
+          evidence.physicallyTraversable,
+          evidence.passageWitnesses.map((witness) => [
+            witness.axis,
+            witness.coordinate,
+            witness.start,
+            witness.end,
+            witness.position.x,
+            witness.position.y,
+          ]),
+          evidence.barrierWitness
+            ? [
+                evidence.barrierWitness.axis,
+                evidence.barrierWitness.coordinate,
+                evidence.barrierWitness.start,
+                evidence.barrierWitness.end,
+                evidence.barrierWitness.position.x,
+                evidence.barrierWitness.position.y,
+              ]
+            : null,
+        ])
+        .sort((left, right) =>
+          compareStrings(String(left[0]), String(right[0])),
+        ),
+      navigation.routeMetricStatus,
+      navigation.routeLocations
+        .map((location) => [
+          location.id,
+          location.regionId,
+          location.position.x,
+          location.position.y,
+          location.kind,
+          location.connectionId ?? null,
+        ])
+        .sort((left, right) =>
+          compareStrings(String(left[0]), String(right[0])),
+        ),
+      navigation.routeTravel
+        .map((travel) => [
+          travel.fromLocationId,
+          travel.toLocationId,
+          travel.distanceMeters,
+          travel.waypoints.map(({ x, y }) => [x, y]),
+        ])
+        .sort(
+          (left, right) =>
+            compareStrings(String(left[0]), String(right[0])) ||
+            compareStrings(String(left[1]), String(right[1])),
+        ),
+      navigation.routePassages
+        .map((passage) => [
+          passage.connectionId,
+          passage.fromLocationId,
+          passage.toLocationId,
+          passage.distanceMeters,
+          passage.encounterOffsetMeters,
+          passage.portalId ?? null,
+        ])
+        .sort(
+          (left, right) =>
+            compareStrings(String(left[0]), String(right[0])) ||
+            compareStrings(String(left[1]), String(right[1])),
+        ),
+    ]),
+  );
   const anchorMappingFingerprint = progression?.provenance
     ? fingerprintProgressionAnchorMappings(progression.provenance)
-    : null
-  const progressionFingerprint = progression === null
-    ? null
-    : (() => {
-        const objectives = progression.objectives.map((objective) => [
-          objective.id,
-          objective.anchorId ?? null,
-          objective.regionId,
-          objective.required,
-          [...objective.dependencies].sort(compareStrings),
-        ])
-        if (
-          progression.progressionMode === 'unordered'
-          || progression.orderedRequiredObjectiveIds !== undefined
-        ) {
-          objectives.sort((left, right) => compareStrings(String(left[0]), String(right[0])))
-        }
-        return stableFingerprint(JSON.stringify([
-          progression.progressionMode,
-          objectives,
-          progression.orderedRequiredObjectiveIds
-            ? [...progression.orderedRequiredObjectiveIds]
-            : null,
-          [...progression.exitDependencies].sort(compareStrings),
-          progression.provenance?.schemaVersion ?? null,
-          anchorMappingFingerprint,
-        ]))
-      })()
+    : null;
+  const progressionFingerprint =
+    progression === null
+      ? null
+      : (() => {
+          const objectives = progression.objectives.map((objective) => [
+            objective.id,
+            objective.anchorId ?? null,
+            objective.regionId,
+            objective.required,
+            [...objective.dependencies].sort(compareStrings),
+          ]);
+          if (
+            progression.progressionMode === "unordered" ||
+            progression.orderedRequiredObjectiveIds !== undefined
+          ) {
+            objectives.sort((left, right) =>
+              compareStrings(String(left[0]), String(right[0])),
+            );
+          }
+          return stableFingerprint(
+            JSON.stringify([
+              progression.progressionMode,
+              objectives,
+              progression.orderedRequiredObjectiveIds
+                ? [...progression.orderedRequiredObjectiveIds]
+                : null,
+              [...progression.exitDependencies].sort(compareStrings),
+              progression.provenance?.schemaVersion ?? null,
+              anchorMappingFingerprint,
+            ]),
+          );
+        })();
   return {
     candidateId: navigation.candidateId,
     algorithmVersion: FINITE_STATE_VERIFIER_ALGORITHM_VERSION,
@@ -271,7 +298,7 @@ function verificationProvenance(
     progressionFingerprint,
     progressionSchemaVersion: progression?.provenance?.schemaVersion ?? null,
     anchorMappingFingerprint,
-  }
+  };
 }
 
 function resultWithScope(
@@ -279,31 +306,37 @@ function resultWithScope(
   scope: VerificationScope,
   provenance: VerificationProvenance | null,
 ): SolvabilityResult {
-  return { ...outcome, scope, provenance }
+  return { ...outcome, scope, provenance };
 }
 
 export function unverifiedSolvabilityResult(reason: string): SolvabilityResult {
-  return resultWithScope(invalidGeometry(reason), 'none', null)
+  return resultWithScope(invalidGeometry(reason), "none", null);
 }
 
 export function isFullProgressionRankingEligible(
   result: SolvabilityResult,
   expectedProvenance: VerificationProvenance,
 ): boolean {
-  const actual = result.provenance
-  return result.status === 'solvable'
-    && result.scope === 'full-progression'
-    && actual !== null
-    && actual.algorithmVersion === FINITE_STATE_VERIFIER_ALGORITHM_VERSION
-    && actual.candidateId === expectedProvenance.candidateId
-    && actual.algorithmVersion === expectedProvenance.algorithmVersion
-    && actual.configurationFingerprint === expectedProvenance.configurationFingerprint
-    && actual.progressionFingerprint !== null
-    && actual.progressionFingerprint === expectedProvenance.progressionFingerprint
-    && actual.progressionSchemaVersion === 1
-    && actual.progressionSchemaVersion === expectedProvenance.progressionSchemaVersion
-    && actual.anchorMappingFingerprint !== null
-    && actual.anchorMappingFingerprint === expectedProvenance.anchorMappingFingerprint
+  const actual = result.provenance;
+  return (
+    result.status === "solvable" &&
+    result.scope === "full-progression" &&
+    actual !== null &&
+    actual.algorithmVersion === FINITE_STATE_VERIFIER_ALGORITHM_VERSION &&
+    actual.candidateId === expectedProvenance.candidateId &&
+    actual.algorithmVersion === expectedProvenance.algorithmVersion &&
+    actual.configurationFingerprint ===
+      expectedProvenance.configurationFingerprint &&
+    actual.progressionFingerprint !== null &&
+    actual.progressionFingerprint ===
+      expectedProvenance.progressionFingerprint &&
+    actual.progressionSchemaVersion === 1 &&
+    actual.progressionSchemaVersion ===
+      expectedProvenance.progressionSchemaVersion &&
+    actual.anchorMappingFingerprint !== null &&
+    actual.anchorMappingFingerprint ===
+      expectedProvenance.anchorMappingFingerprint
+  );
 }
 
 export function hasMatchingFullProgressionProvenance(
@@ -314,208 +347,230 @@ export function hasMatchingFullProgressionProvenance(
   return isFullProgressionRankingEligible(
     result,
     verificationProvenance(navigation, progression),
-  )
+  );
 }
 
 function validateGraph(graph: VerificationGraph): string | null {
   if (
-    !Number.isFinite(graph.minimumPassageWidthMeters)
-    || graph.minimumPassageWidthMeters <= 0
+    !Number.isFinite(graph.minimumPassageWidthMeters) ||
+    graph.minimumPassageWidthMeters <= 0
   ) {
-    return 'Minimum passage width must be a positive finite value.'
+    return "Minimum passage width must be a positive finite value.";
   }
-  const regionIds = new Set(graph.regions)
+  const regionIds = new Set(graph.regions);
   if (regionIds.size !== graph.regions.length || regionIds.size === 0) {
-    return 'Navigation regions must have unique identifiers.'
+    return "Navigation regions must have unique identifiers.";
   }
   if (
-    !graph.entranceRegionId
-    || !graph.exitRegionId
-    || !regionIds.has(graph.entranceRegionId)
-    || !regionIds.has(graph.exitRegionId)
+    !graph.entranceRegionId ||
+    !graph.exitRegionId ||
+    !regionIds.has(graph.entranceRegionId) ||
+    !regionIds.has(graph.exitRegionId)
   ) {
-    return 'Entrance and exit must each reference a validated navigation region.'
+    return "Entrance and exit must each reference a validated navigation region.";
   }
 
-  const objectiveIds = new Set(graph.objectives.map(({ id }) => id))
+  const objectiveIds = new Set(graph.objectives.map(({ id }) => id));
   if (objectiveIds.size !== graph.objectives.length) {
-    return 'Progression objective IDs must be unique.'
+    return "Progression objective IDs must be unique.";
   }
   for (const objective of graph.objectives) {
     if (!regionIds.has(objective.regionId)) {
-      return `Objective ${objective.id} references an unknown navigation region.`
+      return `Objective ${objective.id} references an unknown navigation region.`;
     }
-    if (objective.dependencies.some((id) => !objectiveIds.has(id) || id === objective.id)) {
-      return `Objective ${objective.id} has an invalid dependency.`
+    if (
+      objective.dependencies.some(
+        (id) => !objectiveIds.has(id) || id === objective.id,
+      )
+    ) {
+      return `Objective ${objective.id} has an invalid dependency.`;
     }
   }
   if (
-    graph.progressionMode === 'unordered'
-    && graph.orderedRequiredObjectiveIds !== undefined
+    graph.progressionMode === "unordered" &&
+    graph.orderedRequiredObjectiveIds !== undefined
   ) {
-    return 'Unordered progression must not specify a required-objective sequence.'
+    return "Unordered progression must not specify a required-objective sequence.";
   }
   if (graph.orderedRequiredObjectiveIds !== undefined) {
     const requiredIds = new Set(
       graph.objectives.filter(({ required }) => required).map(({ id }) => id),
-    )
-    const sequenceIds = new Set(graph.orderedRequiredObjectiveIds)
+    );
+    const sequenceIds = new Set(graph.orderedRequiredObjectiveIds);
     if (
-      sequenceIds.size !== graph.orderedRequiredObjectiveIds.length
-      || sequenceIds.size !== requiredIds.size
-      || [...sequenceIds].some((id) => !requiredIds.has(id))
+      sequenceIds.size !== graph.orderedRequiredObjectiveIds.length ||
+      sequenceIds.size !== requiredIds.size ||
+      [...sequenceIds].some((id) => !requiredIds.has(id))
     ) {
-      return 'Ordered progression must list every required objective exactly once.'
+      return "Ordered progression must list every required objective exactly once.";
     }
     const sequenceIndex = new Map(
       graph.orderedRequiredObjectiveIds.map((id, index) => [id, index]),
-    )
+    );
     for (const objective of graph.objectives) {
-      const objectiveIndex = sequenceIndex.get(objective.id)
+      const objectiveIndex = sequenceIndex.get(objective.id);
       for (const dependencyId of objective.dependencies) {
-        const dependencyIndex = sequenceIndex.get(dependencyId)
+        const dependencyIndex = sequenceIndex.get(dependencyId);
         if (
-          objectiveIndex !== undefined
-          && dependencyIndex !== undefined
-          && dependencyIndex >= objectiveIndex
+          objectiveIndex !== undefined &&
+          dependencyIndex !== undefined &&
+          dependencyIndex >= objectiveIndex
         ) {
-          return `Ordered objective ${objective.id} must follow required prerequisite ${dependencyId}.`
+          return `Ordered objective ${objective.id} must follow required prerequisite ${dependencyId}.`;
         }
       }
     }
   }
   if (graph.exitDependencies.some((id) => !objectiveIds.has(id))) {
-    return 'Exit dependencies must reference configured objectives.'
+    return "Exit dependencies must reference configured objectives.";
   }
 
-  const connectionIds = new Set<string>()
+  const connectionIds = new Set<string>();
   for (const connection of graph.connections) {
     if (
-      connectionIds.has(connection.id)
-      || !regionIds.has(connection.fromRegionId)
-      || !regionIds.has(connection.toRegionId)
-      || connection.fromRegionId === connection.toRegionId
+      connectionIds.has(connection.id) ||
+      !regionIds.has(connection.fromRegionId) ||
+      !regionIds.has(connection.toRegionId) ||
+      connection.fromRegionId === connection.toRegionId
     ) {
-      return `Connection ${connection.id} has invalid or duplicate region references.`
+      return `Connection ${connection.id} has invalid or duplicate region references.`;
     }
-    connectionIds.add(connection.id)
+    connectionIds.add(connection.id);
     if (connection.portal) {
-      const portalRegions = [...connection.portal.connectedRegionIds].sort()
-      const connectionRegions = [connection.fromRegionId, connection.toRegionId].sort()
+      const portalRegions = [...connection.portal.connectedRegionIds].sort();
+      const connectionRegions = [
+        connection.fromRegionId,
+        connection.toRegionId,
+      ].sort();
       if (
-        portalRegions[0] !== connectionRegions[0]
-        || portalRegions[1] !== connectionRegions[1]
+        portalRegions[0] !== connectionRegions[0] ||
+        portalRegions[1] !== connectionRegions[1]
       ) {
-        return `Portal ${connection.portal.id} does not match its navigation connection.`
+        return `Portal ${connection.portal.id} does not match its navigation connection.`;
       }
       if (
-        !Number.isFinite(connection.portal.widthMeters)
-        || connection.portal.widthMeters + GEOMETRY_EPSILON_METERS
-          < graph.minimumPassageWidthMeters
+        !Number.isFinite(connection.portal.widthMeters) ||
+        connection.portal.widthMeters + GEOMETRY_EPSILON_METERS <
+          graph.minimumPassageWidthMeters
       ) {
-        return `Portal ${connection.portal.id} does not meet minimum physical clearance.`
+        return `Portal ${connection.portal.id} does not meet minimum physical clearance.`;
       }
       if (
-        connection.portal.type === 'subgoal-dependent'
-        && connection.portal.dependencies.some((id) => !objectiveIds.has(id))
+        connection.portal.type === "subgoal-dependent" &&
+        connection.portal.dependencies.some((id) => !objectiveIds.has(id))
       ) {
-        return `Portal ${connection.portal.id} has an invalid objective dependency.`
+        return `Portal ${connection.portal.id} has an invalid objective dependency.`;
       }
     }
   }
-  return null
+  return null;
 }
 
-function completionKey(objectives: readonly ObjectivePlacement[], state: ProgressionState): string {
-  return objectives.map(({ id }) => state.completionFlags[id] ? '1' : '0').join('')
+function completionKey(
+  objectives: readonly ObjectivePlacement[],
+  state: ProgressionState,
+): string {
+  return objectives
+    .map(({ id }) => (state.completionFlags[id] ? "1" : "0"))
+    .join("");
 }
 
-function regionPath(nodes: ReadonlyMap<string, SearchNode>, key: string): string[] {
-  const path: string[] = []
-  let current: SearchNode | undefined = nodes.get(key)
+function regionPath(
+  nodes: ReadonlyMap<string, SearchNode>,
+  key: string,
+): string[] {
+  const path: string[] = [];
+  let current: SearchNode | undefined = nodes.get(key);
   while (current) {
-    if (path[path.length - 1] !== current.regionId) path.push(current.regionId)
-    current = current.previousKey ? nodes.get(current.previousKey) : undefined
+    if (path[path.length - 1] !== current.regionId) path.push(current.regionId);
+    current = current.previousKey ? nodes.get(current.previousKey) : undefined;
   }
-  return path.reverse()
+  return path.reverse();
 }
 
-function routeSteps(nodes: ReadonlyMap<string, SearchNode>, key: string): VerifiedRouteStep[] {
-  const steps: VerifiedRouteStep[] = []
-  let current = nodes.get(key)
+function routeSteps(
+  nodes: ReadonlyMap<string, SearchNode>,
+  key: string,
+): VerifiedRouteStep[] {
+  const steps: VerifiedRouteStep[] = [];
+  let current = nodes.get(key);
   while (current) {
-    if (current.step) steps.push(current.step)
-    current = current.previousKey ? nodes.get(current.previousKey) : undefined
+    if (current.step) steps.push(current.step);
+    current = current.previousKey ? nodes.get(current.previousKey) : undefined;
   }
-  return steps.reverse()
+  return steps.reverse();
 }
 
 function validateAnchorProvenance(
   navigation: ValidatedNavigationArtifact,
   progression: ProgressionVerificationConfig,
 ): string | null {
-  const provenance = progression.provenance
-  if (!provenance) return null
+  const provenance = progression.provenance;
+  if (!provenance) return null;
   if (provenance.schemaVersion !== 1) {
-    return 'Progression anchor provenance uses an unsupported schema version.'
+    return "Progression anchor provenance uses an unsupported schema version.";
   }
   const mappingsById = new Map(
     provenance.anchorMappings.map((mapping) => [mapping.anchorId, mapping]),
-  )
+  );
   if (mappingsById.size !== provenance.anchorMappings.length) {
-    return 'Progression anchor provenance contains duplicate logical IDs.'
+    return "Progression anchor provenance contains duplicate logical IDs.";
   }
   for (const objective of progression.objectives) {
-    if (!objective.anchorId) continue
-    const mapping = mappingsById.get(objective.anchorId)
+    if (!objective.anchorId) continue;
+    const mapping = mappingsById.get(objective.anchorId);
     if (
-      !mapping
-      || mapping.kind !== 'objective-location'
-      || mapping.regionId !== objective.regionId
+      !mapping ||
+      mapping.kind !== "objective-location" ||
+      mapping.regionId !== objective.regionId
     ) {
-      return `Objective ${objective.id} does not match its resolved anchor provenance.`
+      return `Objective ${objective.id} does not match its resolved anchor provenance.`;
     }
   }
   for (const mapping of provenance.anchorMappings) {
-    if (mapping.kind === 'objective-location') {
-      const nodeMapping = navigation.nodeMappings.find(({ nodeId }) =>
-        nodeId === mapping.regionId,
-      )
+    if (mapping.kind === "objective-location") {
+      const nodeMapping = navigation.nodeMappings.find(
+        ({ nodeId }) => nodeId === mapping.regionId,
+      );
       if (
-        !nodeMapping
-        || nodeMapping.physicalComponentId === null
-        || !navigation.regions.includes(mapping.regionId)
-        || !Number.isFinite(mapping.position.x)
-        || !Number.isFinite(mapping.position.y)
-        || Math.abs(nodeMapping.anchor.x - mapping.position.x) > GEOMETRY_EPSILON_METERS
-        || Math.abs(nodeMapping.anchor.y - mapping.position.y) > GEOMETRY_EPSILON_METERS
+        !nodeMapping ||
+        nodeMapping.physicalComponentId === null ||
+        !navigation.regions.includes(mapping.regionId) ||
+        !Number.isFinite(mapping.position.x) ||
+        !Number.isFinite(mapping.position.y) ||
+        Math.abs(nodeMapping.anchor.x - mapping.position.x) >
+          GEOMETRY_EPSILON_METERS ||
+        Math.abs(nodeMapping.anchor.y - mapping.position.y) >
+          GEOMETRY_EPSILON_METERS
       ) {
-        return `Objective anchor ${mapping.anchorId} does not match validated navigation.`
+        return `Objective anchor ${mapping.anchorId} does not match validated navigation.`;
       }
-      continue
+      continue;
     }
-    const portal = navigation.portals.find(({ id }) => id === mapping.portalId)
-    const connection = navigation.connections.find(({ id, portalId }) =>
-      id === mapping.connectionId && portalId === mapping.portalId,
-    )
-    const evidence = navigation.boundaryEvidence.find(({ edgeId }) =>
-      edgeId === mapping.passageId,
-    )
+    const portal = navigation.portals.find(({ id }) => id === mapping.portalId);
+    const connection = navigation.connections.find(
+      ({ id, portalId }) =>
+        id === mapping.connectionId && portalId === mapping.portalId,
+    );
+    const evidence = navigation.boundaryEvidence.find(
+      ({ edgeId }) => edgeId === mapping.passageId,
+    );
     if (
-      !portal
-      || !connection
-      || !evidence
-      || !evidence.expectedTraversable
-      || !evidence.physicallyTraversable
-      || !Number.isFinite(mapping.position.x)
-      || !Number.isFinite(mapping.position.y)
-      || Math.abs(portal.position.x - mapping.position.x) > GEOMETRY_EPSILON_METERS
-      || Math.abs(portal.position.y - mapping.position.y) > GEOMETRY_EPSILON_METERS
+      !portal ||
+      !connection ||
+      !evidence ||
+      !evidence.expectedTraversable ||
+      !evidence.physicallyTraversable ||
+      !Number.isFinite(mapping.position.x) ||
+      !Number.isFinite(mapping.position.y) ||
+      Math.abs(portal.position.x - mapping.position.x) >
+        GEOMETRY_EPSILON_METERS ||
+      Math.abs(portal.position.y - mapping.position.y) > GEOMETRY_EPSILON_METERS
     ) {
-      return `Portal anchor ${mapping.anchorId} does not match validated navigation.`
+      return `Portal anchor ${mapping.anchorId} does not match validated navigation.`;
     }
   }
-  return null
+  return null;
 }
 
 export function verifySolvability(
@@ -525,33 +580,40 @@ export function verifySolvability(
 ): SolvabilityResult {
   if (!isValidatedNavigationArtifact(navigation)) {
     return unverifiedSolvabilityResult(
-      'Physical navigation was not validated from candidate geometry.',
-    )
+      "Physical navigation was not validated from candidate geometry.",
+    );
   }
-  const scope = progression === null ? 'navigation-reachability' : 'full-progression'
-  const provenance = verificationProvenance(navigation, progression)
+  const scope =
+    progression === null ? "navigation-reachability" : "full-progression";
+  const provenance = verificationProvenance(navigation, progression);
   if (progression) {
-    const anchorError = validateAnchorProvenance(navigation, progression)
+    const anchorError = validateAnchorProvenance(navigation, progression);
     if (anchorError) {
-      return resultWithScope(invalidGeometry(anchorError), scope, provenance)
+      return resultWithScope(invalidGeometry(anchorError), scope, provenance);
     }
   }
   const progressionInput = progression ?? {
-    progressionMode: 'unordered',
+    progressionMode: "unordered",
     objectives: [],
     exitDependencies: [],
-  }
-  const portalsById = new Map(navigation.portals.map((portal) => [portal.id, portal]))
-  const connections: VerificationConnection[] = []
+  };
+  const portalsById = new Map(
+    navigation.portals.map((portal) => [portal.id, portal]),
+  );
+  const connections: VerificationConnection[] = [];
   for (const connection of navigation.connections) {
     if (connection.portalId && !portalsById.has(connection.portalId)) {
       return resultWithScope(
-        invalidGeometry(`Physical connection ${connection.id} has no validated portal.`),
+        invalidGeometry(
+          `Physical connection ${connection.id} has no validated portal.`,
+        ),
         scope,
         provenance,
-      )
+      );
     }
-    const portal = connection.portalId ? portalsById.get(connection.portalId) : undefined
+    const portal = connection.portalId
+      ? portalsById.get(connection.portalId)
+      : undefined;
     connections.push({
       id: connection.id,
       fromRegionId: connection.fromRegionId,
@@ -561,23 +623,31 @@ export function verifySolvability(
             portal: {
               id: portal.id,
               kind: portal.kind,
-              type: progression === null && portal.type === 'subgoal-dependent'
-                ? 'ordinary'
-                : portal.type,
+              type:
+                progression === null && portal.type === "subgoal-dependent"
+                  ? "ordinary"
+                  : portal.type,
               position: { x: portal.position.x, y: portal.position.y },
               widthMeters: portal.widthMeters,
-              connectedRegionIds: [portal.connectedRegionIds[0], portal.connectedRegionIds[1]],
-              dependencies: progression === null ? [] : [...portal.dependencies],
+              connectedRegionIds: [
+                portal.connectedRegionIds[0],
+                portal.connectedRegionIds[1],
+              ],
+              dependencies:
+                progression === null ? [] : [...portal.dependencies],
             },
           }
         : {}),
-    })
+    });
   }
   const graph: VerificationGraph = {
     minimumPassageWidthMeters: navigation.minimumPassageWidthMeters,
     progressionMode: progressionInput.progressionMode,
     ...(progressionInput.orderedRequiredObjectiveIds
-      ? { orderedRequiredObjectiveIds: progressionInput.orderedRequiredObjectiveIds }
+      ? {
+          orderedRequiredObjectiveIds:
+            progressionInput.orderedRequiredObjectiveIds,
+        }
       : {}),
     regions: navigation.regions,
     connections,
@@ -585,95 +655,110 @@ export function verifySolvability(
     entranceRegionId: navigation.entranceRegionId,
     exitRegionId: navigation.exitRegionId,
     exitDependencies: progressionInput.exitDependencies,
-  }
+  };
   return resultWithScope(
     verifyValidatedGraph(graph, options),
     scope,
     provenance,
-  )
+  );
 }
 
 function verifyValidatedGraph(
   graph: VerificationGraph,
   options: VerificationOptions = {},
 ): SolvabilityOutcome {
-  const invalidReason = validateGraph(graph)
-  if (invalidReason) return invalidGeometry(invalidReason)
+  const invalidReason = validateGraph(graph);
+  if (invalidReason) return invalidGeometry(invalidReason);
 
-  const maximumStates = options.maximumStates ?? DEFAULT_MAX_VERIFICATION_STATES
+  const maximumStates =
+    options.maximumStates ?? DEFAULT_MAX_VERIFICATION_STATES;
   if (!Number.isSafeInteger(maximumStates) || maximumStates < 1) {
-    throw new RangeError('Maximum verification state count must be a positive integer.')
+    throw new RangeError(
+      "Maximum verification state count must be a positive integer.",
+    );
   }
 
   const controller = new ProgressionController(
     graph.progressionMode,
     graph.objectives,
     graph.orderedRequiredObjectiveIds,
-  )
-  const objectivesById = new Map(graph.objectives.map((objective) => [objective.id, objective]))
-  const adjacency = new Map<string, VerificationConnection[]>()
-  for (const regionId of graph.regions) adjacency.set(regionId, [])
+  );
+  const objectivesById = new Map(
+    graph.objectives.map((objective) => [objective.id, objective]),
+  );
+  const adjacency = new Map<string, VerificationConnection[]>();
+  for (const regionId of graph.regions) adjacency.set(regionId, []);
   for (const connection of graph.connections) {
-    adjacency.get(connection.fromRegionId)?.push(connection)
-    adjacency.get(connection.toRegionId)?.push(connection)
+    adjacency.get(connection.fromRegionId)?.push(connection);
+    adjacency.get(connection.toRegionId)?.push(connection);
   }
 
-  const initialState = controller.createInitialState()
-  const initialKey = `${graph.entranceRegionId}|${completionKey(graph.objectives, initialState)}`
+  const initialState = controller.createInitialState();
+  const initialKey = `${graph.entranceRegionId}|${completionKey(graph.objectives, initialState)}`;
   const initialNode: SearchNode = {
     key: initialKey,
     regionId: graph.entranceRegionId!,
     state: initialState,
     previousKey: null,
     step: null,
-  }
-  const nodes = new Map([[initialKey, initialNode]])
-  const queue = [initialNode]
-  let queueIndex = 0
-  let exploredStates = 0
+  };
+  const nodes = new Map([[initialKey, initialNode]]);
+  const queue = [initialNode];
+  let queueIndex = 0;
+  let exploredStates = 0;
 
   while (queueIndex < queue.length) {
     if (options.isCancelled?.()) {
-      return { status: 'verification-incomplete', reason: 'cancelled', exploredStates }
+      return {
+        status: "verification-incomplete",
+        reason: "cancelled",
+        exploredStates,
+      };
     }
-    const node = queue[queueIndex]
-    queueIndex += 1
-    exploredStates += 1
-    const completedObjectiveIds = Object.keys(node.state.completionFlags)
-      .filter((id) => node.state.completionFlags[id])
+    const node = queue[queueIndex];
+    queueIndex += 1;
+    exploredStates += 1;
+    const completedObjectiveIds = Object.keys(
+      node.state.completionFlags,
+    ).filter((id) => node.state.completionFlags[id]);
     if (
-      node.regionId === graph.exitRegionId
-      && controller.requiredObjectivesComplete(node.state)
-      && graph.exitDependencies.every((id) => node.state.completionFlags[id])
+      node.regionId === graph.exitRegionId &&
+      controller.requiredObjectivesComplete(node.state) &&
+      graph.exitDependencies.every((id) => node.state.completionFlags[id])
     ) {
       return {
-        status: 'solvable',
+        status: "solvable",
         regionPath: regionPath(nodes, node.key),
         completedObjectiveIds,
         routeSteps: routeSteps(nodes, node.key),
         exploredStates,
-      }
+      };
     }
 
     for (const connection of adjacency.get(node.regionId) ?? []) {
-      const neighborRegionId = connection.fromRegionId === node.regionId
-        ? connection.toRegionId
-        : connection.fromRegionId
-      const completedSet = new Set(completedObjectiveIds)
+      const neighborRegionId =
+        connection.fromRegionId === node.regionId
+          ? connection.toRegionId
+          : connection.fromRegionId;
+      const completedSet = new Set(completedObjectiveIds);
       if (
-        connection.portal
-        && !evaluateDoorAccess(
+        connection.portal &&
+        !evaluateDoorAccess(
           connection.portal,
           completedSet,
           graph.minimumPassageWidthMeters,
         ).traversable
       ) {
-        continue
+        continue;
       }
-      const key = `${neighborRegionId}|${completionKey(graph.objectives, node.state)}`
-      if (nodes.has(key)) continue
+      const key = `${neighborRegionId}|${completionKey(graph.objectives, node.state)}`;
+      if (nodes.has(key)) continue;
       if (nodes.size >= maximumStates) {
-        return { status: 'verification-incomplete', reason: 'resource-limit', exploredStates }
+        return {
+          status: "verification-incomplete",
+          reason: "resource-limit",
+          exploredStates,
+        };
       }
       const nextNode: SearchNode = {
         key,
@@ -681,36 +766,44 @@ function verifyValidatedGraph(
         state: node.state,
         previousKey: node.key,
         step: {
-          kind: 'movement',
+          kind: "movement",
           connectionId: connection.id,
           fromRegionId: node.regionId,
           toRegionId: neighborRegionId,
         },
-      }
-      nodes.set(key, nextNode)
-      queue.push(nextNode)
+      };
+      nodes.set(key, nextNode);
+      queue.push(nextNode);
     }
 
     for (const objectiveId of controller.availableObjectiveIds(node.state)) {
-      const objective = objectivesById.get(objectiveId)
-      if (objective?.regionId !== node.regionId) continue
-      const nextState = controller.completeObjective(node.state, objectiveId)
-      const key = `${node.regionId}|${completionKey(graph.objectives, nextState)}`
-      if (nodes.has(key)) continue
+      const objective = objectivesById.get(objectiveId);
+      if (objective?.regionId !== node.regionId) continue;
+      const nextState = controller.completeObjective(node.state, objectiveId);
+      const key = `${node.regionId}|${completionKey(graph.objectives, nextState)}`;
+      if (nodes.has(key)) continue;
       if (nodes.size >= maximumStates) {
-        return { status: 'verification-incomplete', reason: 'resource-limit', exploredStates }
+        return {
+          status: "verification-incomplete",
+          reason: "resource-limit",
+          exploredStates,
+        };
       }
       const nextNode: SearchNode = {
         key,
         regionId: node.regionId,
         state: nextState,
         previousKey: node.key,
-        step: { kind: 'objective-action', objectiveId, regionId: node.regionId },
-      }
-      nodes.set(key, nextNode)
-      queue.push(nextNode)
+        step: {
+          kind: "objective-action",
+          objectiveId,
+          regionId: node.regionId,
+        },
+      };
+      nodes.set(key, nextNode);
+      queue.push(nextNode);
     }
   }
 
-  return { status: 'unsolvable', exploredStates }
+  return { status: "unsolvable", exploredStates };
 }

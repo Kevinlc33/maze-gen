@@ -1,14 +1,23 @@
-export const TOPOLOGY_GENERATOR_ALGORITHM_VERSION = 'topology-generator-v2'
-export const ORTHOGONAL_CONSTRUCTION_ALGORITHM_VERSION = 'orthogonal-construction-v9'
-export const PHYSICAL_NAVIGATION_ALGORITHM_VERSION = 'physical-navigation-v9'
-export const TOPOLOGY_SIZING_ALGORITHM_VERSION = 'topology-sizing-v7'
-export const FINITE_STATE_VERIFIER_ALGORITHM_VERSION = 'finite-state-verifier-v3'
-export const PROGRESSION_ANCHOR_RESOLUTION_ALGORITHM_VERSION = 'progression-anchor-resolution-v1'
-export const STRUCTURAL_COMPLEXITY_ALGORITHM_VERSION = 'structural-complexity-v2'
-export const DESIGNATED_WALL_ALGORITHM_VERSION = 'designated-wall-selection-v2'
-export const MODIFICATION_CANDIDATE_ALGORITHM_VERSION = 'modification-candidates-v2'
+export const SEED_RESOLUTION_ALGORITHM_VERSION = "seed-resolution-v1";
+export const ENDPOINT_PLACEMENT_ALGORITHM_VERSION = "endpoint-placement-v1";
+export const TOPOLOGY_GENERATOR_ALGORITHM_VERSION = "topology-generator-v3";
+export const ORTHOGONAL_CONSTRUCTION_ALGORITHM_VERSION =
+  "orthogonal-construction-v10";
+export const PHYSICAL_NAVIGATION_ALGORITHM_VERSION = "physical-navigation-v10";
+export const TOPOLOGY_SIZING_ALGORITHM_VERSION = "topology-sizing-v8";
+export const FINITE_STATE_VERIFIER_ALGORITHM_VERSION =
+  "finite-state-verifier-v3";
+export const PROGRESSION_ANCHOR_RESOLUTION_ALGORITHM_VERSION =
+  "progression-anchor-resolution-v1";
+export const STRUCTURAL_COMPLEXITY_ALGORITHM_VERSION =
+  "structural-complexity-v2";
+export const DESIGNATED_WALL_ALGORITHM_VERSION = "designated-wall-selection-v2";
+export const MODIFICATION_CANDIDATE_ALGORITHM_VERSION =
+  "modification-candidates-v2";
 
 export const CANDIDATE_GENERATOR_ALGORITHM_VERSION = [
+  SEED_RESOLUTION_ALGORITHM_VERSION,
+  ENDPOINT_PLACEMENT_ALGORITHM_VERSION,
   TOPOLOGY_GENERATOR_ALGORITHM_VERSION,
   ORTHOGONAL_CONSTRUCTION_ALGORITHM_VERSION,
   PHYSICAL_NAVIGATION_ALGORITHM_VERSION,
@@ -18,4 +27,4 @@ export const CANDIDATE_GENERATOR_ALGORITHM_VERSION = [
   STRUCTURAL_COMPLEXITY_ALGORITHM_VERSION,
   DESIGNATED_WALL_ALGORITHM_VERSION,
   MODIFICATION_CANDIDATE_ALGORITHM_VERSION,
-].join('+')
+].join("+");

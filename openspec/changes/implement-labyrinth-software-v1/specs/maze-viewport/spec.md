@@ -70,3 +70,10 @@ The viewport SHALL support grid visibility, scale indicators, and dimension anno
 #### Scenario: Annotation settings change
 - **WHEN** grid, scale, or dimension display is toggled
 - **THEN** geometry SHALL remain unchanged
+
+### Requirement: Rendered physical configuration is inspectable
+The rendered-design summary SHALL expose actual generated width and depth, actual corridor width, and achieved topology-node count from the published geometry and topology.
+
+#### Scenario: A generated design is inspected
+- **WHEN** a candidate is rendered
+- **THEN** the displayed dimensions and corridor width SHALL come from its physical geometry and its achieved node count SHALL come from its contracted logical topology

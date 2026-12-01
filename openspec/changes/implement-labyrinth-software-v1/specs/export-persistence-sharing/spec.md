@@ -91,6 +91,14 @@ PNG export SHALL be available whenever a maze is rendered, regardless of solvabi
 ### Requirement: Native project payload
 Project JSON SHALL preserve schema version, generator and algorithm versions, seed, selected candidate, strategy, effort, units and dimensions, constraints, topology, geometry, chambers, objectives, progression, doors, solvability, designated wall, difficulty weights, and generated geometry.
 
+#### Scenario: Seed mode and resolved seed are persisted
+- **WHEN** a rendered design is saved or shared
+- **THEN** the payload SHALL preserve its seed mode and actual resolved base seed; reconstruction SHALL use the resolved seed rather than generating a replacement
+
+#### Scenario: Endpoint preferences and results are persisted
+- **WHEN** a rendered design is saved or shared
+- **THEN** the payload SHALL preserve both endpoint preferences and the resolved endpoints, including perimeter walls, positions, and logical terminal nodes
+
 #### Scenario: Supported project is loaded
 - **WHEN** a project JSON is decoded
 - **THEN** the application SHALL restore configuration and geometry and SHALL revalidate loaded geometry

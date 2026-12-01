@@ -81,6 +81,14 @@ Equivalent subdivisions of one valid corridor SHALL not produce false topology m
 ### Requirement: Explicit perimeter and chamber verification
 Physical validation SHALL verify actual perimeter and chamber walls, intended openings and usable chamber floor areas independently of the intended graph and design bounds.
 
+#### Scenario: Endpoints use any configured perimeter wall
+- **WHEN** an entrance or exit is placed on any configured cardinal perimeter wall
+- **THEN** reconstruction SHALL validate its actual opening and declared terminal node without assuming a fixed west/east side or corner cell
+
+#### Scenario: Same-wall openings do not merge terminals
+- **WHEN** the entrance and exit share a perimeter wall
+- **THEN** their physical openings SHALL be independently bounded and each SHALL map to its own ordinary-corridor topology node and physical region
+
 #### Scenario: A perimeter has an unintended breach
 - **WHEN** a path crosses the occupied perimeter away from the entrance or exit
 - **THEN** the candidate SHALL be invalid even if the configured rectangular bounds would otherwise constrain navigation

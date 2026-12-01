@@ -1,43 +1,46 @@
-import type { DifficultyWeights } from '../core/domain/types'
-import type { DifficultyMetricValues } from '../core/optimization/difficultyMetrics'
-import { scoreDifficulty, type DifficultyScoreResult } from '../core/optimization/difficultyScoring'
+import type { DifficultyWeights } from "../core/domain/types";
+import type { DifficultyMetricValues } from "../core/optimization/difficultyMetrics";
+import {
+  scoreDifficulty,
+  type DifficultyScoreResult,
+} from "../core/optimization/difficultyScoring";
 
 const METRIC_ROWS: ReadonlyArray<{
-  key: keyof DifficultyMetricValues
-  weightKey: keyof DifficultyWeights
-  label: string
+  key: keyof DifficultyMetricValues;
+  weightKey: keyof DifficultyWeights;
+  label: string;
 }> = [
   {
-    key: 'distanceMeters',
-    weightKey: 'minimumCompletionDistance',
-    label: 'Minimum completion distance (m)',
+    key: "distanceMeters",
+    weightKey: "minimumCompletionDistance",
+    label: "Minimum completion distance (m)",
   },
   {
-    key: 'decisionComplexityBits',
-    weightKey: 'decisionComplexity',
-    label: 'Decision complexity (bits)',
+    key: "decisionComplexityBits",
+    weightKey: "decisionComplexity",
+    label: "Decision complexity (bits)",
   },
   {
-    key: 'requiredBacktrackingMeters',
-    weightKey: 'requiredBacktracking',
-    label: 'Required backtracking (m)',
+    key: "requiredBacktrackingMeters",
+    weightKey: "requiredBacktracking",
+    label: "Required backtracking (m)",
   },
   {
-    key: 'misleadingBranches',
-    weightKey: 'misleadingBranches',
-    label: 'Misleading branches',
+    key: "misleadingBranches",
+    weightKey: "misleadingBranches",
+    label: "Misleading branches",
   },
   {
-    key: 'progressionComplexity',
-    weightKey: 'progressionComplexity',
-    label: 'Progression complexity',
+    key: "progressionComplexity",
+    weightKey: "progressionComplexity",
+    label: "Progression complexity",
   },
-]
+];
 
 interface DifficultyScorePanelProps {
-  rawMetrics: unknown
-  weights: DifficultyWeights
-  onWeightsChange: (weights: DifficultyWeights) => void
+  rawMetrics: unknown;
+  weights: DifficultyWeights;
+  onWeightsChange: (weights: DifficultyWeights) => void;
 }
 
 export function DifficultyScorePanel({
@@ -45,7 +48,7 @@ export function DifficultyScorePanel({
   weights,
   onWeightsChange,
 }: DifficultyScorePanelProps) {
-  const result = scoreDifficulty(rawMetrics, weights)
+  const result = scoreDifficulty(rawMetrics, weights);
 
   return (
     <section aria-labelledby="difficulty-score-heading">
@@ -59,19 +62,26 @@ export function DifficultyScorePanel({
               type="number"
               min="0"
               step="any"
-              value={Number.isFinite(weights[weightKey]) ? weights[weightKey] : ''}
+              value={
+                Number.isFinite(weights[weightKey]) ? weights[weightKey] : ""
+              }
               aria-label={`${label} input weight`}
-              onChange={(event) => onWeightsChange({
-                ...weights,
-                [weightKey]: event.currentTarget.valueAsNumber,
-              })}
+              onChange={(event) =>
+                onWeightsChange({
+                  ...weights,
+                  [weightKey]: event.currentTarget.valueAsNumber,
+                })
+              }
             />
           </label>
         ))}
       </fieldset>
       {rawMetrics === null ? (
-        <p>Completed-design difficulty, when available, appears with the viewport.</p>
-      ) : result.status === 'invalid' ? (
+        <p>
+          Completed-design difficulty, when available, appears with the
+          viewport.
+        </p>
+      ) : result.status === "invalid" ? (
         <p role="status">
           Score unavailable: invalid {result.field} ({result.reason}).
         </p>
@@ -92,7 +102,9 @@ export function DifficultyScorePanel({
                 <tr key={key}>
                   <th scope="row">{label}</th>
                   <td>
-                    <output aria-label={`${label} raw value`}>{result.rawMetrics[key]}</output>
+                    <output aria-label={`${label} raw value`}>
+                      {result.rawMetrics[key]}
+                    </output>
                   </td>
                   <td>
                     <output aria-label={`${label} normalized value`}>
@@ -114,21 +126,23 @@ export function DifficultyScorePanel({
             </tbody>
           </table>
           <p>
-            Composite difficulty score:{' '}
-            <output aria-label="Composite difficulty score">{result.score}</output>
+            Composite difficulty score:{" "}
+            <output aria-label="Composite difficulty score">
+              {result.score}
+            </output>
           </p>
         </>
       )}
     </section>
-  )
+  );
 }
 
 export function SubmittedDifficultySummary({
   result,
   scope,
 }: {
-  result: Extract<DifficultyScoreResult, { status: 'scored' }>
-  scope: 'selected' | 'wall-removed'
+  result: Extract<DifficultyScoreResult, { status: "scored" }>;
+  scope: "selected" | "wall-removed";
 }) {
   return (
     <section aria-label="Submitted difficulty">
@@ -147,7 +161,11 @@ export function SubmittedDifficultySummary({
           {METRIC_ROWS.map(({ key, weightKey, label }) => (
             <tr key={key}>
               <th scope="row">{label}</th>
-              <td><output aria-label={`Submitted ${label} raw value`}>{result.rawMetrics[key]}</output></td>
+              <td>
+                <output aria-label={`Submitted ${label} raw value`}>
+                  {result.rawMetrics[key]}
+                </output>
+              </td>
               <td>{result.normalizedMetrics[key]}</td>
               <td>{result.normalizedWeights[weightKey]}</td>
               <td>{result.weightedContributions[key]}</td>
@@ -155,7 +173,12 @@ export function SubmittedDifficultySummary({
           ))}
         </tbody>
       </table>
-      <p>Composite difficulty score: <output aria-label="Submitted composite difficulty score">{result.score}</output></p>
+      <p>
+        Composite difficulty score:{" "}
+        <output aria-label="Submitted composite difficulty score">
+          {result.score}
+        </output>
+      </p>
     </section>
-  )
+  );
 }
