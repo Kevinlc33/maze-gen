@@ -2,6 +2,7 @@ import type { ConfigurationSnapshot } from "../config/configurationStore";
 import { GEOMETRY_EPSILON_METERS } from "../geometry/precision";
 import { constructAllocatedGeometry } from "../geometry/allocatedConstruction";
 import {
+  assessIncrementAlignedChamberArea,
   enumeratePhysicalGridAllocations,
   type PhysicalAllocation,
   type PhysicalAllocationSearchResult,
@@ -34,27 +35,28 @@ export type TopologyDimensionsResult =
 
 function compareDimensions(
   left: {
-    rows: number;
-    columns: number;
     nodeCount: number;
+    minimumAxisUtilization: number;
+    areaUtilization: number;
     aspectDifference: number;
   },
   right: {
-    rows: number;
-    columns: number;
     nodeCount: number;
+    minimumAxisUtilization: number;
+    areaUtilization: number;
     aspectDifference: number;
   },
 ): number {
   return (
-    left.nodeCount - right.nodeCount ||
+    right.minimumAxisUtilization - left.minimumAxisUtilization ||
+    right.areaUtilization - left.areaUtilization ||
     (Math.abs(left.aspectDifference - right.aspectDifference) <=
     8 *
       Number.EPSILON *
       Math.max(1, left.aspectDifference, right.aspectDifference)
       ? 0
       : left.aspectDifference - right.aspectDifference) ||
-    left.rows - right.rows
+    left.nodeCount - right.nodeCount
   );
 }
 
@@ -226,17 +228,28 @@ export function deriveTopologyDimensions(
       "No physically bounded grid can meet the requested topology-node target.",
     );
   }
-  const maximumChamberNodeReduction = configuration.chambers
-    .filter((chamber) => chamber.enabled)
-    .reduce((total, chamber) => {
-      const maximumFootprintCells =
-        Math.ceil(
-          (Math.sqrt(2 * chamber.areaMetersSquared) +
-            config.wallThicknessMeters) /
-            requiredCellSpan,
-        ) + 2;
-      return total + maximumFootprintCells * maximumFootprintCells - 1;
-    }, 0);
+  if (config.constructionIncrementMeters !== null) {
+    for (const chamber of configuration.chambers) {
+      if (!chamber.enabled) continue;
+      const feasibility = assessIncrementAlignedChamberArea(
+        chamber.areaMetersSquared,
+        clearWidth,
+        config.constructionIncrementMeters,
+      );
+      if (feasibility === "infeasible") {
+        return infeasible(
+          `Chamber ${chamber.id} usable area cannot be represented with the requested construction increment and passage width.`,
+        );
+      }
+      if (feasibility === "resource-limit") {
+        return {
+          status: "resource-limit",
+          message:
+            "Chamber dimension search exceeded its bounded increment-enumeration limit.",
+        };
+      }
+    }
+  }
   const maximumChamberWidth = configuration.chambers
     .filter((chamber) => chamber.enabled)
     .reduce(
@@ -244,11 +257,12 @@ export function deriveTopologyDimensions(
         Math.min(maximum, Math.sqrt(chamber.areaMetersSquared)),
       Number.POSITIVE_INFINITY,
     );
-
   let best: {
     rows: number;
     columns: number;
     nodeCount: number;
+    minimumAxisUtilization: number;
+    areaUtilization: number;
     aspectDifference: number;
     allocation: PhysicalAllocation;
   } | null = null;
@@ -259,6 +273,8 @@ export function deriveTopologyDimensions(
     rows: number;
     columns: number;
     nodeCount: number;
+    minimumAxisUtilization: number | null;
+    areaUtilization: number | null;
     aspectDifference: number | null;
   }> = [];
   let searchIncomplete = false;
@@ -271,28 +287,63 @@ export function deriveTopologyDimensions(
       }
     }
   }
-  const approximateAspectDifference = ({
+  const approximateAllocation = ({
     rows,
     columns,
   }: {
     rows: number;
     columns: number;
-  }) =>
-    Math.abs(
-      Math.log(
-        (columns * requiredCellSpan + config.wallThicknessMeters) /
-          (rows * requiredCellSpan + config.wallThicknessMeters) /
-          (config.widthMeters / config.depthMeters),
+  }) => {
+    const maximumCorridorWidth =
+      config.uniformCorridorWidthMeters ??
+      Math.min(
+        (config.widthMeters - config.wallThicknessMeters) / columns -
+          config.wallThicknessMeters,
+        (config.depthMeters - config.wallThicknessMeters) / rows -
+          config.wallThicknessMeters,
+        maximumChamberWidth,
+      );
+    const corridorWidth =
+      config.constructionIncrementMeters === null
+        ? maximumCorridorWidth
+        : Math.floor(
+            (maximumCorridorWidth + GEOMETRY_EPSILON_METERS) /
+              config.constructionIncrementMeters,
+          ) * config.constructionIncrementMeters;
+    const width =
+      columns * (corridorWidth + config.wallThicknessMeters) +
+      config.wallThicknessMeters;
+    const depth =
+      rows * (corridorWidth + config.wallThicknessMeters) +
+      config.wallThicknessMeters;
+    return {
+      width,
+      depth,
+      minimumAxisUtilization: Math.min(
+        width / config.widthMeters,
+        depth / config.depthMeters,
       ),
-    );
+      areaUtilization:
+        (width * depth) / (config.widthMeters * config.depthMeters),
+      aspectDifference: Math.abs(
+        Math.log(width / depth / (config.widthMeters / config.depthMeters)),
+      ),
+    };
+  };
+  const compareLayouts = (
+    left: Parameters<typeof compareDimensions>[0],
+    right: Parameters<typeof compareDimensions>[1],
+  ) => compareDimensions(left, right);
   grids.sort(
     (left, right) =>
-      left.nodeCount - right.nodeCount ||
-      approximateAspectDifference(left) - approximateAspectDifference(right) ||
-      left.rows - right.rows,
+      compareLayouts(
+        { ...left, ...approximateAllocation(left) },
+        { ...right, ...approximateAllocation(right) },
+      ) ||
+      left.rows - right.rows ||
+      left.columns - right.columns,
   );
   for (const { rows, columns, nodeCount } of grids) {
-    if (best && nodeCount > best.nodeCount + maximumChamberNodeReduction) break;
     const maximumCorridorWidth =
       config.uniformCorridorWidthMeters ??
       Math.min(
@@ -309,16 +360,7 @@ export function deriveTopologyDimensions(
             (maximumCorridorWidth + GEOMETRY_EPSILON_METERS) /
               config.constructionIncrementMeters,
           ) * config.constructionIncrementMeters;
-    if (
-      feasibleCorridorWidth < clearWidth - GEOMETRY_EPSILON_METERS ||
-      columns * (feasibleCorridorWidth + config.wallThicknessMeters) +
-        config.wallThicknessMeters <
-        config.widthMeters * 0.75 - GEOMETRY_EPSILON_METERS ||
-      rows * (feasibleCorridorWidth + config.wallThicknessMeters) +
-        config.wallThicknessMeters <
-        config.depthMeters * 0.75 - GEOMETRY_EPSILON_METERS
-    )
-      continue;
+    if (feasibleCorridorWidth < clearWidth - GEOMETRY_EPSILON_METERS) continue;
     evaluatedCells += nodeCount;
     if (evaluatedCells > MAX_GRID_CELL_EVALUATIONS) {
       return {
@@ -339,13 +381,7 @@ export function deriveTopologyDimensions(
             "Topology sizing exceeded its bounded physical-allocation evaluation limit.",
         };
       }
-      if (
-        allocation.activeNodeCount < config.targetTopologyNodes ||
-        allocation.widthMeters <
-          config.widthMeters * 0.75 - GEOMETRY_EPSILON_METERS ||
-        allocation.depthMeters <
-          config.depthMeters * 0.75 - GEOMETRY_EPSILON_METERS
-      ) {
+      if (allocation.activeNodeCount < config.targetTopologyNodes) {
         next = allocations.next();
         continue;
       }
@@ -353,6 +389,13 @@ export function deriveTopologyDimensions(
         rows,
         columns,
         nodeCount: allocation.activeNodeCount,
+        minimumAxisUtilization: Math.min(
+          allocation.widthMeters / config.widthMeters,
+          allocation.depthMeters / config.depthMeters,
+        ),
+        areaUtilization:
+          (allocation.widthMeters * allocation.depthMeters) /
+          (config.widthMeters * config.depthMeters),
         aspectDifference: Math.abs(
           Math.log(
             allocation.widthMeters /
@@ -362,7 +405,7 @@ export function deriveTopologyDimensions(
         ),
         allocation,
       };
-      if (best && compareDimensions(candidate, best) >= 0) {
+      if (best && compareLayouts(candidate, best) >= 0) {
         next = allocations.next();
         continue;
       }
@@ -412,10 +455,7 @@ export function deriveTopologyDimensions(
             (issue) => issue.code === "invalid-endpoint",
           )
         ) {
-          unproven.push({
-            ...candidate,
-            aspectDifference: candidate.aspectDifference,
-          });
+          unproven.push(candidate);
         }
       } else if (
         construction.issues.some((issue) => issue.code === "invalid-grid")
@@ -433,7 +473,21 @@ export function deriveTopologyDimensions(
     }
     if (!next.value.complete) searchIncomplete = true;
     if (!next.value.complete)
-      unproven.push({ rows, columns, nodeCount, aspectDifference: null });
+      unproven.push({
+        rows,
+        columns,
+        nodeCount,
+        minimumAxisUtilization: null,
+        areaUtilization: null,
+        aspectDifference: null,
+      });
+    if (
+      best &&
+      best.rows === maxRows &&
+      best.columns === maxColumns &&
+      best.nodeCount >= config.targetTopologyNodes
+    )
+      break;
   }
 
   if (!best) {
@@ -444,19 +498,24 @@ export function deriveTopologyDimensions(
             "The current bounded physical-allocation search cannot establish whether a layout meets the requested target.",
         }
       : infeasible(
-          "No locally reserved topology layout meets the active-node target and per-axis utilization requirements.",
+          "No locally reserved topology layout meets the minimum active-node target and physical constraints.",
         );
   }
   if (
     unproven.some(
       (candidate) =>
-        candidate.nodeCount < best.nodeCount ||
-        (candidate.nodeCount === best.nodeCount &&
-          (candidate.aspectDifference === null ||
-            compareDimensions(
-              { ...candidate, aspectDifference: candidate.aspectDifference },
-              best,
-            ) <= 0)),
+        candidate.minimumAxisUtilization === null ||
+        candidate.areaUtilization === null ||
+        candidate.aspectDifference === null ||
+        compareLayouts(
+          {
+            ...candidate,
+            minimumAxisUtilization: candidate.minimumAxisUtilization,
+            areaUtilization: candidate.areaUtilization,
+            aspectDifference: candidate.aspectDifference,
+          },
+          best,
+        ) <= 0,
     )
   ) {
     return {

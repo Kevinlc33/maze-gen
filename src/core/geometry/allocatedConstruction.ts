@@ -73,6 +73,8 @@ export function constructAllocatedGeometry(
   allocation: PhysicalAllocation,
   portalAssignments: readonly OrthogonalPortalAssignment[],
 ): OrthogonalConstructionResult {
+  const widthX = allocation.verticalCorridorWidthMeters;
+  const widthY = allocation.horizontalCorridorWidthMeters;
   const width = allocation.corridorWidthMeters;
   const thickness = allocation.wallThicknessMeters;
   const result = (
@@ -81,8 +83,8 @@ export function constructAllocatedGeometry(
   ): OrthogonalConstructionResult => ({
     geometry,
     issues,
-    cellWidthMeters: width + thickness,
-    cellDepthMeters: width + thickness,
+    cellWidthMeters: widthX + thickness,
+    cellDepthMeters: widthY + thickness,
     passageClearWidthMeters: width,
   });
   const invalid = (message: string): OrthogonalConstructionResult =>
@@ -142,8 +144,8 @@ export function constructAllocatedGeometry(
     if (Math.abs(from.x - to.x) <= EPSILON) {
       return [
         {
-          minX: from.x - width / 2,
-          maxX: from.x + width / 2,
+          minX: from.x - widthX / 2,
+          maxX: from.x + widthX / 2,
           minY: Math.min(from.y, to.y),
           maxY: Math.max(from.y, to.y),
         },
@@ -154,8 +156,8 @@ export function constructAllocatedGeometry(
         {
           minX: Math.min(from.x, to.x),
           maxX: Math.max(from.x, to.x),
-          minY: from.y - width / 2,
-          maxY: from.y + width / 2,
+          minY: from.y - widthY / 2,
+          maxY: from.y + widthY / 2,
         },
       ];
     }
@@ -438,8 +440,10 @@ export function constructAllocatedGeometry(
       .sort((left, right) => left - right);
     let cursor = side.start;
     for (const center of openingCenters) {
-      const openingStart = center - width / 2;
-      const openingEnd = center + width / 2;
+      const openingWidth =
+        side.wall === "north" || side.wall === "south" ? widthX : widthY;
+      const openingStart = center - openingWidth / 2;
+      const openingEnd = center + openingWidth / 2;
       addWall(side.axis, side.fixed, cursor, openingStart);
       cursor = Math.max(cursor, openingEnd);
     }
@@ -629,7 +633,7 @@ export function constructAllocatedGeometry(
       kind: "portal",
       type: assignment.type,
       position,
-      widthMeters: width,
+      widthMeters: from.row === to.row ? widthY : widthX,
       connectedRegionIds: [edge.from, edge.to],
       dependencies: [...assignment.dependencies],
     });
@@ -638,7 +642,7 @@ export function constructAllocatedGeometry(
   }
   return result(
     {
-      schemaVersion: "2",
+      schemaVersion: "3",
       levelId: "level-1",
       boundsWidthMeters: allocation.widthMeters,
       boundsDepthMeters: allocation.depthMeters,
@@ -687,7 +691,15 @@ export function constructAllocatedGeometry(
         },
       },
       gridAllocation: {
-        corridorWidthMeters: width,
+        ...(Math.abs(widthX - widthY) <= EPSILON
+          ? { corridorWidthMeters: width }
+          : {}),
+        corridorWidthRangeMeters: [
+          allocation.corridorWidthRangeMeters[0],
+          allocation.corridorWidthRangeMeters[1],
+        ],
+        horizontalCorridorWidthMeters: widthY,
+        verticalCorridorWidthMeters: widthX,
         columnCenters: [...allocation.columnCenters],
         rowCenters: [...allocation.rowCenters],
         columnBoundaries: [...allocation.columnBoundaries],

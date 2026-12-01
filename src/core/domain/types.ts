@@ -1,4 +1,4 @@
-export type UnitSystem = "meters" | "feet";
+export type UnitSystem = "mm" | "cm" | "m" | "km" | "in" | "ft" | "yd" | "mi";
 
 export type TopologyMode = "maze" | "labyrinth" | "hybrid";
 
@@ -124,8 +124,6 @@ export type SolvabilityMode =
 
 export type WallPlacementPreference = "automatic" | "early" | "middle" | "late";
 
-export type ChamberType = "general" | "subgoal" | "final-goal";
-
 export interface DifficultyWeights {
   minimumCompletionDistance: number;
   decisionComplexity: number;
@@ -135,11 +133,10 @@ export interface DifficultyWeights {
 }
 
 export interface ChamberConfig extends StableEntity {
-  type: ChamberType;
   enabled: boolean;
   areaMetersSquared: number;
-  minimumAreaMetersSquared: number;
-  maximumAreaMetersSquared: number;
+  minimumAreaMetersSquared?: number;
+  maximumAreaMetersSquared?: number;
 }
 
 export interface Objective extends StableEntity {

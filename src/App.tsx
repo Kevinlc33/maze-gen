@@ -18,7 +18,15 @@ import type {
   PerimeterPositionPreference,
   PerimeterWallPreference,
   ProgressionConfigurationInput,
+  UnitSystem,
 } from "./core/domain/types";
+import {
+  areaToSquareMeters,
+  lengthToMeters,
+  metersToLength,
+  squareMetersToArea,
+  unitLabel,
+} from "./core/geometry/units";
 
 type ApplicationPipeline = ReturnType<typeof createBrowserPipeline>;
 
@@ -109,6 +117,21 @@ function progressionEditorValue(input: ProgressionConfigurationInput): string {
   return JSON.stringify(input.configuration, null, 2);
 }
 
+function displayNumber(value: number): string {
+  return String(Number(value.toPrecision(7)));
+}
+
+const DISPLAY_UNITS: readonly UnitSystem[] = [
+  "mm",
+  "cm",
+  "m",
+  "km",
+  "in",
+  "ft",
+  "yd",
+  "mi",
+];
+
 function App() {
   const {
     jobStatus,
@@ -122,6 +145,8 @@ function App() {
   const setPending = useConfigurationStore((state) => state.setPending);
   const chambers = useConfigurationStore((state) => state.chambers);
   const setChamber = useConfigurationStore((state) => state.setChamber);
+  const addChamber = useConfigurationStore((state) => state.addChamber);
+  const removeChamber = useConfigurationStore((state) => state.removeChamber);
   const renderedSnapshot = useConfigurationStore(
     (state) => state.renderedSnapshot,
   );
@@ -234,29 +259,65 @@ function App() {
         <fieldset>
           <legend>Design Area</legend>
           <label>
-            Width
+            Display units
+            <select
+              aria-label="Display units"
+              value={pending.units}
+              onChange={(event) =>
+                setPending({ units: event.currentTarget.value as UnitSystem })
+              }
+            >
+              {DISPLAY_UNITS.map((unit) => (
+                <option key={unit} value={unit}>
+                  {unit}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Width ({unitLabel(pending.units)})
             <input
               type="number"
-              min="1"
+              min="0"
+              step="any"
               value={
-                Number.isFinite(pending.widthMeters) ? pending.widthMeters : ""
+                Number.isFinite(pending.widthMeters)
+                  ? displayNumber(
+                      metersToLength(pending.widthMeters, pending.units),
+                    )
+                  : ""
               }
               onChange={(event) =>
-                setPending({ widthMeters: event.currentTarget.valueAsNumber })
+                setPending({
+                  widthMeters: lengthToMeters(
+                    event.currentTarget.valueAsNumber,
+                    pending.units,
+                  ),
+                })
               }
               aria-label="Design width"
             />
           </label>
           <label>
-            Depth
+            Depth ({unitLabel(pending.units)})
             <input
               type="number"
-              min="1"
+              min="0"
+              step="any"
               value={
-                Number.isFinite(pending.depthMeters) ? pending.depthMeters : ""
+                Number.isFinite(pending.depthMeters)
+                  ? displayNumber(
+                      metersToLength(pending.depthMeters, pending.units),
+                    )
+                  : ""
               }
               onChange={(event) =>
-                setPending({ depthMeters: event.currentTarget.valueAsNumber })
+                setPending({
+                  depthMeters: lengthToMeters(
+                    event.currentTarget.valueAsNumber,
+                    pending.units,
+                  ),
+                })
               }
               aria-label="Design depth"
             />
@@ -265,38 +326,54 @@ function App() {
         <fieldset>
           <legend>Physical Construction</legend>
           <label>
-            Wall thickness (m)
+            Wall thickness ({unitLabel(pending.units)})
             <input
               type="number"
-              min="0.1"
-              step="0.1"
+              min="0"
+              step="any"
               value={
                 Number.isFinite(pending.wallThicknessMeters)
-                  ? pending.wallThicknessMeters
+                  ? displayNumber(
+                      metersToLength(
+                        pending.wallThicknessMeters,
+                        pending.units,
+                      ),
+                    )
                   : ""
               }
               onChange={(event) =>
                 setPending({
-                  wallThicknessMeters: event.currentTarget.valueAsNumber,
+                  wallThicknessMeters: lengthToMeters(
+                    event.currentTarget.valueAsNumber,
+                    pending.units,
+                  ),
                 })
               }
               aria-label="Wall thickness"
             />
           </label>
           <label>
-            Minimum passage width (m)
+            Minimum passage width ({unitLabel(pending.units)})
             <input
               type="number"
-              min="0.1"
-              step="0.1"
+              min="0"
+              step="any"
               value={
                 Number.isFinite(pending.minimumPassageWidthMeters)
-                  ? pending.minimumPassageWidthMeters
+                  ? displayNumber(
+                      metersToLength(
+                        pending.minimumPassageWidthMeters,
+                        pending.units,
+                      ),
+                    )
                   : ""
               }
               onChange={(event) =>
                 setPending({
-                  minimumPassageWidthMeters: event.currentTarget.valueAsNumber,
+                  minimumPassageWidthMeters: lengthToMeters(
+                    event.currentTarget.valueAsNumber,
+                    pending.units,
+                  ),
                 })
               }
               aria-label="Minimum passage width"
@@ -318,16 +395,28 @@ function App() {
             Use uniform corridor width
           </label>
           <label>
-            Uniform corridor width (m)
+            Uniform corridor width ({unitLabel(pending.units)})
             <input
               type="number"
-              min="0.1"
-              step="0.1"
+              min="0"
+              step="any"
               disabled={pending.uniformCorridorWidthMeters === null}
-              value={pending.uniformCorridorWidthMeters ?? ""}
+              value={
+                pending.uniformCorridorWidthMeters === null
+                  ? ""
+                  : displayNumber(
+                      metersToLength(
+                        pending.uniformCorridorWidthMeters,
+                        pending.units,
+                      ),
+                    )
+              }
               onChange={(event) =>
                 setPending({
-                  uniformCorridorWidthMeters: event.currentTarget.valueAsNumber,
+                  uniformCorridorWidthMeters: lengthToMeters(
+                    event.currentTarget.valueAsNumber,
+                    pending.units,
+                  ),
                 })
               }
               aria-label="Uniform corridor width"
@@ -349,17 +438,28 @@ function App() {
             Use construction increment
           </label>
           <label>
-            Construction increment (m)
+            Construction increment ({unitLabel(pending.units)})
             <input
               type="number"
-              min="0.1"
-              step="0.1"
+              min="0"
+              step="any"
               disabled={pending.constructionIncrementMeters === null}
-              value={pending.constructionIncrementMeters ?? ""}
+              value={
+                pending.constructionIncrementMeters === null
+                  ? ""
+                  : displayNumber(
+                      metersToLength(
+                        pending.constructionIncrementMeters,
+                        pending.units,
+                      ),
+                    )
+              }
               onChange={(event) =>
                 setPending({
-                  constructionIncrementMeters:
+                  constructionIncrementMeters: lengthToMeters(
                     event.currentTarget.valueAsNumber,
+                    pending.units,
+                  ),
                 })
               }
               aria-label="Construction increment"
@@ -373,7 +473,7 @@ function App() {
               <label>
                 <input
                   type="checkbox"
-                  aria-label={`Enable ${chamber.type} chamber`}
+                  aria-label={`Enable chamber ${chamber.id}`}
                   checked={chamber.enabled}
                   onChange={(event) =>
                     setChamber(chamber.id, {
@@ -381,27 +481,49 @@ function App() {
                     })
                   }
                 />
-                Enable {chamber.type} chamber
+                Enable chamber {chamber.id}
               </label>
               <label>
-                {chamber.type} chamber area (m²)
+                Chamber {chamber.id} usable area (
+                {unitLabel(pending.units, true)})
                 <input
                   type="number"
-                  min={chamber.minimumAreaMetersSquared}
-                  max={chamber.maximumAreaMetersSquared}
-                  step="1"
+                  min="0"
+                  step="any"
                   disabled={!chamber.enabled}
-                  value={chamber.areaMetersSquared}
+                  value={displayNumber(
+                    squareMetersToArea(
+                      chamber.areaMetersSquared,
+                      pending.units,
+                    ),
+                  )}
                   onChange={(event) =>
                     setChamber(chamber.id, {
-                      areaMetersSquared: event.currentTarget.valueAsNumber,
+                      areaMetersSquared: areaToSquareMeters(
+                        event.currentTarget.valueAsNumber,
+                        pending.units,
+                      ),
                     })
                   }
-                  aria-label={`${chamber.type} chamber area`}
+                  aria-label={`Chamber ${chamber.id} usable area`}
                 />
               </label>
+              <button
+                type="button"
+                aria-label={`Remove chamber ${chamber.id}`}
+                onClick={() => removeChamber(chamber.id)}
+              >
+                Remove chamber
+              </button>
             </div>
           ))}
+          <button
+            type="button"
+            disabled={chambers.length >= 3}
+            onClick={addChamber}
+          >
+            Add chamber
+          </button>
         </fieldset>
         <fieldset>
           <legend>Topology</legend>
@@ -745,14 +867,49 @@ function App() {
               <dl aria-label="Generated geometry metrics">
                 <dt>Actual generated dimensions</dt>
                 <dd>
-                  {renderedCandidate.geometry.boundsWidthMeters} m ×{" "}
-                  {renderedCandidate.geometry.boundsDepthMeters} m
+                  {displayNumber(
+                    metersToLength(
+                      renderedCandidate.geometry.boundsWidthMeters,
+                      pending.units,
+                    ),
+                  )}{" "}
+                  {unitLabel(pending.units)} ×{" "}
+                  {displayNumber(
+                    metersToLength(
+                      renderedCandidate.geometry.boundsDepthMeters,
+                      pending.units,
+                    ),
+                  )}{" "}
+                  {unitLabel(pending.units)}
                 </dd>
                 <dt>Actual corridor width</dt>
                 <dd>
                   {renderedCandidate.geometry.gridAllocation
-                    ?.corridorWidthMeters ?? "Unavailable"}{" "}
-                  m
+                    ?.corridorWidthRangeMeters
+                    ? `${displayNumber(
+                        metersToLength(
+                          renderedCandidate.geometry.gridAllocation
+                            .corridorWidthRangeMeters[0],
+                          pending.units,
+                        ),
+                      )}–${displayNumber(
+                        metersToLength(
+                          renderedCandidate.geometry.gridAllocation
+                            .corridorWidthRangeMeters[1],
+                          pending.units,
+                        ),
+                      )}`
+                    : renderedCandidate.geometry.gridAllocation
+                          ?.corridorWidthMeters !== undefined
+                      ? displayNumber(
+                          metersToLength(
+                            renderedCandidate.geometry.gridAllocation
+                              .corridorWidthMeters,
+                            pending.units,
+                          ),
+                        )
+                      : "Unavailable"}{" "}
+                  {unitLabel(pending.units)}
                 </dd>
                 <dt>Achieved topology-node count</dt>
                 <dd>{renderedCandidate.topology.nodes.length}</dd>
@@ -814,6 +971,7 @@ function App() {
               <MazeViewport
                 key={renderedCandidate.metadata.id}
                 geometry={renderedCandidate.geometry}
+                displayUnit={pending.units}
                 objectives={renderedCandidate.objectiveLocations}
                 designatedWall={renderedCandidate.togglePair?.wall}
                 completionRoute={renderedCandidate.completionRoute}

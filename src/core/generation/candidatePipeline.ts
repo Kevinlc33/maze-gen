@@ -232,7 +232,11 @@ function invalidConfigurationMessage(
       message: "A supported topology mode is required.",
     });
   }
-  if (snapshot.config.units !== "meters" && snapshot.config.units !== "feet") {
+  if (
+    !["mm", "cm", "m", "km", "in", "ft", "yd", "mi"].includes(
+      snapshot.config.units,
+    )
+  ) {
     issues.push({
       field: "units",
       message: "A supported unit system is required.",

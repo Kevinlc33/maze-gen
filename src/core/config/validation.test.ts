@@ -74,19 +74,56 @@ describe("configuration validation", () => {
     ).toEqual([]);
   });
 
+  it("accepts large positive finite dimensions without a product-level cap", () => {
+    for (const [widthMeters, depthMeters] of [
+      [160, 160],
+      [1000, 1000],
+    ]) {
+      expect(
+        validateMazeConfig({
+          ...DEFAULT_MAZE_CONFIG,
+          widthMeters,
+          depthMeters,
+        }),
+      ).toEqual([]);
+    }
+  });
+
   it("rejects non-finite chamber area constraints", () => {
     const issues = validateChambers([
       {
         id: "nan-area",
-        type: "general",
         enabled: true,
         areaMetersSquared: Number.NaN,
-        minimumAreaMetersSquared: 16,
-        maximumAreaMetersSquared: 64,
       },
     ]);
 
     expect(issues).toHaveLength(1);
     expect(issues[0].field).toBe("chamber-nan-area");
+  });
+
+  it("allows zero through three distinct positive-area chambers and rejects excess or duplicate IDs", () => {
+    const chamber = (id: string) => ({
+      id,
+      enabled: true,
+      areaMetersSquared: 0.25,
+    });
+    expect(validateChambers([])).toEqual([]);
+    expect(
+      validateChambers([chamber("one"), chamber("two"), chamber("three")]),
+    ).toEqual([]);
+    expect(validateChambers([chamber("same"), chamber("same")])).toContainEqual(
+      expect.objectContaining({
+        message: "Chamber IDs must be non-empty and unique.",
+      }),
+    );
+    expect(
+      validateChambers(Array.from({ length: 4 }, (_, i) => chamber(`c${i}`))),
+    ).toContainEqual(
+      expect.objectContaining({
+        field: "chambers",
+        message: "A design may contain no more than three internal chambers.",
+      }),
+    );
   });
 });

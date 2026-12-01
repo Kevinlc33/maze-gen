@@ -28,11 +28,14 @@ interface ConfigurationState {
   renderedSnapshot: ConfigurationSnapshot | null;
   editRevision: number;
   chambers: ChamberConfig[];
+  nextChamberId: number;
   difficultyWeights: DifficultyWeights;
   wallPlacementPreference: WallPlacementPreference;
   progressionInput: ProgressionConfigurationInput;
   setPending: (patch: Partial<MazeConfig>) => void;
   setChamber: (id: string, patch: Partial<ChamberConfig>) => void;
+  addChamber: () => void;
+  removeChamber: (id: string) => void;
   setDifficultyWeights: (weights: DifficultyWeights) => void;
   setWallPlacementPreference: (preference: WallPlacementPreference) => void;
   setProgressionInput: (input: ProgressionConfigurationInput) => void;
@@ -46,6 +49,7 @@ export const useConfigurationStore = create<ConfigurationState>((set, get) => ({
   renderedSnapshot: null,
   editRevision: 0,
   chambers: DEFAULT_CHAMBERS.map((chamber) => ({ ...chamber })),
+  nextChamberId: DEFAULT_CHAMBERS.length + 1,
   difficultyWeights: { ...DEFAULT_DIFFICULTY_WEIGHTS },
   wallPlacementPreference: "automatic",
   progressionInput: { status: "absent" },
@@ -63,6 +67,41 @@ export const useConfigurationStore = create<ConfigurationState>((set, get) => ({
         chambers: state.chambers.map((chamber) =>
           chamber.id === id ? { ...chamber, ...patch } : chamber,
         ),
+        editRevision: state.editRevision + 1,
+      };
+    }),
+  addChamber: () =>
+    set((state) => {
+      if (state.chambers.length >= 3) {
+        throw new RangeError(
+          "A design may contain no more than three chambers.",
+        );
+      }
+      let suffix = state.nextChamberId;
+      while (
+        state.chambers.some((chamber) => chamber.id === `chamber-${suffix}`)
+      )
+        suffix += 1;
+      return {
+        chambers: [
+          ...state.chambers,
+          {
+            id: `chamber-${suffix}`,
+            enabled: true,
+            areaMetersSquared: 16,
+          },
+        ],
+        nextChamberId: suffix + 1,
+        editRevision: state.editRevision + 1,
+      };
+    }),
+  removeChamber: (id) =>
+    set((state) => {
+      if (!state.chambers.some((chamber) => chamber.id === id)) {
+        throw new Error(`Unknown chamber configuration: ${id}`);
+      }
+      return {
+        chambers: state.chambers.filter((chamber) => chamber.id !== id),
         editRevision: state.editRevision + 1,
       };
     }),

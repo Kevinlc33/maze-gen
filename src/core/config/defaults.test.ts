@@ -28,10 +28,15 @@ describe("V1 configuration defaults", () => {
     ).toContain("uniform-corridor");
   });
 
-  it("uses 16, 24, and 36 square meter chamber defaults", () => {
+  it("retains two independently identified chamber defaults", () => {
     expect(
       DEFAULT_CHAMBERS.map((chamber) => chamber.areaMetersSquared),
     ).toEqual([16, 24, 36]);
+    expect(DEFAULT_CHAMBERS.map((chamber) => chamber.id)).toEqual([
+      "chamber-1",
+      "chamber-2",
+      "chamber-3",
+    ]);
     expect(validateChambers(DEFAULT_CHAMBERS)).toEqual([]);
   });
 

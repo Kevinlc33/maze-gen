@@ -25,7 +25,7 @@ The generator SHALL support maze, unicursal labyrinth, and hybrid topology modes
 The generator SHALL keep generated geometry inside the configured maximum area and SHALL respect wall thickness, clearance, and construction increments.
 
 #### Scenario: Maximum area is configured
-- **WHEN** a design area of up to 160 meters by 80 meters is generated
+- **WHEN** any positive finite design dimensions are submitted
 - **THEN** all physical wall footprints SHALL remain within the configured rectangle
 
 #### Scenario: Invalid geometry is rejected
@@ -60,7 +60,11 @@ The generator SHALL construct continuous ordinary corridors and physically bound
 
 #### Scenario: Uniform width is disabled
 - **WHEN** ordinary corridors are allocated without a uniform-width constraint
-- **THEN** their widths SHALL be chosen consistently and deterministically, meet the configured minimum and not create oversized cells connected by narrow openings
+- **THEN** their physical widths SHALL vary deterministically within the design, respect the configured minimum and construction increments, and not create oversized cells connected by narrow openings
+
+#### Scenario: Actual corridor widths vary
+- **WHEN** nonuniform corridors have more than one physical clear width
+- **THEN** generated geometry and authoritative navigation SHALL preserve that variation and report measured minimum and maximum clear widths
 
 #### Scenario: Chamber areas are constrained
 - **WHEN** a chamber is generated
@@ -74,12 +78,16 @@ The generator SHALL construct continuous ordinary corridors and physically bound
 Orthogonal allocation SHALL distribute maze geometry meaningfully across both configured design dimensions. The target topology-node count SHALL be a minimum rather than a stopping condition. If uniform corridor width is enabled, allocation SHALL preserve it exactly. Otherwise, corridor width, active topology density and spatial utilization SHALL be selected deterministically and balanced without creating broad unused interior regions or room-like ordinary cells.
 
 #### Scenario: Representative design dimensions are allocated
-- **WHEN** a 40 m × 40 m, 120 m × 80 m or 160 m × 80 m orthogonal design is allocated
-- **THEN** occupied width and depth SHALL each be at least 75% of their configured dimension, all geometry SHALL remain in bounds, and the same complete inputs SHALL reproduce the same allocation
+- **WHEN** a feasible orthogonal design is allocated
+- **THEN** the allocator SHALL prioritize deterministic feasible spatial utilization on both axes while meeting the minimum topology target and preserving all hard physical constraints
 
 #### Scenario: Uniform corridor width is configured
 - **WHEN** the user supplies a uniform corridor width
 - **THEN** the allocator SHALL preserve that width exactly or report infeasibility without changing the configured value
+
+#### Scenario: Spatial utilization conflicts with resource limits
+- **WHEN** bounded allocation work cannot establish a physically valid layout meeting the requested utilization and minimum topology target
+- **THEN** generation SHALL report resource exhaustion and SHALL NOT silently shrink the layout, relax constraints, or report infeasibility
 
 ### Requirement: Local chamber reservation before topology
 The allocator SHALL reserve compact, nonoverlapping local multi-cell chamber footprints before generating topology. A chamber SHALL NOT cause an entire row or column to expand. Each reservation SHALL contract to one logical chamber node, and its construction subdivisions SHALL not inflate active topology count.
@@ -151,19 +159,15 @@ A V1 level SHALL contain exactly one entrance and exactly one final exit.
 - **THEN** the candidate SHALL be rejected
 
 ### Requirement: Chamber configuration
-Chambers SHALL support general, subgoal, and final-goal types with independent enablement and configurable permitted areas.
+Chambers SHALL be independently configurable internal physical rooms with stable IDs, exact usable areas, and no progression-role classification. Zero to three chambers MAY be enabled.
 
-#### Scenario: Default chamber areas are used
-- **WHEN** no chamber override is supplied
-- **THEN** general, subgoal, and final-goal chambers SHALL default to 16, 24, and 36 square meters
-
-#### Scenario: Chamber area is outside range
-- **WHEN** a configured chamber area is outside 16–64 square meters
-- **THEN** the application SHALL report an invalid parameter combination
+#### Scenario: Chamber count is bounded
+- **WHEN** a configuration contains more than three chambers or duplicate chamber IDs
+- **THEN** validation SHALL reject it before generation without dropping or merging chambers
 
 #### Scenario: Chamber boundary is irregular
 - **WHEN** a nonrectangular chamber is generated
-- **THEN** its actual traversable floor area SHALL exclude wall footprints and satisfy the configured range
+- **THEN** its actual traversable floor area SHALL exclude wall footprints and equal its requested area
 
 ### Requirement: Topology and allocation construction
 Generation SHALL reserve chamber space before topology generation or deterministically coordinate allocation and topology, assign objectives and doors, construct physical geometry, validate geometry, reconstruct physical navigation, compare meaningful connectivity, and verify progression.
@@ -210,7 +214,7 @@ The generator SHALL use an integer minimum active logical topology-node target, 
 
 #### Scenario: Target and physical constraints determine topology size
 - **WHEN** a candidate is generated from a structural target and validated physical parameters
-- **THEN** a versioned policy SHALL select a physically feasible allocation with the fewest active logical nodes at or above the target, with deterministic aspect-ratio, row/column and reservation tie-breaking
+- **THEN** a versioned policy SHALL prioritize feasible spatial utilization while meeting the minimum active-node target, with deterministic physical-aspect, node-count, row/column and reservation tie-breaking
 
 #### Scenario: Target conflicts with hard constraints
 - **WHEN** the requested target cannot fit the design area, wall thickness, passage width, and construction increments

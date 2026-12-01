@@ -8,6 +8,7 @@ import {
 import { verifySolvability } from "../verification/finiteStateVerifier";
 import { constructAllocatedGeometry } from "./allocatedConstruction";
 import {
+  assessIncrementAlignedChamberArea,
   allocatePhysicalGrid,
   enumeratePhysicalGridAllocations,
   type PhysicalAllocation,
@@ -91,6 +92,14 @@ function expectWallCoverage(
 }
 
 describe("physical grid allocation", () => {
+  it("distinguishes feasible, infeasible, and bounded chamber dimension searches", () => {
+    expect(assessIncrementAlignedChamberArea(16, 1, 0.5)).toBe("feasible");
+    expect(assessIncrementAlignedChamberArea(24.1, 1, 0.5)).toBe("infeasible");
+    expect(
+      assessIncrementAlignedChamberArea(1_000_000_000_000.125, 1, 0.5),
+    ).toBe("resource-limit");
+  });
+
   it("fills all four physical corner squares around an isolated interior corridor", () => {
     const topology = {
       ...generateIntendedTopology({
@@ -117,12 +126,14 @@ describe("physical grid allocation", () => {
         const cornerX =
           x +
           (dx *
-            (allocation.corridorWidthMeters + allocation.wallThicknessMeters)) /
+            (allocation.verticalCorridorWidthMeters +
+              allocation.wallThicknessMeters)) /
             2;
         const cornerY =
           y +
           (dy *
-            (allocation.corridorWidthMeters + allocation.wallThicknessMeters)) /
+            (allocation.horizontalCorridorWidthMeters +
+              allocation.wallThicknessMeters)) /
             2;
         const half = allocation.wallThicknessMeters / 2;
         expectWallCoverage(
@@ -274,7 +285,7 @@ describe("physical grid allocation", () => {
       return union;
     };
     const half = allocation.wallThicknessMeters / 2;
-    const openingHalf = allocation.corridorWidthMeters / 2;
+    const openingHalf = allocation.verticalCorridorWidthMeters / 2;
     for (const endpoint of [geometry.entrance, geometry.exit]) {
       const expected = [
         [0, endpoint.position.x - openingHalf],
@@ -595,7 +606,7 @@ describe("physical grid allocation", () => {
     const allocation = allocatePhysicalGrid(topology, config, []);
     expect(allocation).not.toBeNull();
     if (!allocation) throw new Error("Expected compact allocation.");
-    expect([allocation.widthMeters, allocation.depthMeters]).toEqual([10, 10]);
+    expect([allocation.widthMeters, allocation.depthMeters]).toEqual([10, 8.5]);
     const construction = constructAllocatedGeometry(
       topology,
       config,
@@ -909,6 +920,9 @@ describe("physical grid allocation", () => {
     };
     const allocation = allocatePhysicalGrid(topology, config, []);
     if (!allocation) throw new Error("Expected wide-corridor allocation");
+    expect(allocation.horizontalCorridorWidthMeters).toBe(2);
+    expect(allocation.verticalCorridorWidthMeters).toBe(2);
+    expect(allocation.corridorWidthRangeMeters).toEqual([2, 2]);
     const construction = constructAllocatedGeometry(
       topology,
       config,
@@ -927,6 +941,105 @@ describe("physical grid allocation", () => {
     expect(validatePhysicalCandidate(topology, geometry, 1).status).toBe(
       "valid",
     );
+  });
+
+  it("constructs deterministic nonuniform widths on both passage axes", () => {
+    const config = {
+      ...DEFAULT_MAZE_CONFIG,
+      widthMeters: 40,
+      depthMeters: 40,
+      uniformCorridorWidthMeters: null,
+      constructionIncrementMeters: 0.5,
+    };
+    const topology = generateIntendedTopology({
+      rows: 2,
+      columns: 2,
+      mode: "maze",
+      seed: "nonuniform-axis-widths",
+    });
+    const horizontalEdge = topology.edges.find((edge) => {
+      const from = topology.nodes.find((node) => node.id === edge.from);
+      const to = topology.nodes.find((node) => node.id === edge.to);
+      return from && to && from.row === to.row;
+    });
+    const verticalEdge = topology.edges.find((edge) => {
+      const from = topology.nodes.find((node) => node.id === edge.from);
+      const to = topology.nodes.find((node) => node.id === edge.to);
+      return from && to && from.column === to.column;
+    });
+    if (!horizontalEdge || !verticalEdge)
+      throw new Error("Expected passages on both axes");
+    const allocation = allocatePhysicalGrid(topology, config, []);
+    if (!allocation) throw new Error("Expected nonuniform allocation");
+    expect(allocation.horizontalCorridorWidthMeters).not.toBe(
+      allocation.verticalCorridorWidthMeters,
+    );
+    expect(allocation.corridorWidthRangeMeters).toEqual([
+      Math.min(
+        allocation.horizontalCorridorWidthMeters,
+        allocation.verticalCorridorWidthMeters,
+      ),
+      Math.max(
+        allocation.horizontalCorridorWidthMeters,
+        allocation.verticalCorridorWidthMeters,
+      ),
+    ]);
+    for (const width of [
+      allocation.horizontalCorridorWidthMeters,
+      allocation.verticalCorridorWidthMeters,
+    ]) {
+      expect(width).toBeGreaterThanOrEqual(config.minimumPassageWidthMeters);
+      expect(width / config.constructionIncrementMeters).toBeCloseTo(
+        Math.round(width / config.constructionIncrementMeters),
+      );
+    }
+
+    const assignments = [
+      {
+        id: "horizontal-width",
+        topologyEdgeId: horizontalEdge.id,
+        type: "ordinary" as const,
+        dependencies: [],
+      },
+      {
+        id: "vertical-width",
+        topologyEdgeId: verticalEdge.id,
+        type: "ordinary" as const,
+        dependencies: [],
+      },
+    ];
+    const allocatedTopology = topologyForAllocation(topology, allocation);
+    const construction = constructAllocatedGeometry(
+      allocatedTopology,
+      config,
+      allocation,
+      assignments,
+    );
+    if (!construction.geometry)
+      throw new Error("Expected nonuniform physical geometry");
+    expect(
+      construction.geometry.gridAllocation?.corridorWidthRangeMeters,
+    ).toEqual(allocation.corridorWidthRangeMeters);
+    expect(
+      construction.geometry.portals.find(({ id }) => id === "horizontal-width")
+        ?.widthMeters,
+    ).toBe(allocation.horizontalCorridorWidthMeters);
+    expect(
+      construction.geometry.portals.find(({ id }) => id === "vertical-width")
+        ?.widthMeters,
+    ).toBe(allocation.verticalCorridorWidthMeters);
+    const physical = validatePhysicalCandidate(
+      allocatedTopology,
+      construction.geometry,
+      config.minimumPassageWidthMeters,
+    );
+    expect(
+      physical.status,
+      JSON.stringify({
+        issues: physical.navigation.issues,
+        mismatches: physical.connectivityMismatches,
+      }),
+    ).toBe("valid");
   });
 
   it("recognizes exact-clearance endpoints with half-metre wall thickness", () => {

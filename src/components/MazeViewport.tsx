@@ -2,6 +2,8 @@ import { useId, useState } from "react";
 import type { MazeGeometry, StraightWall } from "../core/geometry/models";
 import { buildSvgScene } from "../core/geometry/svgScene";
 import type { CompletionRouteResult } from "../core/verification/verifiedCompletionRoute";
+import type { UnitSystem } from "../core/domain/types";
+import { metersToLength, unitLabel } from "../core/geometry/units";
 
 interface MazeViewportProps {
   geometry: MazeGeometry;
@@ -13,6 +15,11 @@ interface MazeViewportProps {
   designatedWall?: StraightWall | null;
   completionRoute?: CompletionRouteResult | null;
   candidateOverlays?: readonly { id: string; geometry: MazeGeometry }[];
+  displayUnit?: UnitSystem;
+}
+
+function displayNumber(value: number): string {
+  return String(Number(value.toPrecision(7)));
 }
 
 export function MazeViewport({
@@ -21,6 +28,7 @@ export function MazeViewport({
   designatedWall = null,
   completionRoute = null,
   candidateOverlays = [],
+  displayUnit = "m",
 }: MazeViewportProps) {
   const scene = buildSvgScene(geometry);
   const patternId = useId();
@@ -43,7 +51,9 @@ export function MazeViewport({
   const x = (scene.widthMeters - width) / 2 + pan.x;
   const y = (scene.depthMeters - depth) / 2 + pan.y;
   const markerSize = Math.min(scene.widthMeters, scene.depthMeters) / 80;
-  const scaleLength = 10 ** Math.floor(Math.log10(width / 4));
+  const scaleLengthMeters = 10 ** Math.floor(Math.log10(width / 4));
+  const gridSpacing = 2 ** Math.round(Math.log2(Math.max(width, depth) / 40));
+  const majorGridSpacing = gridSpacing * 5;
   const designatedScene = designatedWall
     ? buildSvgScene({ ...geometry, walls: [designatedWall] }).walls[0]
     : null;
@@ -269,16 +279,35 @@ export function MazeViewport({
           <>
             <defs>
               <pattern
-                id={patternId}
-                width="1"
-                height="1"
+                id={`${patternId}-minor`}
+                data-testid="grid-minor-pattern"
+                width={gridSpacing}
+                height={gridSpacing}
                 patternUnits="userSpaceOnUse"
               >
                 <path
-                  d="M 1 0 L 0 0 0 1"
+                  data-testid="grid-minor"
+                  d={`M ${gridSpacing} 0 H 0 V ${gridSpacing}`}
                   fill="none"
-                  stroke="#d5d9e2"
-                  strokeWidth="0.03"
+                  stroke="#666666"
+                  strokeWidth="1"
+                  vectorEffect="non-scaling-stroke"
+                />
+              </pattern>
+              <pattern
+                id={`${patternId}-major`}
+                data-testid="grid-major-pattern"
+                width={majorGridSpacing}
+                height={majorGridSpacing}
+                patternUnits="userSpaceOnUse"
+              >
+                <path
+                  data-testid="grid-major"
+                  d={`M ${majorGridSpacing} 0 H 0 V ${majorGridSpacing}`}
+                  fill="none"
+                  stroke="#3f4652"
+                  strokeWidth="1.5"
+                  vectorEffect="non-scaling-stroke"
                 />
               </pattern>
             </defs>
@@ -289,7 +318,16 @@ export function MazeViewport({
               y="0"
               width={scene.widthMeters}
               height={scene.depthMeters}
-              fill={`url(#${patternId})`}
+              fill={`url(#${patternId}-minor)`}
+            />
+            <rect
+              role="img"
+              aria-label="Major grid overlay"
+              x="0"
+              y="0"
+              width={scene.widthMeters}
+              height={scene.depthMeters}
+              fill={`url(#${patternId}-major)`}
             />
           </>
         )}
@@ -547,25 +585,31 @@ export function MazeViewport({
             <line
               x1={x + width * 0.05}
               y1={y + depth * 0.9}
-              x2={x + width * 0.05 + scaleLength}
+              x2={x + width * 0.05 + scaleLengthMeters}
               y2={y + depth * 0.9}
               stroke="#171a21"
-              strokeWidth={depth / 150}
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
             />
             <text
               x={x + width * 0.05}
               y={y + depth * 0.87}
-              fontSize={depth / 30}
+              fontSize={12}
               fill="#171a21"
             >
-              {scaleLength} m
+              {displayNumber(metersToLength(scaleLengthMeters, displayUnit))}{" "}
+              {unitLabel(displayUnit)}
             </text>
           </g>
         )}
       </svg>
       {dimensions && (
         <p aria-label="Dimension annotations">
-          Dimensions: {scene.widthMeters} m × {scene.depthMeters} m
+          Dimensions:{" "}
+          {displayNumber(metersToLength(scene.widthMeters, displayUnit))}{" "}
+          {unitLabel(displayUnit)} ×{" "}
+          {displayNumber(metersToLength(scene.depthMeters, displayUnit))}{" "}
+          {unitLabel(displayUnit)}
         </p>
       )}
     </>

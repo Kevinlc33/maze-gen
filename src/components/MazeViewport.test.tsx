@@ -76,6 +76,52 @@ describe("read-only maze viewport", () => {
     expect(geometry).toEqual(before);
   });
 
+  it("meets grid contrast and reports scale and dimensions in the selected unit", () => {
+    const luminance = (hex: string) => {
+      const channels = hex
+        .slice(1)
+        .match(/.{2}/g)
+        ?.map((channel) => Number.parseInt(channel, 16) / 255);
+      if (!channels) throw new Error("Expected a six-digit RGB color");
+      const linear = channels.map((channel) =>
+        channel <= 0.04045
+          ? channel / 12.92
+          : ((channel + 0.055) / 1.055) ** 2.4,
+      );
+      return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+    };
+    const contrastRatio = (foreground: string, background: string) => {
+      const values = [luminance(foreground), luminance(background)].sort(
+        (left, right) => right - left,
+      );
+      return (values[0] + 0.05) / (values[1] + 0.05);
+    };
+    const before = structuredClone(geometry);
+    render(<MazeViewport geometry={geometry} displayUnit="ft" />);
+    fireEvent.click(screen.getByLabelText("Grid"));
+    fireEvent.click(screen.getByLabelText("Scale"));
+    fireEvent.click(screen.getByLabelText("Dimensions"));
+    const minor = screen.getByTestId("grid-minor");
+    const major = screen.getByTestId("grid-major");
+    expect(
+      contrastRatio(minor.getAttribute("stroke")!, "#ffffff"),
+    ).toBeGreaterThanOrEqual(3);
+    expect(
+      contrastRatio(major.getAttribute("stroke")!, "#ffffff"),
+    ).toBeGreaterThanOrEqual(3);
+    expect(minor).toHaveAttribute("stroke-width", "1");
+    expect(major).toHaveAttribute("stroke-width", "1.5");
+    expect(minor).toHaveAttribute("vector-effect", "non-scaling-stroke");
+    expect(major).toHaveAttribute("vector-effect", "non-scaling-stroke");
+    expect(screen.getByLabelText("Scale indicator")).toHaveTextContent(
+      "3.28084 ft",
+    );
+    expect(screen.getByLabelText("Dimension annotations")).toHaveTextContent(
+      "65.6168 ft × 32.8084 ft",
+    );
+    expect(geometry).toEqual(before);
+  });
+
   it("pans in both axes and zooms back out without changing the geometry", () => {
     const before = structuredClone(geometry);
     render(<MazeViewport geometry={geometry} />);

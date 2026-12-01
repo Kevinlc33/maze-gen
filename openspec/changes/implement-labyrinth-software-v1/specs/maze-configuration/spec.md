@@ -18,11 +18,15 @@ The application SHALL provide one sidebar as the only interface for changing des
 - **THEN** the interface SHALL distinguish the rendered configuration from pending ungenerated parameters
 
 ### Requirement: Physical units are convertible
-The application SHALL support meters and feet while using canonical metric coordinates internally.
+The application SHALL support millimeters, centimeters, meters, kilometers, inches, feet, yards, and miles while using canonical metric coordinates internally.
 
 #### Scenario: Unit conversion preserves dimensions
 - **WHEN** a user changes the display unit
-- **THEN** physical width, depth, wall thickness, and passage width SHALL retain equivalent metric dimensions
+- **THEN** physical dimensions, areas, construction increments, measurements, and scale annotations SHALL retain equivalent canonical metric values
+
+#### Scenario: Equivalent metric and imperial configurations are submitted
+- **WHEN** configurations describe the same physical design using different supported display units
+- **THEN** generated physical geometry and deterministic physical identity SHALL be identical under compatible algorithm versions
 
 ### Requirement: Invalid parameter combinations are actionable
 The application SHALL reject unsupported or contradictory parameters before generation.
@@ -57,8 +61,8 @@ The sidebar SHALL expose design area and units, topology, geometry mode, wall th
 - **WHEN** a user adjusts a supported V1 parameter
 - **THEN** the sidebar SHALL update only pending configuration and SHALL not alter the rendered configuration
 
-#### Scenario: Display unit is meters or feet
-- **WHEN** the user selects meters or feet
+#### Scenario: Display unit is selected
+- **WHEN** the user selects any supported display unit
 - **THEN** canonical metric geometry SHALL remain unchanged while annotations and entry values use the selected unit
 
 #### Scenario: Physical constraints and chambers are configured
@@ -149,6 +153,17 @@ Uniform corridor width SHALL be disabled by default and SHALL be enabled only by
 #### Scenario: Uniform corridor width is disabled
 - **WHEN** the parameter is disabled
 - **THEN** ordinary corridors SHALL remain eligible for generation without a uniform-width requirement
+
+### Requirement: Internal chamber quantity and identity
+The application SHALL support zero to three independently configurable internal chambers, each with a stable unique ID and an exact usable floor area. Chamber geometry SHALL be independent of progression-objective assignments.
+
+#### Scenario: Chamber count changes
+- **WHEN** a user adds or removes an internal chamber
+- **THEN** the pending configuration SHALL contain no more than three independently configured chambers, and the rendered design SHALL remain unchanged until publication
+
+#### Scenario: Chamber is not assigned a progression role
+- **WHEN** a chamber is configured or constructed
+- **THEN** it SHALL have no general, subgoal, or final-goal classification; progression anchors SHALL be assigned independently
 
 ### Requirement: Display and export configuration
 The sidebar SHALL support grid, dimensions, scale, objective and chamber markers, door and designated-wall overlays, verified routes, candidate overlays, and export options.

@@ -100,6 +100,10 @@ The authored design requirements, including physical dimensions, topology mode, 
 
 Configuration expresses intent. It is not proof that a feasible design exists.
 
+Coordinates and physical calculations use canonical metric values. Display units are presentation state and may be millimeters, centimeters, meters, kilometers, inches, feet, yards or miles. Unit changes convert lengths and areas consistently without changing canonical geometry, candidate physical identity or deterministic generation.
+
+Do not impose a product-level maximum design dimension. Require positive finite dimensions and establish physical feasibility through the allocator. Bounded computation, memory, wall-count and verification safeguards remain technical resource limits and must yield explicit resource-exhaustion outcomes rather than relaxed geometry or false infeasibility.
+
 ### 5.2 Logical topology
 
 The intended structural connectivity of the maze.
@@ -508,9 +512,9 @@ Document the precise counting convention and ensure it is consistent across conf
 
 Select a physically feasible layout meeting or exceeding the requested minimum topology target.
 The target is a lower bound, not a reason to stop while a substantial portion of the configured design area remains unused.
-Choose active topology density and corridor dimensions together so ordinary corridors remain maze-like, the occupied footprint uses the configured width and depth meaningfully, and equivalent choices have deterministic tie-breaking.
+Choose active topology density and corridor dimensions together so ordinary corridors remain maze-like and the occupied footprint uses the configured width and depth meaningfully. Prioritize feasible utilization on both axes, then apply deterministic physical-aspect, node-count, row/column and reservation tie-breaking while preserving the requested minimum topology target.
 When uniform corridor width is explicitly configured, preserve it exactly and report infeasibility if it cannot fit.
-When uniform width is disabled, select widths and active topology density deterministically to balance corridor scale, topology resolution and spatial utilization.
+When uniform width is disabled, construct genuine deterministic physical width variation that respects minimum clearance and construction increments. Select widths and active topology density to balance corridor scale, topology resolution and spatial utilization. Do not satisfy nonuniform mode by applying one global width to both axes.
 
 The sizing policy must account for:
 
@@ -562,6 +566,8 @@ A resource-limited search does not establish that no feasible layout exists.
 ### 10.1 Chamber definition
 
 A chamber is an internal maze feature: a deliberately allocated, physically constructed room with meaningful traversable floor area and intentional connections to the surrounding maze. A chamber may contain a subgoal, but neither a chamber nor a subgoal is required.
+
+Support zero to three independently configured chambers. Each chamber has a stable unique identity and an exact usable area. Chamber geometry and allocation do not carry general, subgoal or final-goal classifications; progression anchors and objectives are resolved independently.
 
 A chamber is not merely:
 
@@ -1232,7 +1238,7 @@ For each fixture, record:
 - Expected overlay availability.
 - Per-axis spatial utilization and chamber interior aspect ratios.
 
-The live-acceptance viewport configurations are mandatory repeatable regressions: orthogonal mazes configured at 40 m × 40 m / 100 nodes, 40 m × 40 m / 300 nodes, 120 m × 80 m / 100 nodes, and 160 m × 80 m / 400 nodes. Each must demonstrate at least 75% occupied utilization on both design axes, bounded local chamber footprints, continuous corridor spacing, and entrance and exit openings attached to ordinary corridor nodes. Inspect the physical configuration controls, resolved and copyable seed, actual generated dimensions, corridor width, and achieved topology-node count in the production application.
+The live-acceptance viewport configurations are mandatory repeatable regressions: orthogonal mazes configured at 40 m × 40 m / 100 nodes, 40 m × 40 m / 300 nodes, 120 m × 80 m / 100 nodes, and 160 m × 80 m / 400 nodes. Each must demonstrate deterministic utilization-first allocation, bounded local chamber footprints, continuous corridor spacing, and entrance and exit openings attached to ordinary corridor nodes. Also verify the 80 m × 80 m design with 1 m uniform corridors, 1 m walls, no chambers and a 400-node minimum reaches the feasible 79 m × 79 m occupied footprint and 1521-node grid. There is no arbitrary per-axis percentage acceptance threshold: report explicit technical resource limits rather than silently shrinking feasible designs. Inspect the physical configuration controls, selected copyable display unit, resolved and copyable seed, actual dimensions, measured corridor width or range, and achieved topology-node count in the production application.
 
 Visual fixtures must demonstrate recognizable maze geometry, continuous corridors, intentional perimeter openings and genuine chambers.
 
@@ -1253,7 +1259,7 @@ Benchmark:
 - A dense no-chamber maze.
 - Multiple-chamber configurations.
 - Representative multiple-objective configurations.
-- Applicable large and maximum-area inputs.
+- Large physically feasible inputs, including kilometer-scale designs, and explicit resource-bound inputs.
 - Single-wall-removal verification.
 - Preference optimization under supported effort levels.
 

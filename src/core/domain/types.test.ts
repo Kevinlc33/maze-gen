@@ -12,7 +12,7 @@ describe("MazeConfig domain type", () => {
     const config: MazeConfig = {
       widthMeters: 160,
       depthMeters: 80,
-      units: "meters",
+      units: "m",
       topology: "maze",
       geometry: "orthogonal",
       solvabilityMode: "standard-solvable",
@@ -35,12 +35,9 @@ describe("MazeConfig domain type", () => {
 
   it("covers V1 chamber, objective, door, and weight types", () => {
     const chamber: ChamberConfig = {
-      id: "chamber-general",
-      type: "general",
+      id: "chamber-1",
       enabled: true,
       areaMetersSquared: 16,
-      minimumAreaMetersSquared: 16,
-      maximumAreaMetersSquared: 64,
     };
     const objective: Objective = {
       id: "objective-1",

@@ -12,6 +12,12 @@ export interface ValidationIssue {
 
 export function validateMazeConfig(config: MazeConfig): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
+  if (!["mm", "cm", "m", "km", "in", "ft", "yd", "mi"].includes(config.units)) {
+    issues.push({
+      field: "units",
+      message: "Choose one of the supported physical display units.",
+    });
+  }
 
   if (
     !Number.isFinite(config.widthMeters) ||
@@ -22,16 +28,6 @@ export function validateMazeConfig(config: MazeConfig): ValidationIssue[] {
     issues.push({
       field: "design-area",
       message: "Width and depth must be greater than zero.",
-    });
-  }
-  if (
-    Number.isFinite(config.widthMeters) &&
-    Number.isFinite(config.depthMeters) &&
-    (config.widthMeters > 160 || config.depthMeters > 80)
-  ) {
-    issues.push({
-      field: "design-area",
-      message: "Maximum design area is 160 m by 80 m.",
     });
   }
   if (
@@ -136,34 +132,60 @@ export function validateMazeConfig(config: MazeConfig): ValidationIssue[] {
 }
 
 export function validateChambers(chambers: ChamberConfig[]): ValidationIssue[] {
-  return chambers.flatMap((chamber) => {
-    if (
-      !Number.isFinite(chamber.areaMetersSquared) ||
-      !Number.isFinite(chamber.minimumAreaMetersSquared) ||
-      !Number.isFinite(chamber.maximumAreaMetersSquared) ||
-      chamber.areaMetersSquared < 16 ||
-      chamber.areaMetersSquared > 64 ||
-      chamber.minimumAreaMetersSquared > chamber.maximumAreaMetersSquared
-    ) {
-      return [
-        {
-          field: `chamber-${chamber.id}`,
-          message:
-            "Chamber area and limits must be finite, ordered, and within 16 to 64 square meters.",
-        },
-      ];
+  const issues: ValidationIssue[] = [];
+  if (chambers.length > 3) {
+    issues.push({
+      field: "chambers",
+      message: "A design may contain no more than three internal chambers.",
+    });
+  }
+  const ids = new Set<string>();
+  for (const chamber of chambers) {
+    if (!chamber.id.trim() || ids.has(chamber.id)) {
+      issues.push({
+        field: `chamber-${chamber.id || "identity"}`,
+        message: "Chamber IDs must be non-empty and unique.",
+      });
     }
-    if (
-      chamber.areaMetersSquared < chamber.minimumAreaMetersSquared ||
-      chamber.areaMetersSquared > chamber.maximumAreaMetersSquared
-    ) {
-      return [
-        {
-          field: `chamber-${chamber.id}`,
-          message: "Chamber area is outside its permitted range.",
-        },
-      ];
-    }
-    return [];
-  });
+    ids.add(chamber.id);
+  }
+  return chambers
+    .flatMap((chamber) => {
+      if (
+        !Number.isFinite(chamber.areaMetersSquared) ||
+        chamber.areaMetersSquared <= 0 ||
+        (chamber.minimumAreaMetersSquared !== undefined &&
+          (!Number.isFinite(chamber.minimumAreaMetersSquared) ||
+            chamber.minimumAreaMetersSquared <= 0)) ||
+        (chamber.maximumAreaMetersSquared !== undefined &&
+          (!Number.isFinite(chamber.maximumAreaMetersSquared) ||
+            chamber.maximumAreaMetersSquared <= 0)) ||
+        (chamber.minimumAreaMetersSquared !== undefined &&
+          chamber.maximumAreaMetersSquared !== undefined &&
+          chamber.minimumAreaMetersSquared > chamber.maximumAreaMetersSquared)
+      ) {
+        return [
+          {
+            field: `chamber-${chamber.id}`,
+            message:
+              "Chamber area constraints must be positive, finite, and ordered.",
+          },
+        ];
+      }
+      if (
+        (chamber.minimumAreaMetersSquared !== undefined &&
+          chamber.areaMetersSquared < chamber.minimumAreaMetersSquared) ||
+        (chamber.maximumAreaMetersSquared !== undefined &&
+          chamber.areaMetersSquared > chamber.maximumAreaMetersSquared)
+      ) {
+        return [
+          {
+            field: `chamber-${chamber.id}`,
+            message: "Chamber area is outside its permitted range.",
+          },
+        ];
+      }
+      return [];
+    })
+    .concat(issues);
 }

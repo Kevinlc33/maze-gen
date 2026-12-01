@@ -6,6 +6,12 @@ import {
 } from "../config/defaults";
 import type { ConfigurationSnapshot } from "../config/configurationStore";
 import { constructAllocatedGeometry } from "../geometry/allocatedConstruction";
+import {
+  areaToSquareMeters,
+  lengthToMeters,
+  metersToLength,
+  squareMetersToArea,
+} from "../geometry/units";
 import { validatePhysicalCandidate } from "../navigation/physicalNavigation";
 import { generateIntendedTopology } from "./generator";
 import { deriveTopologyDimensions } from "./topologySizing";
@@ -38,11 +44,11 @@ function expectUtilization(
   expect(result.nodeCount).toBeGreaterThanOrEqual(
     snapshot.config.targetTopologyNodes,
   );
-  expect(result.allocation.widthMeters).toBeGreaterThanOrEqual(
-    snapshot.config.widthMeters * 0.75,
+  expect(result.allocation.widthMeters).toBeLessThanOrEqual(
+    snapshot.config.widthMeters,
   );
-  expect(result.allocation.depthMeters).toBeGreaterThanOrEqual(
-    snapshot.config.depthMeters * 0.75,
+  expect(result.allocation.depthMeters).toBeLessThanOrEqual(
+    snapshot.config.depthMeters,
   );
 }
 
@@ -110,6 +116,114 @@ describe("deterministic topology sizing", () => {
     ).toBe("valid");
   });
 
+  it("uses the feasible 79-by-79-meter footprint for an 80-meter uniform design despite a lower node target", () => {
+    const snapshot = configurationSnapshot(
+      {
+        widthMeters: 80,
+        depthMeters: 80,
+        wallThicknessMeters: 1,
+        minimumPassageWidthMeters: 1,
+        uniformCorridorWidthMeters: 1,
+        constructionIncrementMeters: null,
+        targetTopologyNodes: 400,
+      },
+      noChambers(),
+    );
+    const result = deriveTopologyDimensions(snapshot);
+
+    expect(result.status).toBe("selected");
+    if (result.status !== "selected") throw new Error(result.message);
+    expect(result.rows).toBe(39);
+    expect(result.columns).toBe(39);
+    expect(result.nodeCount).toBe(1521);
+    expect(result.allocation.widthMeters).toBe(79);
+    expect(result.allocation.depthMeters).toBe(79);
+    expect(result.allocation.corridorWidthMeters).toBe(1);
+  });
+
+  it("supports a 160-by-160-meter uniform design within physical workload limits", () => {
+    const snapshot = configurationSnapshot(
+      {
+        widthMeters: 160,
+        depthMeters: 160,
+        uniformCorridorWidthMeters: 4,
+        targetTopologyNodes: 400,
+      },
+      noChambers(),
+    );
+    const result = deriveTopologyDimensions(snapshot);
+    expect(result.status, JSON.stringify(result)).toBe("selected");
+    if (result.status !== "selected") throw new Error(result.message);
+    expectUtilization(result, snapshot);
+    expect(result.nodeCount).toBeGreaterThanOrEqual(400);
+  });
+
+  it("allocates the same canonical geometry for equivalent metric and imperial inputs", () => {
+    const metric = configurationSnapshot(
+      {
+        widthMeters: 20,
+        depthMeters: 20,
+        wallThicknessMeters: 1,
+        minimumPassageWidthMeters: 1,
+        uniformCorridorWidthMeters: 2,
+        constructionIncrementMeters: 0.5,
+        targetTopologyNodes: 16,
+      },
+      noChambers(),
+    );
+    const toFeet = (value: number) =>
+      lengthToMeters(metersToLength(value, "ft"), "ft");
+    const imperial: ConfigurationSnapshot = {
+      ...metric,
+      config: {
+        ...metric.config,
+        units: "ft",
+        widthMeters: toFeet(metric.config.widthMeters),
+        depthMeters: toFeet(metric.config.depthMeters),
+        wallThicknessMeters: toFeet(metric.config.wallThicknessMeters),
+        minimumPassageWidthMeters: toFeet(
+          metric.config.minimumPassageWidthMeters,
+        ),
+        uniformCorridorWidthMeters:
+          metric.config.uniformCorridorWidthMeters === null
+            ? null
+            : toFeet(metric.config.uniformCorridorWidthMeters),
+        constructionIncrementMeters:
+          metric.config.constructionIncrementMeters === null
+            ? null
+            : toFeet(metric.config.constructionIncrementMeters),
+      },
+      chambers: metric.chambers.map((chamber) => ({
+        ...chamber,
+        areaMetersSquared: areaToSquareMeters(
+          squareMetersToArea(chamber.areaMetersSquared, "ft"),
+          "ft",
+        ),
+      })),
+    };
+    expect(deriveTopologyDimensions(imperial)).toEqual(
+      deriveTopologyDimensions(metric),
+    );
+  });
+
+  it("reports a workload limit instead of treating a kilometer-scale design as infeasible", () => {
+    const result = deriveTopologyDimensions(
+      configurationSnapshot(
+        {
+          widthMeters: 1000,
+          depthMeters: 1000,
+          uniformCorridorWidthMeters: 1,
+          targetTopologyNodes: 400,
+        },
+        noChambers(),
+      ),
+    );
+    expect(result.status).toBe("resource-limit");
+    if (result.status !== "resource-limit")
+      throw new Error(JSON.stringify(result));
+    expect(result.message).toMatch(/resource limit/i);
+  });
+
   it("selects a deterministic feasible allocation at or above the target", () => {
     const snapshot = configurationSnapshot({ targetTopologyNodes: 17 });
     const first = deriveTopologyDimensions(snapshot);
@@ -136,7 +250,7 @@ describe("deterministic topology sizing", () => {
     expect(deriveTopologyDimensions(snapshot)).toEqual(first);
   });
 
-  it("uses physical aspect ratio to resolve otherwise feasible no-chamber layouts", () => {
+  it("selects a deterministic physically bounded no-chamber layout at the requested minimum", () => {
     const snapshot = configurationSnapshot(
       { widthMeters: 80, depthMeters: 40, targetTopologyNodes: 16 },
       noChambers(),
@@ -144,12 +258,8 @@ describe("deterministic topology sizing", () => {
     const result = deriveTopologyDimensions(snapshot);
     if (result.status !== "selected") throw new Error(result.message);
     expectUtilization(result, snapshot);
-    expect(
-      Math.abs(
-        result.allocation.widthMeters / result.allocation.depthMeters -
-          snapshot.config.widthMeters / snapshot.config.depthMeters,
-      ),
-    ).toBeLessThan(0.2);
+    expect(result.nodeCount).toBeGreaterThanOrEqual(16);
+    expect(deriveTopologyDimensions(snapshot)).toEqual(result);
   });
 
   it("chooses the better occupied aspect ratio among feasible chamber orientations", () => {
@@ -200,16 +310,16 @@ describe("deterministic topology sizing", () => {
     });
   });
 
-  it("resolves equal-node and equal-aspect candidates by ascending rows", () => {
+  it("prefers greater spatial utilization over a smaller node count", () => {
     expect(
       deriveTopologyDimensions(
         configurationSnapshot({ targetTopologyNodes: 20 }, noChambers()),
       ),
     ).toMatchObject({
       status: "selected",
-      rows: 4,
-      columns: 5,
-      nodeCount: 20,
+      rows: 19,
+      columns: 19,
+      nodeCount: 361,
     });
   });
 
@@ -227,7 +337,7 @@ describe("deterministic topology sizing", () => {
     }
   });
 
-  it("uses an increment-compliant occupied footprint without stretching it to fill the bounds", () => {
+  it("selects the highest-utilization quantized grid above the node minimum", () => {
     expect(
       deriveTopologyDimensions(
         configurationSnapshot(
@@ -241,9 +351,9 @@ describe("deterministic topology sizing", () => {
       ),
     ).toMatchObject({
       status: "selected",
-      rows: 3,
-      columns: 3,
-      nodeCount: 9,
+      rows: 4,
+      columns: 4,
+      nodeCount: 16,
     });
   });
 
@@ -263,12 +373,9 @@ describe("deterministic topology sizing", () => {
     ).toBe("infeasible");
 
     const repeatedFinalGoals = Array.from({ length: 5 }, (_, index) => ({
-      id: `final-goal-${index}`,
-      type: "final-goal" as const,
+      id: `chamber-${index + 1}`,
       enabled: true,
       areaMetersSquared: 16,
-      minimumAreaMetersSquared: 16,
-      maximumAreaMetersSquared: 64,
     }));
     expect(
       deriveTopologyDimensions(
@@ -284,9 +391,9 @@ describe("deterministic topology sizing", () => {
     ).toBe("infeasible");
   });
 
-  it("does not report global infeasibility when bounded chamber allocation cannot find a layout", () => {
+  it("reports infeasibility when the exact chamber area cannot honor its construction increment", () => {
     const chambers = DEFAULT_CHAMBERS.map((chamber) =>
-      chamber.id === "general"
+      chamber.id === "chamber-1"
         ? { ...chamber, areaMetersSquared: 24.1 }
         : { ...chamber },
     );
@@ -297,13 +404,10 @@ describe("deterministic topology sizing", () => {
           chambers,
         ),
       ),
-    ).toMatchObject({
-      status: "resource-limit",
-      message: expect.stringContaining("bounded physical-allocation search"),
-    });
+    ).toMatchObject({ status: "infeasible" });
   });
 
-  it("preserves continuous chamber area and spatial utilization without an increment", () => {
+  it("reports bounded-search limits for continuously sized chamber layouts", () => {
     const chambers = noChambers();
     chambers[0] = { ...chambers[0], enabled: true, areaMetersSquared: 24 };
     const snapshot = configurationSnapshot(
@@ -315,29 +419,10 @@ describe("deterministic topology sizing", () => {
       },
       chambers,
     );
-    const result = deriveTopologyDimensions(snapshot);
-    if (result.status !== "selected") throw new Error(result.message);
-    expectUtilization(result, snapshot);
-    expect(
-      result.allocation.widthMeters / result.allocation.depthMeters,
-    ).toBeGreaterThan(0.75);
-    const room = result.allocation.chambers[0];
-    expect((room.maxX - room.minX) * (room.maxY - room.minY)).toBeCloseTo(
-      24,
-      12,
-    );
-    const topology = topologyForAllocation(result, snapshot);
-    const construction = constructAllocatedGeometry(
-      topology,
-      snapshot.config,
-      result.allocation,
-      [],
-    );
-    if (!construction.geometry)
-      throw new Error("Expected physical construction");
-    expect(
-      validatePhysicalCandidate(topology, construction.geometry, 1).status,
-    ).toBe("valid");
+    expect(deriveTopologyDimensions(snapshot)).toMatchObject({
+      status: "resource-limit",
+      message: expect.stringContaining("bounded"),
+    });
   });
 
   it("reports bounded-search incompleteness for multiple continuously sized chambers", () => {

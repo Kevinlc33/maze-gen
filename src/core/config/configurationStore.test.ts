@@ -13,6 +13,7 @@ beforeEach(() => {
     renderedSnapshot: null,
     editRevision: 0,
     chambers: DEFAULT_CHAMBERS.map((chamber) => ({ ...chamber })),
+    nextChamberId: DEFAULT_CHAMBERS.length + 1,
     difficultyWeights: { ...DEFAULT_DIFFICULTY_WEIGHTS },
     wallPlacementPreference: "automatic",
     progressionInput: { status: "absent" },
@@ -20,6 +21,32 @@ beforeEach(() => {
 });
 
 describe("configuration snapshots", () => {
+  it("adds and removes chambers with stable IDs and never exceeds three", () => {
+    const store = useConfigurationStore.getState();
+    store.removeChamber("chamber-1");
+    store.addChamber();
+    expect(
+      useConfigurationStore.getState().chambers.map(({ id }) => id),
+    ).toEqual(["chamber-2", "chamber-3", "chamber-4"]);
+
+    store.removeChamber("chamber-2");
+    store.removeChamber("chamber-3");
+    store.removeChamber("chamber-4");
+    useConfigurationStore.getState().addChamber();
+    useConfigurationStore.getState().addChamber();
+    useConfigurationStore.getState().addChamber();
+    expect(
+      useConfigurationStore.getState().chambers.map(({ id }) => id),
+    ).toEqual(["chamber-5", "chamber-6", "chamber-7"]);
+    expect(() => useConfigurationStore.getState().addChamber()).toThrow(
+      "A design may contain no more than three chambers.",
+    );
+    useConfigurationStore.getState().removeChamber("chamber-6");
+    expect(
+      useConfigurationStore.getState().chambers.map(({ id }) => id),
+    ).toEqual(["chamber-5", "chamber-7"]);
+  });
+
   it("freezes submitted difficulty weights independently of later edits", () => {
     const store = useConfigurationStore.getState();
     store.setDifficultyWeights({

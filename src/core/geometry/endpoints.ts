@@ -18,6 +18,8 @@ export interface EndpointGrid {
   widthMeters: number;
   depthMeters: number;
   corridorWidthMeters: number;
+  northSouthOpeningWidthMeters?: number;
+  eastWestOpeningWidthMeters?: number;
   wallThicknessMeters: number;
 }
 
@@ -145,12 +147,14 @@ function endpointPairDoesNotConflict(
   grid: EndpointGrid,
 ): boolean {
   if (entrance.nodeId === exit.nodeId) return false;
+  const openingWidth =
+    entrance.wall === "north" || entrance.wall === "south"
+      ? (grid.northSouthOpeningWidthMeters ?? grid.corridorWidthMeters)
+      : (grid.eastWestOpeningWidthMeters ?? grid.corridorWidthMeters);
   return (
     entrance.wall !== exit.wall ||
     Math.abs(entrance.along - exit.along) >=
-      grid.corridorWidthMeters +
-        grid.wallThicknessMeters -
-        GEOMETRY_EPSILON_METERS
+      openingWidth + grid.wallThicknessMeters - GEOMETRY_EPSILON_METERS
   );
 }
 
@@ -280,7 +284,16 @@ export function validateEndpoints(geometry: MazeGeometry): EndpointIssue[] {
             ? geometry.entrance.position.x - geometry.exit.position.x
             : geometry.entrance.position.y - geometry.exit.position.y,
         ) <
-          geometry.gridAllocation.corridorWidthMeters +
+          (placement.resolved.entrance.wall === "north" ||
+          placement.resolved.entrance.wall === "south"
+            ? (geometry.gridAllocation.verticalCorridorWidthMeters ??
+              geometry.gridAllocation.corridorWidthMeters ??
+              geometry.gridAllocation.corridorWidthRangeMeters?.[1] ??
+              0)
+            : (geometry.gridAllocation.horizontalCorridorWidthMeters ??
+              geometry.gridAllocation.corridorWidthMeters ??
+              geometry.gridAllocation.corridorWidthRangeMeters?.[1] ??
+              0)) +
             geometry.walls.reduce(
               (maximum, wall) => Math.max(maximum, wall.thicknessMeters),
               0,

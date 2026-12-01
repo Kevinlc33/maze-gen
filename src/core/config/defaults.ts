@@ -7,7 +7,7 @@ import type {
 export const DEFAULT_MAZE_CONFIG: MazeConfig = {
   widthMeters: 40,
   depthMeters: 40,
-  units: "meters",
+  units: "m",
   topology: "maze",
   geometry: "orthogonal",
   solvabilityMode: "standard-solvable",
@@ -34,27 +34,18 @@ export const DEFAULT_DIFFICULTY_WEIGHTS: DifficultyWeights = {
 
 export const DEFAULT_CHAMBERS: ChamberConfig[] = [
   {
-    id: "general",
-    type: "general",
+    id: "chamber-1",
     enabled: true,
     areaMetersSquared: 16,
-    minimumAreaMetersSquared: 16,
-    maximumAreaMetersSquared: 64,
   },
   {
-    id: "subgoal",
-    type: "subgoal",
+    id: "chamber-2",
     enabled: false,
     areaMetersSquared: 24,
-    minimumAreaMetersSquared: 16,
-    maximumAreaMetersSquared: 64,
   },
   {
-    id: "final-goal",
-    type: "final-goal",
+    id: "chamber-3",
     enabled: true,
     areaMetersSquared: 36,
-    minimumAreaMetersSquared: 16,
-    maximumAreaMetersSquared: 64,
   },
 ];

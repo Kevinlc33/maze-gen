@@ -71,9 +71,17 @@ The viewport SHALL support grid visibility, scale indicators, and dimension anno
 - **WHEN** grid, scale, or dimension display is toggled
 - **THEN** geometry SHALL remain unchanged
 
+#### Scenario: Grid remains visible and distinguishable
+- **WHEN** grid lines are displayed at supported viewport scales and zoom levels
+- **THEN** meaningful minor and major grid lines SHALL meet applicable WCAG 2.2 AA non-text contrast, remain at least one screen pixel wide, and use adaptive density to avoid excessive visual clutter
+
+#### Scenario: Physical annotations use the selected display unit
+- **WHEN** a selected display unit changes
+- **THEN** dimensions, scale labels, and measured corridor-width ranges SHALL use that unit without changing geometry
+
 ### Requirement: Rendered physical configuration is inspectable
-The rendered-design summary SHALL expose actual generated width and depth, actual corridor width, and achieved topology-node count from the published geometry and topology.
+The rendered-design summary SHALL expose actual generated width and depth, the measured corridor width or minimum/maximum clear-width range, and achieved topology-node count from the published geometry and topology.
 
 #### Scenario: A generated design is inspected
 - **WHEN** a candidate is rendered
-- **THEN** the displayed dimensions and corridor width SHALL come from its physical geometry and its achieved node count SHALL come from its contracted logical topology
+- **THEN** displayed dimensions and corridor-width measurements SHALL come from physical geometry and achieved node count SHALL come from contracted logical topology

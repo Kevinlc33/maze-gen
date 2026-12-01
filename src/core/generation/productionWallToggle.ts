@@ -62,7 +62,15 @@ export function wallForProductionConnection(
   const halfOpening = geometry.gridAllocation
     ? Math.max(
         0,
-        (geometry.gridAllocation.corridorWidthMeters -
+        ((connection.witness.axis === "vertical"
+          ? (geometry.gridAllocation.horizontalCorridorWidthMeters ??
+            geometry.gridAllocation.corridorWidthMeters ??
+            geometry.gridAllocation.corridorWidthRangeMeters?.[0] ??
+            config.minimumPassageWidthMeters)
+          : (geometry.gridAllocation.verticalCorridorWidthMeters ??
+            geometry.gridAllocation.corridorWidthMeters ??
+            geometry.gridAllocation.corridorWidthRangeMeters?.[0] ??
+            config.minimumPassageWidthMeters)) -
           config.wallThicknessMeters) /
           2,
       )

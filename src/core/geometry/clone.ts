@@ -17,6 +17,14 @@ export function cloneGeometry(geometry: MazeGeometry): MazeGeometry {
             rowCenters: [...geometry.gridAllocation.rowCenters],
             columnBoundaries: [...geometry.gridAllocation.columnBoundaries],
             rowBoundaries: [...geometry.gridAllocation.rowBoundaries],
+            ...(geometry.gridAllocation.corridorWidthRangeMeters
+              ? {
+                  corridorWidthRangeMeters: [
+                    geometry.gridAllocation.corridorWidthRangeMeters[0],
+                    geometry.gridAllocation.corridorWidthRangeMeters[1],
+                  ] as [number, number],
+                }
+              : {}),
             ...(geometry.gridAllocation.gridNodeIds
               ? {
                   gridNodeIds: geometry.gridAllocation.gridNodeIds.map(

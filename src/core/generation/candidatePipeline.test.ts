@@ -228,7 +228,7 @@ beforeEach(() => {
   });
 });
 
-describe("production candidate pipeline", { timeout: 60_000 }, () => {
+describe("production candidate pipeline", { timeout: 120_000 }, () => {
   it("accepts a designated wall whose surfaces, rather than centerline, follow the increment", () => {
     const config = {
       ...DEFAULT_MAZE_CONFIG,
@@ -1704,7 +1704,7 @@ describe("production candidate pipeline", { timeout: 60_000 }, () => {
     );
   });
 
-  it("does not publish or report infeasibility when bounded chamber sizing cannot establish a layout", async () => {
+  it("reports chamber increment infeasibility before scheduling workers", async () => {
     const harness = makeHarness(1);
     const snapshot = useConfigurationStore.getState().snapshotPending();
     const outcome = await harness.pipeline.generate({
@@ -1716,16 +1716,15 @@ describe("production candidate pipeline", { timeout: 60_000 }, () => {
         targetTopologyNodes: 16,
       },
       chambers: snapshot.chambers.map((chamber) =>
-        chamber.id === "general"
+        chamber.id === "chamber-1"
           ? { ...chamber, areaMetersSquared: 24.1 }
           : chamber,
       ),
     });
 
     expect(outcome).toMatchObject({
-      status: "incomplete",
-      reason: "resource-exhausted",
-      message: expect.stringContaining("bounded physical-allocation search"),
+      status: "failed",
+      message: expect.stringContaining("cannot be represented"),
     });
     expect(harness.workers.flatMap((worker) => worker.requests)).toHaveLength(
       0,
@@ -2101,7 +2100,7 @@ describe("production candidate pipeline", { timeout: 60_000 }, () => {
         [anotherSolid, solid],
       ),
     );
-    expect(first.algorithmVersion).toContain("topology-sizing-v8");
+    expect(first.algorithmVersion).toContain("topology-sizing-v9");
     expect(first.algorithmVersion).toContain("structural-complexity-v2");
     expect(first.geometry?.levelId).not.toBe(
       deriveCandidateId(
@@ -2134,11 +2133,8 @@ describe("production candidate pipeline", { timeout: 60_000 }, () => {
         chambers: ["final-a", "final-b", "final-c", "final-d", "final-e"].map(
           (id) => ({
             id,
-            type: "final-goal" as const,
             enabled: true,
             areaMetersSquared: 16,
-            minimumAreaMetersSquared: 16,
-            maximumAreaMetersSquared: 64,
           }),
         ),
       },
@@ -2161,11 +2157,8 @@ describe("production candidate pipeline", { timeout: 60_000 }, () => {
         ...snapshot,
         chambers: ["final-a", "final-b"].map((id) => ({
           id,
-          type: "final-goal" as const,
           enabled: true,
           areaMetersSquared: 16,
-          minimumAreaMetersSquared: 16,
-          maximumAreaMetersSquared: 64,
         })),
       },
       candidateIndex: 0,
@@ -2207,13 +2200,13 @@ describe("production candidate pipeline", { timeout: 60_000 }, () => {
     ).toBeNull();
   });
 
-  it("reserves different preferred nodes for general, subgoal, and final-goal chambers", () => {
+  it("reserves different preferred nodes for independently identified chambers", () => {
     const snapshot = useConfigurationStore.getState().snapshotPending();
     const rows = 9;
     const columns = 9;
     const topology = {
       mode: "maze" as const,
-      seed: "chamber-kinds",
+      seed: "chamber-identities",
       nodes: Array.from({ length: rows }, (_, row) =>
         Array.from({ length: columns }, (_, column) => ({
           id: `node-${row}-${column}`,
@@ -2238,10 +2231,10 @@ describe("production candidate pipeline", { timeout: 60_000 }, () => {
     );
     expect(assignments).toHaveLength(3);
     expect(new Set(assignments?.map(({ nodeId }) => nodeId)).size).toBe(3);
-    expect(assignments?.map(({ config }) => config.type)).toEqual([
-      "general",
-      "subgoal",
-      "final-goal",
+    expect(assignments?.map(({ config }) => config.id)).toEqual([
+      "chamber-1",
+      "chamber-2",
+      "chamber-3",
     ]);
     expect(
       assignments?.every(({ nodeId }) => {

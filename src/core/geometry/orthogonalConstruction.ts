@@ -208,10 +208,12 @@ function chamberForAssignment(
   const usableWidth = cellWidth - wallThickness;
   const usableDepth = cellDepth - wallThickness;
   if (
-    assignment.config.areaMetersSquared <
-      assignment.config.minimumAreaMetersSquared ||
-    assignment.config.areaMetersSquared >
-      assignment.config.maximumAreaMetersSquared ||
+    (assignment.config.minimumAreaMetersSquared !== undefined &&
+      assignment.config.areaMetersSquared <
+        assignment.config.minimumAreaMetersSquared) ||
+    (assignment.config.maximumAreaMetersSquared !== undefined &&
+      assignment.config.areaMetersSquared >
+        assignment.config.maximumAreaMetersSquared) ||
     sideMeters > usableWidth ||
     sideMeters > usableDepth
   ) {

@@ -19,6 +19,9 @@ interface Rectangle {
 
 export interface PhysicalAllocation {
   corridorWidthMeters: number;
+  corridorWidthRangeMeters: [number, number];
+  horizontalCorridorWidthMeters: number;
+  verticalCorridorWidthMeters: number;
   wallThicknessMeters: number;
   widthMeters: number;
   depthMeters: number;
@@ -61,10 +64,10 @@ export interface PhysicalAllocationSearchResult {
 function onIncrement(value: number, increment: number | null): boolean {
   if (increment === null) return true;
   const scaled = value / increment;
+  const nearest = Math.round(scaled);
+  const tolerance = Number.EPSILON * Math.max(1, Math.abs(scaled)) * 8;
   return (
-    Number.isFinite(scaled) &&
-    Math.abs(scaled - Math.round(scaled)) <=
-      1e-7 * Math.max(1, Math.abs(scaled))
+    Number.isSafeInteger(nearest) && Math.abs(scaled - nearest) <= tolerance
   );
 }
 
@@ -121,6 +124,20 @@ function chamberDimensions(
   return { values: dimensions, complete: firstStep - lastStep < 10_000 };
 }
 
+export function assessIncrementAlignedChamberArea(
+  areaMetersSquared: number,
+  minimumWidthMeters: number,
+  incrementMeters: number,
+): "feasible" | "infeasible" | "resource-limit" {
+  const search = chamberDimensions(
+    areaMetersSquared,
+    minimumWidthMeters,
+    incrementMeters,
+  );
+  if (search.values.length > 0) return "feasible";
+  return search.complete ? "infeasible" : "resource-limit";
+}
+
 function regularAxis(
   count: number,
   corridorWidth: number,
@@ -146,22 +163,24 @@ function touchedCells(
   rectangle: Rectangle,
   rowCenters: number[],
   columnCenters: number[],
-  corridorWidth: number,
+  verticalCorridorWidth: number,
+  horizontalCorridorWidth: number,
   wallThickness: number,
 ): CellCoordinate[] {
-  const halfPitch = (corridorWidth + wallThickness) / 2;
+  const halfPitchX = (verticalCorridorWidth + wallThickness) / 2;
+  const halfPitchY = (horizontalCorridorWidth + wallThickness) / 2;
   const touched: CellCoordinate[] = [];
   for (let row = 0; row < rowCenters.length; row += 1) {
-    const top = rowCenters[row] - halfPitch;
-    const bottom = rowCenters[row] + halfPitch;
+    const top = rowCenters[row] - halfPitchY;
+    const bottom = rowCenters[row] + halfPitchY;
     if (
       bottom <= rectangle.minY + GEOMETRY_EPSILON_METERS ||
       top >= rectangle.maxY - GEOMETRY_EPSILON_METERS
     )
       continue;
     for (let column = 0; column < columnCenters.length; column += 1) {
-      const left = columnCenters[column] - halfPitch;
-      const right = columnCenters[column] + halfPitch;
+      const left = columnCenters[column] - halfPitchX;
+      const right = columnCenters[column] + halfPitchX;
       if (
         right > rectangle.minX + GEOMETRY_EPSILON_METERS &&
         left < rectangle.maxX - GEOMETRY_EPSILON_METERS
@@ -232,17 +251,43 @@ export function* enumeratePhysicalGridAllocations(
         : maximum,
     Number.POSITIVE_INFINITY,
   );
-  const maximumGridWidth = Math.min(
+  const maximumVerticalWidth = Math.min(
     (config.widthMeters - wallThickness) / columns - wallThickness,
+    chamberWidthLimit,
+  );
+  const maximumHorizontalWidth = Math.min(
     (config.depthMeters - wallThickness) / rows - wallThickness,
     chamberWidthLimit,
   );
-  const corridorWidth =
-    config.uniformCorridorWidthMeters ??
-    (increment === null
-      ? maximumGridWidth
-      : Math.floor((maximumGridWidth + GEOMETRY_EPSILON_METERS) / increment) *
-        increment);
+  const feasibleWidth = (maximum: number) =>
+    increment === null
+      ? maximum
+      : Math.floor((maximum + GEOMETRY_EPSILON_METERS) / increment) * increment;
+  const verticalCorridorWidth =
+    config.uniformCorridorWidthMeters ?? feasibleWidth(maximumVerticalWidth);
+  let horizontalCorridorWidth =
+    config.uniformCorridorWidthMeters ?? feasibleWidth(maximumHorizontalWidth);
+  if (
+    config.uniformCorridorWidthMeters === null &&
+    Math.abs(verticalCorridorWidth - horizontalCorridorWidth) <=
+      GEOMETRY_EPSILON_METERS
+  ) {
+    const availableVariation = verticalCorridorWidth - minimumCorridorWidth;
+    const variation =
+      increment === null
+        ? Math.min(availableVariation, verticalCorridorWidth * 0.1)
+        : availableVariation >= increment - GEOMETRY_EPSILON_METERS
+          ? increment
+          : 0;
+    if (variation > GEOMETRY_EPSILON_METERS) {
+      horizontalCorridorWidth -= variation;
+    }
+  }
+  const corridorWidthRangeMeters: [number, number] = [
+    Math.min(verticalCorridorWidth, horizontalCorridorWidth),
+    Math.max(verticalCorridorWidth, horizontalCorridorWidth),
+  ];
+  const corridorWidth = corridorWidthRangeMeters[0];
   if (
     !Number.isFinite(wallThickness) ||
     !Number.isFinite(minimumWidth) ||
@@ -251,9 +296,12 @@ export function* enumeratePhysicalGridAllocations(
     config.widthMeters <= 0 ||
     !Number.isFinite(config.depthMeters) ||
     config.depthMeters <= 0 ||
-    !Number.isFinite(corridorWidth) ||
+    !Number.isFinite(verticalCorridorWidth) ||
+    !Number.isFinite(horizontalCorridorWidth) ||
     wallThickness <= 0 ||
     corridorWidth < minimumCorridorWidth - GEOMETRY_EPSILON_METERS ||
+    !onIncrement(verticalCorridorWidth, increment) ||
+    !onIncrement(horizontalCorridorWidth, increment) ||
     !onIncrement(wallThickness, increment) ||
     !onIncrement(corridorWidth, increment)
   )
@@ -280,8 +328,10 @@ export function* enumeratePhysicalGridAllocations(
       assignedNodes.has(node.id) ||
       !chamber.enabled ||
       dimensions.values.length === 0 ||
-      chamber.areaMetersSquared < chamber.minimumAreaMetersSquared ||
-      chamber.areaMetersSquared > chamber.maximumAreaMetersSquared
+      (chamber.minimumAreaMetersSquared !== undefined &&
+        chamber.areaMetersSquared < chamber.minimumAreaMetersSquared) ||
+      (chamber.maximumAreaMetersSquared !== undefined &&
+        chamber.areaMetersSquared > chamber.maximumAreaMetersSquared)
     )
       return { complete: false, budgetExceeded: false };
     assignedNodes.add(node.id);
@@ -289,8 +339,8 @@ export function* enumeratePhysicalGridAllocations(
     roomOptions.push({ assignment, node, dimensions: dimensions.values });
   }
 
-  const x = regularAxis(columns, corridorWidth, wallThickness);
-  const y = regularAxis(rows, corridorWidth, wallThickness);
+  const x = regularAxis(columns, verticalCorridorWidth, wallThickness);
+  const y = regularAxis(rows, horizontalCorridorWidth, wallThickness);
   if (
     x.size > config.widthMeters + GEOMETRY_EPSILON_METERS ||
     y.size > config.depthMeters + GEOMETRY_EPSILON_METERS
@@ -368,7 +418,8 @@ export function* enumeratePhysicalGridAllocations(
         wallFootprint,
         y.centers,
         x.centers,
-        corridorWidth,
+        verticalCorridorWidth,
+        horizontalCorridorWidth,
         wallThickness,
       );
       room.reservedCells = reservedCells;
@@ -376,7 +427,8 @@ export function* enumeratePhysicalGridAllocations(
         room,
         y.centers,
         x.centers,
-        corridorWidth,
+        verticalCorridorWidth,
+        horizontalCorridorWidth,
         wallThickness,
       );
       if (
@@ -442,10 +494,10 @@ export function* enumeratePhysicalGridAllocations(
         if (!id) continue;
         nodeCentersById[id] = { x: x.centers[column], y: y.centers[row] };
         nodeBoundsById[id] = {
-          minX: x.centers[column] - corridorWidth / 2,
-          maxX: x.centers[column] + corridorWidth / 2,
-          minY: y.centers[row] - corridorWidth / 2,
-          maxY: y.centers[row] + corridorWidth / 2,
+          minX: x.centers[column] - verticalCorridorWidth / 2,
+          maxX: x.centers[column] + verticalCorridorWidth / 2,
+          minY: y.centers[row] - horizontalCorridorWidth / 2,
+          maxY: y.centers[row] + horizontalCorridorWidth / 2,
         };
       }
     }
@@ -484,6 +536,8 @@ export function* enumeratePhysicalGridAllocations(
         widthMeters: x.size,
         depthMeters: y.size,
         corridorWidthMeters: corridorWidth,
+        northSouthOpeningWidthMeters: verticalCorridorWidth,
+        eastWestOpeningWidthMeters: horizontalCorridorWidth,
         wallThicknessMeters: wallThickness,
       },
       config,
@@ -491,6 +545,9 @@ export function* enumeratePhysicalGridAllocations(
     if (!endpointPlacement) continue;
     yield {
       corridorWidthMeters: corridorWidth,
+      corridorWidthRangeMeters,
+      horizontalCorridorWidthMeters: horizontalCorridorWidth,
+      verticalCorridorWidthMeters: verticalCorridorWidth,
       wallThicknessMeters: wallThickness,
       widthMeters: x.size,
       depthMeters: y.size,

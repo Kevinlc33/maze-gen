@@ -54,7 +54,6 @@ export function deriveCandidateId(
   const chambers = configuration.chambers
     .map((chamber) => ({
       id: chamber.id,
-      type: chamber.type,
       enabled: chamber.enabled,
       areaMetersSquared: chamber.areaMetersSquared,
       minimumAreaMetersSquared: chamber.minimumAreaMetersSquared,
@@ -106,7 +105,6 @@ export function deriveCandidateId(
     [
       config.widthMeters,
       config.depthMeters,
-      config.units,
       config.topology,
       config.geometry,
       config.solvabilityMode,
@@ -123,7 +121,6 @@ export function deriveCandidateId(
     ],
     chambers.map((chamber) => [
       chamber.id,
-      chamber.type,
       chamber.enabled,
       chamber.areaMetersSquared,
       chamber.minimumAreaMetersSquared,

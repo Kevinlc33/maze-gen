@@ -69,7 +69,7 @@ export interface EndpointPlacementMetadata {
 }
 
 export interface MazeGeometry {
-  schemaVersion: "2";
+  schemaVersion: "2" | "3";
   levelId: string;
   boundsWidthMeters: number;
   boundsDepthMeters: number;
@@ -81,7 +81,10 @@ export interface MazeGeometry {
   exit: EntranceExit;
   endpointPlacement?: EndpointPlacementMetadata;
   gridAllocation?: {
-    corridorWidthMeters: number;
+    corridorWidthMeters?: number;
+    corridorWidthRangeMeters?: [number, number];
+    horizontalCorridorWidthMeters?: number;
+    verticalCorridorWidthMeters?: number;
     columnCenters: number[];
     rowCenters: number[];
     columnBoundaries: number[];

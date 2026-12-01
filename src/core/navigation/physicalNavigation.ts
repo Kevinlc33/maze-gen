@@ -404,7 +404,10 @@ function validateExteriorEnclosure(
   const columns = xs.length - 1;
   const rows = ys.length - 1;
   const count = columns * rows;
-  if (count > maximumCells || count * allObstacles.length > 10_000_000) {
+  if (
+    count > maximumCells ||
+    columns * allObstacles.length > MAX_BARRIER_WITNESS_CHECKS
+  ) {
     return {
       issues: [
         {
@@ -417,8 +420,16 @@ function validateExteriorEnclosure(
       endpointProbes: [],
     };
   }
+  const obstaclesByColumn = Array.from({ length: columns }, (_, column) => {
+    const centerX = (xs[column] + xs[column + 1]) / 2;
+    return allObstacles.filter(
+      (obstacle) => centerX > obstacle.minX && centerX < obstacle.maxX,
+    );
+  });
   const exterior = new Uint8Array(count);
   const queue: number[] = [];
+  let obstacleChecks = 0;
+  let obstacleWorkExceeded = false;
   const isFree = (index: number) => {
     const column = index % columns;
     const row = Math.floor(index / columns);
@@ -426,7 +437,15 @@ function validateExteriorEnclosure(
       x: (xs[column] + xs[column + 1]) / 2,
       y: (ys[row] + ys[row + 1]) / 2,
     };
-    return !allObstacles.some((obstacle) => contains(obstacle, point));
+    for (const obstacle of obstaclesByColumn[column]) {
+      obstacleChecks += 1;
+      if (obstacleChecks > MAX_BARRIER_WITNESS_CHECKS) {
+        obstacleWorkExceeded = true;
+        return false;
+      }
+      if (point.y > obstacle.minY && point.y < obstacle.maxY) return false;
+    }
+    return true;
   };
   const enqueue = (index: number) => {
     if (!exterior[index] && isFree(index)) {
@@ -450,6 +469,19 @@ function validateExteriorEnclosure(
     if (column + 1 < columns) enqueue(index + 1);
     if (row > 0) enqueue(index - columns);
     if (row + 1 < rows) enqueue(index + columns);
+  }
+  if (obstacleWorkExceeded) {
+    return {
+      issues: [
+        {
+          code: "resource-limit",
+          message:
+            "Exterior enclosure reconstruction exceeds its technical work limit.",
+        },
+      ],
+      exterior: [],
+      endpointProbes: [],
+    };
   }
   if (
     mappings.some(({ anchor }) => {
@@ -706,7 +738,14 @@ function validateChamberBoundaries(
   const issues: NavigationIssue[] = [];
   const nodes = new Map(topology.nodes.map((node) => [node.id, node]));
   const width =
-    geometry.gridAllocation?.corridorWidthMeters ?? minimumPassageWidthMeters;
+    geometry.gridAllocation?.corridorWidthRangeMeters?.[0] ??
+    geometry.gridAllocation?.corridorWidthMeters ??
+    Math.min(
+      geometry.gridAllocation?.horizontalCorridorWidthMeters ??
+        minimumPassageWidthMeters,
+      geometry.gridAllocation?.verticalCorridorWidthMeters ??
+        minimumPassageWidthMeters,
+    );
   if (!Number.isFinite(width) || width < minimumPassageWidthMeters - EPSILON) {
     return [
       {
@@ -791,6 +830,14 @@ function validateChamberBoundaries(
       },
     ];
     for (const side of sides) {
+      const sideWidth =
+        side.axis === "vertical"
+          ? (geometry.gridAllocation?.horizontalCorridorWidthMeters ??
+            geometry.gridAllocation?.corridorWidthMeters ??
+            width)
+          : (geometry.gridAllocation?.verticalCorridorWidthMeters ??
+            geometry.gridAllocation?.corridorWidthMeters ??
+            width);
       const intervals: Array<[number, number]> = [];
       for (const wall of wallFootprints) {
         work += 1;
@@ -850,7 +897,7 @@ function validateChamberBoundaries(
                 : geometry.gridAllocation?.columnCenters[roomCell.column];
             return along === undefined
               ? []
-              : [[along - width / 2, along + width / 2]];
+              : [[along - sideWidth / 2, along + sideWidth / 2]];
           }
           const otherId = edge.from === node.id ? edge.to : edge.from;
           const other = nodes.get(otherId);
@@ -865,7 +912,7 @@ function validateChamberBoundaries(
                   : other.column === node.column && other.row === node.row + 1;
           if (!matches) return [];
           const along = side.axis === "vertical" ? center.y : center.x;
-          return [[along - width / 2, along + width / 2]];
+          return [[along - sideWidth / 2, along + sideWidth / 2]];
         },
       );
       const endpointOnSide = [geometry.entrance, geometry.exit].some(
@@ -882,7 +929,7 @@ function validateChamberBoundaries(
       intervals.push(...passageIntervals);
       if (endpointOnSide) {
         const along = side.axis === "vertical" ? center.y : center.x;
-        intervals.push([along - width / 2, along + width / 2]);
+        intervals.push([along - sideWidth / 2, along + sideWidth / 2]);
       }
       intervals.sort((left, right) => left[0] - right[0]);
       let covered = side.start;
@@ -2035,7 +2082,33 @@ export function reconstructPhysicalNavigation(
       decompositionCellCount,
     };
   }
+  if (columns * obstacles.length > MAX_BARRIER_WITNESS_CHECKS) {
+    issues.push({
+      code: "resource-limit",
+      message:
+        "Physical navigation obstacle indexing exceeds its technical work limit.",
+    });
+    return {
+      regions: [],
+      connections: [],
+      nodeMappings: [],
+      boundaryEvidence: [],
+      entranceRegionId: null,
+      exitRegionId: null,
+      entranceTopologyRegionId: null,
+      exitTopologyRegionId: null,
+      portalValidations: [],
+      issues,
+      decompositionCellCount,
+    };
+  }
 
+  const obstaclesByColumn = Array.from({ length: columns }, (_, xIndex) => {
+    const centerX = (xCoordinates[xIndex] + xCoordinates[xIndex + 1]) / 2;
+    return obstacles.filter(
+      (obstacle) => centerX > obstacle.minX && centerX < obstacle.maxX,
+    );
+  });
   const cells: GridCell[][] = [];
   for (let yIndex = 0; yIndex < rows; yIndex += 1) {
     const row: GridCell[] = [];
@@ -2044,7 +2117,9 @@ export function reconstructPhysicalNavigation(
         x: (xCoordinates[xIndex] + xCoordinates[xIndex + 1]) / 2,
         y: (yCoordinates[yIndex] + yCoordinates[yIndex + 1]) / 2,
       };
-      const blocked = obstacles.some((obstacle) => contains(obstacle, center));
+      const blocked = obstaclesByColumn[xIndex].some(
+        (obstacle) => center.y > obstacle.minY && center.y < obstacle.maxY,
+      );
       row.push({
         xIndex,
         yIndex,

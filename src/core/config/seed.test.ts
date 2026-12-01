@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_MAZE_CONFIG } from "./defaults";
 import { useConfigurationStore } from "./configurationStore";
-import { resolveGenerationSeed } from "./seed";
+import { deriveCandidateId, resolveGenerationSeed } from "./seed";
+import {
+  areaToSquareMeters,
+  lengthToMeters,
+  metersToLength,
+  squareMetersToArea,
+} from "../geometry/units";
 
 beforeEach(() => {
   useConfigurationStore.setState({
@@ -11,6 +17,60 @@ beforeEach(() => {
 });
 
 describe("generation seed resolution", () => {
+  it("excludes display units from deterministic physical candidate identity", () => {
+    const configuration = useConfigurationStore.getState().snapshotPending();
+    const baseId = deriveCandidateId(configuration, 0, "test-generator-v1");
+    const asImperialLength = (value: number) =>
+      lengthToMeters(metersToLength(value, "ft"), "ft");
+    const asOptionalImperialLength = (value: number | null) =>
+      value === null ? null : asImperialLength(value);
+    const imperial = {
+      ...configuration,
+      config: {
+        ...configuration.config,
+        units: "ft" as const,
+        widthMeters: asImperialLength(configuration.config.widthMeters),
+        depthMeters: asImperialLength(configuration.config.depthMeters),
+        wallThicknessMeters: asImperialLength(
+          configuration.config.wallThicknessMeters,
+        ),
+        minimumPassageWidthMeters: asImperialLength(
+          configuration.config.minimumPassageWidthMeters,
+        ),
+        uniformCorridorWidthMeters: asOptionalImperialLength(
+          configuration.config.uniformCorridorWidthMeters,
+        ),
+        constructionIncrementMeters: asOptionalImperialLength(
+          configuration.config.constructionIncrementMeters,
+        ),
+      },
+      chambers: configuration.chambers.map((chamber) => ({
+        ...chamber,
+        areaMetersSquared: areaToSquareMeters(
+          squareMetersToArea(chamber.areaMetersSquared, "ft"),
+          "ft",
+        ),
+        ...(chamber.minimumAreaMetersSquared === undefined
+          ? {}
+          : {
+              minimumAreaMetersSquared: areaToSquareMeters(
+                squareMetersToArea(chamber.minimumAreaMetersSquared, "ft"),
+                "ft",
+              ),
+            }),
+        ...(chamber.maximumAreaMetersSquared === undefined
+          ? {}
+          : {
+              maximumAreaMetersSquared: areaToSquareMeters(
+                squareMetersToArea(chamber.maximumAreaMetersSquared, "ft"),
+                "ft",
+              ),
+            }),
+      })),
+    };
+    expect(deriveCandidateId(imperial, 0, "test-generator-v1")).toBe(baseId);
+  });
+
   it("creates a fresh random base seed for each job without mutating pending settings", () => {
     const store = useConfigurationStore.getState();
     let nextSeed = 0;

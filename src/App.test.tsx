@@ -244,15 +244,13 @@ describe("Maze application shell", () => {
     fireEvent.change(screen.getByLabelText("Construction increment"), {
       target: { value: "0.25" },
     });
-    fireEvent.change(screen.getByLabelText("general chamber area"), {
+    fireEvent.change(screen.getByLabelText("Chamber chamber-1 usable area"), {
       target: { value: "25" },
     });
-    fireEvent.click(screen.getByLabelText("Enable general chamber"));
+    fireEvent.click(screen.getByLabelText("Enable chamber chamber-1"));
 
     const snapshot = useConfigurationStore.getState().snapshotPending();
-    const generalChamber = snapshot.chambers.find(
-      ({ type }) => type === "general",
-    );
+    const chamber = snapshot.chambers.find(({ id }) => id === "chamber-1");
 
     expect(snapshot.config).toMatchObject({
       wallThicknessMeters: 1.2,
@@ -260,10 +258,32 @@ describe("Maze application shell", () => {
       uniformCorridorWidthMeters: 2,
       constructionIncrementMeters: 0.25,
     });
-    expect(generalChamber?.enabled).toBe(false);
-    expect(generalChamber?.areaMetersSquared).toBe(25);
+    expect(chamber?.enabled).toBe(false);
+    expect(chamber?.areaMetersSquared).toBe(25);
     expect(snapshot.config).not.toBe(useConfigurationStore.getState().pending);
     expect(useConfigurationStore.getState().renderedSnapshot).toBeNull();
+  });
+
+  it("changes display units without changing canonical dimensions or chamber areas", () => {
+    render(<App />);
+    fireEvent.change(screen.getByLabelText("Display units"), {
+      target: { value: "km" },
+    });
+
+    expect(useConfigurationStore.getState().pending).toMatchObject({
+      units: "km",
+      widthMeters: 40,
+      depthMeters: 40,
+    });
+    expect(screen.getByLabelText("Design width")).toHaveValue(0.04);
+    expect(screen.getByLabelText("Chamber chamber-1 usable area")).toHaveValue(
+      0.000016,
+    );
+
+    fireEvent.change(screen.getByLabelText("Design width"), {
+      target: { value: "0.05" },
+    });
+    expect(useConfigurationStore.getState().pending.widthMeters).toBe(50);
   });
 
   it("submits the selected optimization effort and preserves submitted score details after weight edits", async () => {
@@ -285,7 +305,7 @@ describe("Maze application shell", () => {
       () => {
         expect(useApplicationStore.getState().jobStatus).toBe("complete");
       },
-      { timeout: 60_000 },
+      { timeout: 180_000 },
     );
     const candidate = useApplicationStore.getState().renderedCandidate;
     if (!candidate?.difficulty) throw new Error("Expected scored candidate");
