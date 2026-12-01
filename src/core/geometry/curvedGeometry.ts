@@ -1,3 +1,9 @@
+import {
+  arc as flattenArc,
+  point as flattenPoint,
+  segment as flattenSegment,
+  Utils as flattenUtils,
+} from "@flatten-js/core";
 import type { Point2D } from "../domain/types";
 import type { CircularWall, StraightWall, Wall } from "./models";
 import { GEOMETRY_EPSILON_METERS } from "./precision";
@@ -17,6 +23,12 @@ export type WallIntersection =
   | { kind: "endpoint-join"; point: Point2D }
   | { kind: "unresolved-overlap"; clearanceMeters: number };
 
+export interface WallIntersectionIssue {
+  firstWallId: string;
+  secondWallId: string;
+  clearanceMeters: number;
+}
+
 function distance(first: Point2D, second: Point2D): number {
   return Math.hypot(first.x - second.x, first.y - second.y);
 }
@@ -28,6 +40,172 @@ function endpoint(wall: Wall, start: boolean): Point2D {
     x: wall.center.x + wall.radiusMeters * Math.cos(angle),
     y: wall.center.y + wall.radiusMeters * Math.sin(angle),
   };
+}
+
+function withFlattenTolerance<T>(operation: () => T): T {
+  const previousTolerance = flattenUtils.getTolerance();
+  flattenUtils.setTolerance(EPSILON);
+  try {
+    return operation();
+  } finally {
+    flattenUtils.setTolerance(previousTolerance);
+  }
+}
+
+function flattenCenterline(wall: Wall) {
+  if (wall.kind === "straight") {
+    return flattenSegment(
+      flattenPoint(wall.start.x, wall.start.y),
+      flattenPoint(wall.end.x, wall.end.y),
+    );
+  }
+  return flattenArc(
+    flattenPoint(wall.center.x, wall.center.y),
+    wall.radiusMeters,
+    wall.startAngleRadians,
+    wall.endAngleRadians,
+    wall.endAngleRadians - wall.startAngleRadians > 0,
+  );
+}
+
+export function wallFootprintContainsPoint(
+  wall: Wall,
+  point: Point2D,
+): boolean {
+  if (
+    !Number.isFinite(point.x) ||
+    !Number.isFinite(point.y) ||
+    !Number.isFinite(wall.thicknessMeters) ||
+    wall.thicknessMeters <= 0
+  )
+    return false;
+  const halfThickness = wall.thicknessMeters / 2;
+  if (wall.kind === "straight") {
+    const dx = wall.end.x - wall.start.x;
+    const dy = wall.end.y - wall.start.y;
+    const length = Math.hypot(dx, dy);
+    if (!Number.isFinite(length) || length <= EPSILON) return false;
+    const projection =
+      ((point.x - wall.start.x) * dx + (point.y - wall.start.y) * dy) /
+      (length * length);
+    const perpendicularDistance =
+      Math.abs(
+        dx * (wall.start.y - point.y) - (wall.start.x - point.x) * dy,
+      ) / length;
+    return (
+      projection >= -EPSILON &&
+      projection <= 1 + EPSILON &&
+      perpendicularDistance <= halfThickness + EPSILON
+    );
+  }
+  const sweep = arcSweepRadians(wall);
+  if (
+    sweep === null ||
+    !Number.isFinite(wall.radiusMeters) ||
+    wall.radiusMeters <= 0 ||
+    !Number.isFinite(wall.center.x) ||
+    !Number.isFinite(wall.center.y)
+  )
+    return false;
+  const dx = point.x - wall.center.x;
+  const dy = point.y - wall.center.y;
+  const radialDistance = Math.hypot(dx, dy);
+  const outerRadius = wall.radiusMeters + halfThickness;
+  const innerRadius = wall.radiusMeters - halfThickness;
+  if (
+    radialDistance >= Math.max(0, innerRadius) - EPSILON &&
+    radialDistance <= outerRadius + EPSILON &&
+    pointOnArc(wall, Math.atan2(dy, dx), EPSILON / wall.radiusMeters)
+  )
+    return true;
+  if (Math.abs(sweep) === FULL_TURN) return false;
+  const startOuter = pointAtArc(
+    { ...wall, radiusMeters: outerRadius },
+    wall.startAngleRadians,
+  );
+  const endOuter = pointAtArc(
+    { ...wall, radiusMeters: outerRadius },
+    wall.endAngleRadians,
+  );
+  const startInner =
+    innerRadius > 0
+      ? pointAtArc(
+          { ...wall, radiusMeters: innerRadius },
+          wall.startAngleRadians,
+        )
+      : wall.center;
+  const endInner =
+    innerRadius > 0
+      ? pointAtArc(
+          { ...wall, radiusMeters: innerRadius },
+          wall.endAngleRadians,
+        )
+      : wall.center;
+  return (
+    pointSegmentDistance(point, startInner, startOuter) <= EPSILON ||
+    pointSegmentDistance(point, endInner, endOuter) <= EPSILON
+  );
+}
+
+export function wallCenterlineIntersections(
+  first: Wall,
+  second: Wall,
+): Point2D[] {
+  return withFlattenTolerance(() =>
+    flattenCenterline(first)
+      .intersect(flattenCenterline(second))
+      .map(({ x, y }) => ({ x, y }))
+      .filter(({ x, y }) => Number.isFinite(x) && Number.isFinite(y))
+      .sort((left, right) => left.x - right.x || left.y - right.y)
+      .filter(
+        (point, index, points) =>
+          index === 0 || distance(point, points[index - 1]!) > EPSILON,
+      ),
+  );
+}
+
+export function pointOnWallCenterline(wall: Wall, point: Point2D): boolean {
+  if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
+  return withFlattenTolerance(() =>
+    flattenCenterline(wall).contains(flattenPoint(point.x, point.y)),
+  );
+}
+
+function centerlinesOverlap(first: Wall, second: Wall): boolean {
+  if (
+    first.kind === "circular" &&
+    second.kind === "circular" &&
+    distance(first.center, second.center) <= EPSILON &&
+    Math.abs(first.radiusMeters - second.radiusMeters) <= EPSILON
+  ) {
+    const sharedEndpoints = [true, false].flatMap((firstStart) =>
+      [true, false]
+        .map((secondStart) => ({
+          first: endpoint(first, firstStart),
+          second: endpoint(second, secondStart),
+        }))
+        .filter(
+          ({ first: left, second: right }) => distance(left, right) <= EPSILON,
+        )
+        .map(({ first: point }) => point),
+    );
+    const candidateAngles = [
+      first.startAngleRadians,
+      first.endAngleRadians,
+      (first.startAngleRadians + first.endAngleRadians) / 2,
+      second.startAngleRadians,
+      second.endAngleRadians,
+      (second.startAngleRadians + second.endAngleRadians) / 2,
+    ];
+    return candidateAngles.some((angle) => {
+      if (!pointOnArc(first, angle) || !pointOnArc(second, angle)) return false;
+      const overlapPoint = pointAtArc(first, angle);
+      return sharedEndpoints.every(
+        (sharedEndpoint) => distance(overlapPoint, sharedEndpoint) > EPSILON,
+      );
+    });
+  }
+  return false;
 }
 
 export function arcSweepRadians(wall: CircularWall): number | null {
@@ -190,14 +368,10 @@ export function validateCircularWall(
     !isOnConstructionIncrement(wall.center.x, incrementMeters) ||
     !isOnConstructionIncrement(wall.center.y, incrementMeters) ||
     !isOnConstructionIncrement(wall.radiusMeters, incrementMeters) ||
-    !isOnConstructionIncrement(wall.thicknessMeters, incrementMeters) ||
-    !isOnConstructionIncrement(endpoint(wall, true).x, incrementMeters) ||
-    !isOnConstructionIncrement(endpoint(wall, true).y, incrementMeters) ||
-    !isOnConstructionIncrement(endpoint(wall, false).x, incrementMeters) ||
-    !isOnConstructionIncrement(endpoint(wall, false).y, incrementMeters)
+    !isOnConstructionIncrement(wall.thicknessMeters, incrementMeters)
   ) {
     issues.push(
-      "Circular wall defining dimensions and endpoints must lie on the configured construction increment.",
+      "Circular wall center, radius, and thickness must lie on the configured construction increment.",
     );
   }
   if (bounds) {
@@ -450,6 +624,155 @@ function wallCenterlineDistance(first: Wall, second: Wall): number {
   );
 }
 
+function wallFootprintBoundaryWalls(wall: Wall): Wall[] {
+  if (wall.kind === "straight") {
+    const dx = wall.end.x - wall.start.x;
+    const dy = wall.end.y - wall.start.y;
+    const length = Math.hypot(dx, dy);
+    if (length <= EPSILON) return [];
+    const offsetX = (-dy / length) * (wall.thicknessMeters / 2);
+    const offsetY = (dx / length) * (wall.thicknessMeters / 2);
+    const corners = [
+      { x: wall.start.x + offsetX, y: wall.start.y + offsetY },
+      { x: wall.end.x + offsetX, y: wall.end.y + offsetY },
+      { x: wall.end.x - offsetX, y: wall.end.y - offsetY },
+      { x: wall.start.x - offsetX, y: wall.start.y - offsetY },
+    ];
+    return corners.map((start, index) => ({
+      id: `${wall.id}-footprint-edge-${index}`,
+      kind: "straight",
+      start,
+      end: corners[(index + 1) % corners.length]!,
+      thicknessMeters: 0,
+    }));
+  }
+  const outerRadius = wall.radiusMeters + wall.thicknessMeters / 2;
+  const innerRadius = wall.radiusMeters - wall.thicknessMeters / 2;
+  const outer: CircularWall = {
+    ...wall,
+    id: `${wall.id}-outer-surface`,
+    radiusMeters: outerRadius,
+    thicknessMeters: 0,
+  };
+  if (Math.abs(wall.endAngleRadians - wall.startAngleRadians) === FULL_TURN) {
+    return innerRadius > EPSILON
+      ? [
+          outer,
+          {
+            ...wall,
+            id: `${wall.id}-inner-surface`,
+            radiusMeters: innerRadius,
+            startAngleRadians: wall.endAngleRadians,
+            endAngleRadians: wall.startAngleRadians,
+            thicknessMeters: 0,
+          },
+        ]
+      : [outer];
+  }
+  const inner: CircularWall | null =
+    innerRadius > EPSILON
+      ? {
+          ...wall,
+          id: `${wall.id}-inner-surface`,
+          radiusMeters: innerRadius,
+          startAngleRadians: wall.endAngleRadians,
+          endAngleRadians: wall.startAngleRadians,
+          thicknessMeters: 0,
+        }
+      : null;
+  const startOuter = endpoint(outer, true);
+  const endOuter = endpoint(outer, false);
+  const startInner = inner ? endpoint(inner, false) : wall.center;
+  const endInner = inner ? endpoint(inner, true) : wall.center;
+  const cap = (
+    id: string,
+    start: Point2D,
+    end: Point2D,
+  ): StraightWall => ({
+    id,
+    kind: "straight",
+    start,
+    end,
+    thicknessMeters: 0,
+  });
+  return [
+    outer,
+    ...(inner ? [inner] : []),
+    cap(`${wall.id}-start-cap`, startInner, startOuter),
+    cap(`${wall.id}-end-cap`, endOuter, endInner),
+  ];
+}
+
+function pointWallFootprintDistance(point: Point2D, wall: Wall): number {
+  if (wallFootprintContainsPoint(wall, point)) return -EPSILON;
+  return Math.min(
+    ...wallFootprintBoundaryWalls(wall).map((boundary) =>
+      boundary.kind === "straight"
+        ? pointSegmentDistance(point, boundary.start, boundary.end)
+        : pointArcDistance(point, boundary),
+    ),
+  );
+}
+
+function segmentWallFootprintDistance(
+  start: Point2D,
+  end: Point2D,
+  wall: Wall,
+): number {
+  if (
+    wallFootprintContainsPoint(wall, start) ||
+    wallFootprintContainsPoint(wall, end)
+  ) {
+    return 0;
+  }
+  const path: StraightWall = {
+    id: "clearance-query",
+    kind: "straight",
+    start,
+    end,
+    thicknessMeters: 0,
+  };
+  return wallPathFootprintDistance(path, wall);
+}
+
+function wallPathFootprintDistance(path: Wall, wall: Wall): number {
+  const pathPoints =
+    path.kind === "straight"
+      ? [path.start, path.end]
+      : [
+          endpoint(path, true),
+          pointAtArc(
+            path,
+            (path.startAngleRadians + path.endAngleRadians) / 2,
+          ),
+          endpoint(path, false),
+        ];
+  if (pathPoints.some((point) => wallFootprintContainsPoint(wall, point)))
+    return 0;
+  const boundaries = wallFootprintBoundaryWalls(wall);
+  let minimumDistance = Number.POSITIVE_INFINITY;
+  for (const boundary of boundaries) {
+    if (wallCenterlineIntersections(path, boundary).length > 0) return 0;
+    minimumDistance = Math.min(
+      minimumDistance,
+      wallCenterlineDistance(path, boundary),
+    );
+  }
+  return minimumDistance;
+}
+
+export function wallClearanceAtPoint(point: Point2D, wall: Wall): number {
+  if (
+    !Number.isFinite(point.x) ||
+    !Number.isFinite(point.y) ||
+    !Number.isFinite(wall.thicknessMeters) ||
+    wall.thicknessMeters < 0
+  ) {
+    return Number.NEGATIVE_INFINITY;
+  }
+  return pointWallFootprintDistance(point, wall);
+}
+
 export function wallCenterlineClearanceMeters(
   first: Wall,
   second: Wall,
@@ -465,7 +788,15 @@ export function classifyWallIntersection(
   second: Wall,
 ): WallIntersection {
   const clearanceMeters = wallCenterlineClearanceMeters(first, second);
-  if (clearanceMeters > EPSILON) return { kind: "disjoint", clearanceMeters };
+  const intersections = wallCenterlineIntersections(first, second);
+  const overlappingCenterlines = centerlinesOverlap(first, second);
+  if (
+    clearanceMeters > EPSILON &&
+    intersections.length === 0 &&
+    !overlappingCenterlines
+  ) {
+    return { kind: "disjoint", clearanceMeters };
+  }
   const sharedEndpoint = [true, false]
     .flatMap((firstStart) =>
       [true, false].map((secondStart) => ({
@@ -474,9 +805,45 @@ export function classifyWallIntersection(
       })),
     )
     .find(({ first: left, second: right }) => distance(left, right) <= EPSILON);
-  if (sharedEndpoint)
+  if (
+    sharedEndpoint &&
+    intersections.every(
+      (intersection) => distance(intersection, sharedEndpoint.first) <= EPSILON,
+    ) &&
+    !overlappingCenterlines
+  )
     return { kind: "endpoint-join", point: sharedEndpoint.first };
-  return { kind: "unresolved-overlap", clearanceMeters };
+  return {
+    kind: "unresolved-overlap",
+    clearanceMeters: Math.min(0, clearanceMeters),
+  };
+}
+
+export function findUnresolvedWallIntersections(
+  walls: readonly Wall[],
+): WallIntersectionIssue[] {
+  const issues: WallIntersectionIssue[] = [];
+  for (let firstIndex = 0; firstIndex < walls.length; firstIndex += 1) {
+    const first = walls[firstIndex];
+    if (!first) continue;
+    for (
+      let secondIndex = firstIndex + 1;
+      secondIndex < walls.length;
+      secondIndex += 1
+    ) {
+      const second = walls[secondIndex];
+      if (!second) continue;
+      const intersection = classifyWallIntersection(first, second);
+      if (intersection.kind === "unresolved-overlap") {
+        issues.push({
+          firstWallId: first.id,
+          secondWallId: second.id,
+          clearanceMeters: intersection.clearanceMeters,
+        });
+      }
+    }
+  }
+  return issues;
 }
 
 export function segmentHasPhysicalClearance(
@@ -492,16 +859,45 @@ export function segmentHasPhysicalClearance(
   ) {
     return false;
   }
-  const path: StraightWall = {
-    id: "clearance-query",
-    kind: "straight",
-    start,
-    end,
+  return walls.every(
+    (wall) =>
+      segmentWallFootprintDistance(start, end, wall) >=
+      minimumClearanceMeters - EPSILON,
+  );
+}
+
+export function arcPathHasPhysicalClearance(
+  center: Point2D,
+  radiusMeters: number,
+  startAngleRadians: number,
+  endAngleRadians: number,
+  walls: readonly Wall[],
+  minimumClearanceMeters: number,
+): boolean {
+  if (
+    ![center.x, center.y, radiusMeters, startAngleRadians, endAngleRadians].every(
+      Number.isFinite,
+    ) ||
+    radiusMeters <= 0 ||
+    endAngleRadians === startAngleRadians ||
+    Math.abs(endAngleRadians - startAngleRadians) > FULL_TURN ||
+    !Number.isFinite(minimumClearanceMeters) ||
+    minimumClearanceMeters < 0
+  ) {
+    return false;
+  }
+  const path: CircularWall = {
+    id: "arc-clearance-query",
+    kind: "circular",
+    center,
+    radiusMeters,
+    startAngleRadians,
+    endAngleRadians,
     thicknessMeters: 0,
   };
   return walls.every(
     (wall) =>
-      wallCenterlineClearanceMeters(path, wall) >=
+      wallPathFootprintDistance(path, wall) >=
       minimumClearanceMeters - EPSILON,
   );
 }

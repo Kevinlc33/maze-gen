@@ -53,6 +53,25 @@ export function cloneGeometry(geometry: MazeGeometry): MazeGeometry {
           },
         }
       : {}),
+    ...(geometry.polarGrid
+      ? {
+          polarGrid: {
+            center: { ...geometry.polarGrid.center },
+            radialBoundariesMeters: [
+              ...geometry.polarGrid.radialBoundariesMeters,
+            ],
+            angularBoundariesRadians: [
+              ...geometry.polarGrid.angularBoundariesRadians,
+            ],
+            gridNodeIds: geometry.polarGrid.gridNodeIds.map((row) => [...row]),
+            nodeCentersById: Object.fromEntries(
+              Object.entries(geometry.polarGrid.nodeCentersById).map(
+                ([id, point]) => [id, { ...point }],
+              ),
+            ),
+          },
+        }
+      : {}),
     walls: geometry.walls.map(cloneWall),
     solidRegions: geometry.solidRegions.map((region) => ({
       ...region,

@@ -68,6 +68,14 @@ export interface EndpointPlacementMetadata {
   };
 }
 
+export interface PolarGridLayout {
+  center: Point2D;
+  radialBoundariesMeters: number[];
+  angularBoundariesRadians: number[];
+  gridNodeIds: Array<Array<string | null>>;
+  nodeCentersById: Record<string, Point2D>;
+}
+
 export interface MazeGeometry {
   schemaVersion: "2" | "3";
   levelId: string;
@@ -80,6 +88,7 @@ export interface MazeGeometry {
   entrance: EntranceExit;
   exit: EntranceExit;
   endpointPlacement?: EndpointPlacementMetadata;
+  polarGrid?: PolarGridLayout;
   gridAllocation?: {
     corridorWidthMeters?: number;
     corridorWidthRangeMeters?: [number, number];

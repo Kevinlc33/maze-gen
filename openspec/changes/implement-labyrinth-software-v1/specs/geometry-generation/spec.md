@@ -137,7 +137,8 @@ The generator SHALL support orthogonal, circular-arc, and mixed geometry.
 
 #### Scenario: Circular geometry uses valid arcs
 - **WHEN** circular geometry is generated
-- **THEN** arc defining dimensions and endpoints SHALL satisfy the construction increment and physical clearance rules
+- **THEN** arc centers, radii, wall thicknesses, radial dimensions, and physical widths SHALL satisfy the construction increment
+- **AND** Cartesian arc endpoints SHALL be derived deterministically from the polar angles and SHALL be validated for bounds, wall intersections, and physical clearance without requiring Cartesian increment alignment
 
 #### Scenario: Circular geometry uses a polar grid
 - **WHEN** circular geometry is generated
@@ -146,7 +147,9 @@ The generator SHALL support orthogonal, circular-arc, and mixed geometry.
 
 #### Scenario: Mixed geometry joins polar and Cartesian regions
 - **WHEN** mixed geometry is generated
-- **THEN** at least one polar region SHALL be physically connected to a Cartesian region inside the configured rectangular perimeter, with the transition validated as physical geometry
+- **THEN** one polar region SHALL be physically connected to one Cartesian region inside the configured rectangular perimeter by exactly one clearance-valid transition passage in the unmodified topology
+- **AND** both regions SHALL use globally unique identities in the unified topology
+- **AND** additional regions and transition passages SHALL be deferred beyond V1
 
 #### Scenario: Curved allocation cannot preserve configuration
 - **WHEN** a circular or mixed candidate cannot preserve configured rectangular chambers, endpoint preferences, construction increments, or minimum clearance
@@ -155,6 +158,23 @@ The generator SHALL support orthogonal, circular-arc, and mixed geometry.
 #### Scenario: Circular endpoints resolve to angular sectors
 - **WHEN** circular geometry uses cardinal perimeter preferences
 - **THEN** each preference SHALL resolve deterministically to its cardinal angular sector and relative position, including independent random choices and distinct non-overlapping openings
+
+### Requirement: Geometry-specific validated passage witnesses
+The authoritative navigation contract SHALL preserve geometry-specific passage-interface evidence. Orthogonal witnesses SHALL retain axis-aligned behavior. Curved and mixed witnesses SHALL retain their physical interface span, crossing position, orientation, measured clear width, and stable source-surface provenance without approximating the interface as a straight wall.
+
+#### Scenario: Curved passage is independently reconstructed
+- **WHEN** a curved or mixed passage is considered traversable
+- **THEN** independent reconstruction SHALL derive its witness from actual wall surfaces and validate its complete clearance, orientation, and interface span
+- **AND** intended topology or construction metadata SHALL NOT establish traversability by itself
+
+#### Scenario: Passage evidence feeds downstream contracts
+- **WHEN** curved or mixed passage evidence is used by progression verification, difficulty, route generation, wall-toggle analysis, or persistence
+- **THEN** each consumer SHALL use the geometry-specific witness without discarding interface geometry or source-surface provenance
+- **AND** verification provenance SHALL bind all witness fields and the compatible navigation algorithm version
+
+#### Scenario: Orthogonal behavior remains compatible
+- **WHEN** an orthogonal candidate is reconstructed or analyzed
+- **THEN** its axis-aligned passage semantics, clearance decisions, and route behavior SHALL remain unchanged
 
 ### Requirement: Design area and perimeter walls
 The maximum rectangular design area SHALL constrain physical geometry and SHALL NOT act as an invisible physical wall. Generated orthogonal mazes SHALL have explicit perimeter walls inside the bounds and intentional entrance and exit openings.
@@ -252,11 +272,25 @@ The generator SHALL use an integer minimum active logical topology-node target, 
 - **THEN** generation SHALL report resource exhaustion rather than proven infeasibility or a relaxed target
 
 ### Requirement: Physical construction increments
-Construction increments SHALL apply to physical construction dimensions and wall surfaces, while allowing half-thickness centerline offsets needed to represent those surfaces.
+The configured increment SHALL constrain physical construction dimensions and wall surfaces. Centerlines MAY use half-thickness offsets to represent aligned wall surfaces.
 
 #### Scenario: Quantized physical walls have offset centerlines
 - **WHEN** wall surfaces and required physical dimensions satisfy the configured increment but their centerlines require a half-thickness offset
 - **THEN** the construction SHALL NOT be rejected solely because those centerlines are off increment
+
+### Requirement: Polar construction quantization
+Polar construction SHALL quantize centers, radii, radial dimensions, wall thicknesses, and physical widths. Cartesian arc endpoints SHALL be derived deterministically from angles and need not align to the Cartesian increment.
+
+#### Scenario: Polar arc endpoints are angle-derived
+- **WHEN** a polar wall is constructed from quantized dimensions and angular boundaries
+- **THEN** its Cartesian endpoints SHALL be derived deterministically from those angles and validated for physical bounds and clearance
+
+### Requirement: Mixed construction quantization
+Mixed construction SHALL apply the applicable increment policy within each region and independently validate every transition interface.
+
+#### Scenario: Mixed transition uses both quantization policies
+- **WHEN** a transition joins polar and Cartesian regions
+- **THEN** each region SHALL retain its own construction policy and the transition SHALL satisfy physical clearance and wall-integrity validation
 
 #### Scenario: Structural target is changed
 - **WHEN** the target changes while physical constraints remain fixed

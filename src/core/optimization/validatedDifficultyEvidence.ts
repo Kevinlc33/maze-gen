@@ -11,6 +11,7 @@ import {
 import { ProgressionController } from "../verification/progressionState";
 import {
   isValidatedNavigationArtifact,
+  passageWitnessKey,
   type ValidatedNavigationArtifact,
 } from "../navigation/physicalNavigation";
 import { evaluateDoorAccess } from "../verification/doorAccess";
@@ -122,12 +123,8 @@ export function deriveValidatedCorridorGroups(
         evidence.physicallyTraversable &&
         evidence.passageWitnesses.some(
           (witness) =>
-            witness.axis === connection.witness.axis &&
-            witness.coordinate === connection.witness.coordinate &&
-            witness.start === connection.witness.start &&
-            witness.end === connection.witness.end &&
-            witness.position.x === connection.witness.position.x &&
-            witness.position.y === connection.witness.position.y,
+            passageWitnessKey(witness) ===
+            passageWitnessKey(connection.witness),
         ),
     );
     if (!hasPhysicalEvidence) return null;

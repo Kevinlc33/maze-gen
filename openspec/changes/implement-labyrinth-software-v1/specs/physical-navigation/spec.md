@@ -26,7 +26,8 @@ The application SHALL reconstruct navigable regions and connections independentl
 
 #### Scenario: Polar and Cartesian transitions are reconstructed
 - **WHEN** mixed geometry joins polar and Cartesian regions
-- **THEN** physical navigation SHALL independently reconstruct the transition from authoritative walls and reject gaps, overlaps, shortcuts, or insufficient clearance
+- **THEN** physical navigation SHALL independently reconstruct the single baseline transition from authoritative walls and reject gaps, overlaps, shortcuts, or insufficient clearance
+- **AND** it SHALL detect any additional physical transition not present in the unmodified topology
 
 ### Requirement: Door portals are physical and logical entities
 A door SHALL have explicit physical opening, clearance, connected regions, and logical accessibility conditions.

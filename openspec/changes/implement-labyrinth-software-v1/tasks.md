@@ -81,9 +81,9 @@
 
 ## 9. Circular and Mixed Geometry
 
-- [ ] 9.1 Implement circular-arc defining geometry and construction-increment constraints; verify arc unit and edge-case tests pass.
-- [ ] 9.2 Implement mixed straight-and-circular geometry and wall-intersection resolution; verify adversarial tangent, overlap, and pinch-point tests pass.
-- [ ] 9.3 Extend physical navigation and export rendering to curved geometry; verify independent curved-connectivity and SVG arc tests pass.
+- [x] 9.1 Implement circular-arc defining geometry and construction-increment constraints; verify arc unit and edge-case tests pass.
+- [ ] 9.2 Implement V1 mixed geometry with one unified polar/Cartesian topology and one physically validated transition; verify wall intersections, tangent, overlap, and pinch-point tests.
+- [x] 9.3 Extend physical navigation and export rendering to curved geometry; verify independent curved-connectivity and SVG arc tests pass.
 
 ## 10. Integration, Accessibility, and Release
 

@@ -16,6 +16,7 @@ import {
 import {
   isValidatedNavigationArtifact,
   PHYSICAL_NAVIGATION_ALGORITHM_VERSION,
+  passageWitnessKey,
   type ValidatedNavigationArtifact,
 } from "../navigation/physicalNavigation";
 import { FINITE_STATE_VERIFIER_ALGORITHM_VERSION } from "../algorithmVersions";
@@ -151,12 +152,7 @@ function verificationProvenance(
           connection.fromRegionId,
           connection.toRegionId,
           connection.portalId ?? null,
-          connection.witness.axis,
-          connection.witness.coordinate,
-          connection.witness.start,
-          connection.witness.end,
-          connection.witness.position.x,
-          connection.witness.position.y,
+          passageWitnessKey(connection.witness),
         ])
         .sort((left, right) =>
           compareStrings(String(left[0]), String(right[0])),
@@ -193,23 +189,9 @@ function verificationProvenance(
           evidence.to,
           evidence.expectedTraversable,
           evidence.physicallyTraversable,
-          evidence.passageWitnesses.map((witness) => [
-            witness.axis,
-            witness.coordinate,
-            witness.start,
-            witness.end,
-            witness.position.x,
-            witness.position.y,
-          ]),
+          evidence.passageWitnesses.map(passageWitnessKey),
           evidence.barrierWitness
-            ? [
-                evidence.barrierWitness.axis,
-                evidence.barrierWitness.coordinate,
-                evidence.barrierWitness.start,
-                evidence.barrierWitness.end,
-                evidence.barrierWitness.position.x,
-                evidence.barrierWitness.position.y,
-              ]
+            ? passageWitnessKey(evidence.barrierWitness)
             : null,
         ])
         .sort((left, right) =>

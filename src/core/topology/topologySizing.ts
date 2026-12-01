@@ -2,6 +2,11 @@ import type { ConfigurationSnapshot } from "../config/configurationStore";
 import { GEOMETRY_EPSILON_METERS } from "../geometry/precision";
 import { constructAllocatedGeometry } from "../geometry/allocatedConstruction";
 import {
+  allocatePolarGrid,
+  type PolarAllocationResult,
+} from "../geometry/polarAllocation";
+import type { PolarGridLayout } from "../geometry/models";
+import {
   assessIncrementAlignedChamberArea,
   enumeratePhysicalGridAllocations,
   type PhysicalAllocation,
@@ -32,6 +37,34 @@ export type TopologyDimensionsResult =
     }
   | { status: "infeasible"; message: string }
   | { status: "resource-limit"; message: string };
+
+export type PolarTopologyDimensionsResult =
+  | {
+      status: "selected";
+      rows: number;
+      columns: number;
+      nodeCount: number;
+      polarLayout: PolarGridLayout;
+    }
+  | { status: "infeasible"; message: string }
+  | { status: "resource-limit"; message: string };
+
+function polarDimensionsResult(
+  result: PolarAllocationResult,
+): PolarTopologyDimensionsResult {
+  if (result.status !== "allocated") {
+    return { status: result.status, message: result.message };
+  }
+  const rows = result.layout.gridNodeIds.length;
+  const columns = result.layout.gridNodeIds[0]?.length ?? 0;
+  return {
+    status: "selected",
+    rows,
+    columns,
+    nodeCount: result.activeNodeCount,
+    polarLayout: result.layout,
+  };
+}
 
 function compareDimensions(
   left: {
@@ -531,4 +564,29 @@ export function deriveTopologyDimensions(
     nodeCount: best.nodeCount,
     allocation: best.allocation,
   };
+}
+
+export function derivePolarTopologyDimensions(
+  configuration: ConfigurationSnapshot,
+): PolarTopologyDimensionsResult {
+  const { config } = configuration;
+  if (
+    !Number.isSafeInteger(config.targetTopologyNodes) ||
+    config.targetTopologyNodes < 4
+  ) {
+    return {
+      status: "infeasible",
+      message: "The minimum topology-node target must be an integer of at least 4.",
+    };
+  }
+  return polarDimensionsResult(
+    allocatePolarGrid({
+      widthMeters: config.widthMeters,
+      depthMeters: config.depthMeters,
+      wallThicknessMeters: config.wallThicknessMeters,
+      minimumPassageWidthMeters: config.minimumPassageWidthMeters,
+      constructionIncrementMeters: config.constructionIncrementMeters,
+      targetTopologyNodes: config.targetTopologyNodes,
+    }),
+  );
 }

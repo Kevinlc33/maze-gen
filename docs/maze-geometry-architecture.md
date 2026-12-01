@@ -1036,11 +1036,17 @@ The existing signed arc convention must remain consistent across construction, v
 
 Circular geometry uses a concentric polar ring-sector topology with true circular arcs, radial walls, angular wraparound, and a circular physical perimeter. Its diameter is bounded by the smaller configured design dimension; rendered dimensions report the actual occupied diameter. Entrance and exit preferences resolve to cardinal angular sectors and relative positions within those sectors, with independent deterministic randomization and distinct openings.
 
-Mixed geometry combines connected polar and Cartesian regions inside a rectangular perimeter; one polar region is sufficient for V1. Transitions must be physically constructed and validated rather than rendered as a coordinate transform.
+Mixed geometry combines one polar region and one Cartesian region inside a rectangular perimeter. V1 uses one clearance-valid physical transition passage in the unmodified topology; multiple regions and transition passages are deferred. The regions share one topology with globally unique identities. Transitions must be physically constructed and validated rather than rendered as a coordinate transform.
 
 Configured rectangular chambers retain their exact usable areas and minimum clearances. A candidate that cannot preserve a chamber, endpoint, increment, clearance, or transition constraint must be explicitly rejected; generation must not omit or reinterpret configuration.
 
 Validate the narrowest angular-sector cross-section, radial clearance, construction increments, wall intersections, and polar/Cartesian transitions from authoritative wall surfaces. Independent navigation, progression, difficulty, determinism, identity, and export contracts apply unchanged.
+
+Construction quantization is geometry-specific. Orthogonal construction preserves Cartesian increment alignment. Polar construction quantizes center coordinates, radii, radial dimensions, and wall thickness; Cartesian arc endpoints are derived deterministically from angular positions and need not lie on the Cartesian increment. Mixed construction applies the corresponding policy within each region and independently validates transition interfaces. These rules do not relax corridor-width, chamber, footprint, bounds, node-target, or physical-clearance constraints.
+
+Validated passage witnesses are geometry-specific and versioned. Preserve the existing orthogonal axis-aligned witness behavior. Curved and mixed witnesses must retain their exact interface span, crossing position, oriented normal and tangent, independently measured clear width, and stable source-wall IDs. Route, progression, difficulty, wall-toggle, persistence, and provenance consumers must preserve and validate that evidence; curved interfaces must not be approximated as straight witnesses. Keep the application and persisted geometry contracts independent of the geometry-kernel library's types.
+
+`@flatten-js/core` is the approved curved-kernel dependency for planar point, segment, arc, polygon, intersection, containment, and distance operations. Encapsulate it in the curved geometry module. Use explicit centralized tolerances, verify stable ordering and deterministic outputs, and do not let fuzzy predicates relax construction, bounds, or minimum-clearance constraints.
 
 Avoid premature generalized geometry abstractions that are not justified by current requirements.
 

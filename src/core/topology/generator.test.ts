@@ -131,4 +131,27 @@ describe("intended orthogonal topology", () => {
     expect(tree.edges).toHaveLength(tree.nodes.length - 1);
     expect(loopy.edges.length).toBeGreaterThan(tree.edges.length);
   });
+
+  it("adds deterministic angular wraparound interfaces to polar grids", () => {
+    const request = {
+      rows: 3,
+      columns: 8,
+      mode: "maze" as const,
+      seed: "polar-wraparound",
+      wrapColumns: true,
+      loopChance: 1,
+    };
+    const topology = generateIntendedTopology(request);
+    const seam = topology.edges.find(
+      (edge) =>
+        edge.interface?.wrapColumns &&
+        edge.interface.first.column === 7 &&
+        edge.interface.second.column === 0,
+    );
+
+    expect(topology).toEqual(generateIntendedTopology(request));
+    expect(topology.wrapColumns).toBe(true);
+    expect(isConnected(topology)).toBe(true);
+    expect(seam).toBeDefined();
+  });
 });

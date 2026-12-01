@@ -17,12 +17,18 @@ export interface TopologyCell {
   column: number;
 }
 
+export interface TopologyCellInterface {
+  first: TopologyCell;
+  second: TopologyCell;
+  wrapColumns?: boolean;
+}
+
 export interface TopologyEdge {
   id: string;
   from: string;
   to: string;
   kind: "corridor" | "unicursal";
-  interface?: { first: TopologyCell; second: TopologyCell };
+  interface?: TopologyCellInterface;
 }
 
 export interface IntendedTopology {
@@ -31,6 +37,7 @@ export interface IntendedTopology {
   nodes: TopologyNode[];
   edges: TopologyEdge[];
   gridNodeIds?: Array<Array<string | null>>;
+  wrapColumns?: boolean;
   generationIssue?: string;
 }
 
@@ -51,6 +58,7 @@ export interface TopologyRequest {
   corridorWidthMeters?: number;
   entranceNodeId?: string;
   exitNodeId?: string;
+  wrapColumns?: boolean;
 }
 
 function hashSeed(seed: string): number {
@@ -82,10 +90,7 @@ function gridAdjacency(
   gridNodeIds: Array<Array<string | null>>,
   request: TopologyRequest,
 ) {
-  const adjacency = new Map<
-    string,
-    Map<string, { first: TopologyCell; second: TopologyCell }>
-  >();
+  const adjacency = new Map<string, Map<string, TopologyCellInterface>>();
   const chamberNodeIds = new Set(request.chamberNodeIds ?? []);
   const interfaceFitsChambers = (
     firstId: string,
@@ -124,9 +129,12 @@ function gridAdjacency(
     for (let column = 0; column < columns; column += 1) {
       const from = gridNodeIds[row][column];
       if (!from) continue;
-      const neighbors = [
-        { row, column: column + 1 },
+      const neighbors: Array<TopologyCell & { wrapColumns?: boolean }> = [
+        { row, column: column + 1, wrapColumns: false },
         { row: row + 1, column },
+        ...(request.wrapColumns && column === columns - 1
+          ? [{ row, column: 0, wrapColumns: true }]
+          : []),
       ];
       for (const neighbor of neighbors) {
         const to = gridNodeIds[neighbor.row]?.[neighbor.column];
@@ -140,10 +148,12 @@ function gridAdjacency(
           pair.set(to, {
             first,
             second,
+            ...(neighbor.wrapColumns ? { wrapColumns: true } : {}),
           });
           reverse.set(from, {
             first,
             second,
+            ...(neighbor.wrapColumns ? { wrapColumns: true } : {}),
           });
           adjacency.set(to, reverse);
         }
@@ -159,7 +169,7 @@ function addEdge(
   from: string,
   to: string,
   kind: TopologyEdge["kind"],
-  interfaceCells?: { first: TopologyCell; second: TopologyCell },
+  interfaceCells?: TopologyCellInterface,
 ): void {
   const key = canonicalEdge(from, to);
   if (!edges.some((edge) => canonicalEdge(edge.from, edge.to) === key)) {
@@ -177,10 +187,7 @@ function addEdge(
 function addSpanningTree(
   edges: TopologyEdge[],
   nodeIds: readonly string[],
-  adjacency: Map<
-    string,
-    Map<string, { first: TopologyCell; second: TopologyCell }>
-  >,
+  adjacency: Map<string, Map<string, TopologyCellInterface>>,
   start: string,
   kind: TopologyEdge["kind"],
   random: () => number,
@@ -219,10 +226,7 @@ function addSpanningTree(
 function addOptionalLoops(
   edges: TopologyEdge[],
   nodeIds: readonly string[],
-  adjacency: Map<
-    string,
-    Map<string, { first: TopologyCell; second: TopologyCell }>
-  >,
+  adjacency: Map<string, Map<string, TopologyCellInterface>>,
   chance: number,
   random: () => number,
 ): void {
@@ -242,10 +246,7 @@ function addOptionalLoops(
 
 function createHamiltonPath(
   nodeIds: readonly string[],
-  adjacency: Map<
-    string,
-    Map<string, { first: TopologyCell; second: TopologyCell }>
-  >,
+  adjacency: Map<string, Map<string, TopologyCellInterface>>,
   start: string,
   end: string,
   seed: string,
@@ -561,5 +562,12 @@ export function generateIntendedTopology(
     };
   }
 
-  return { mode: request.mode, seed, nodes, edges, gridNodeIds };
+  return {
+    mode: request.mode,
+    seed,
+    nodes,
+    edges,
+    gridNodeIds,
+    ...(request.wrapColumns ? { wrapColumns: true } : {}),
+  };
 }

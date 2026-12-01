@@ -13,7 +13,10 @@ import {
   type ValidatedNavigationArtifact,
 } from "../navigation/physicalNavigation";
 import type { IntendedTopology } from "../topology/generator";
-import { deriveTopologyDimensions } from "../topology/topologySizing";
+import {
+  derivePolarTopologyDimensions,
+  deriveTopologyDimensions,
+} from "../topology/topologySizing";
 import { resolveCandidateAnchorMappings } from "./progressionAnchors";
 import {
   isFullProgressionRankingEligible,
@@ -261,7 +264,10 @@ function invalidConfigurationMessage(
       message: "A supported optimization effort is required.",
     });
   }
-  if (snapshot.config.geometry !== "orthogonal") {
+  if (
+    snapshot.config.geometry !== "orthogonal" &&
+    snapshot.config.geometry !== "circular"
+  ) {
     issues.push({
       field: "geometry",
       message: `The ${snapshot.config.geometry} geometry generator is not implemented.`,
@@ -429,7 +435,10 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
         },
         run.revision,
       );
-      const dimensions = deriveTopologyDimensions(configuration);
+      const dimensions =
+        configuration.config.geometry === "circular"
+          ? derivePolarTopologyDimensions(configuration)
+          : deriveTopologyDimensions(configuration);
       if (dimensions.status === "resource-limit") {
         return resourceExhausted(run, dimensions.message);
       }
@@ -811,7 +820,9 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
             candidateIndex: index,
             rows: dimensions.rows,
             columns: dimensions.columns,
-            allocation: dimensions.allocation,
+            ...("polarLayout" in dimensions
+              ? { polarLayout: dimensions.polarLayout }
+              : { allocation: dimensions.allocation }),
             totalCandidates,
           };
           const outcome = await scheduler.submit(payload, (progress) => {

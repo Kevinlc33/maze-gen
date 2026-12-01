@@ -11,6 +11,7 @@ import { verifySolvability } from "../verification/finiteStateVerifier";
 import { buildVerifiedCompletionRoute } from "../verification/verifiedCompletionRoute";
 import {
   compareIntendedTopologyToPhysicalGeometry,
+  passageWitnessKey,
   reconstructPhysicalNavigation,
   validatePhysicalCandidate,
 } from "./physicalNavigation";
@@ -1810,5 +1811,42 @@ describe("physical navigation reconstruction", () => {
     expect(validation.status).toBe("incomplete");
     expect(validation.eligibleForVerification).toBe(false);
     expect(validation.connectivityMismatches).toEqual([]);
+  });
+
+  it("binds curved interface geometry and source surfaces into witness identity", () => {
+    const witness = {
+      geometry: "curved" as const,
+      interfaceKind: "radial" as const,
+      span: {
+        kind: "segment" as const,
+        start: { x: 2, y: 1 },
+        end: { x: 2, y: 5 },
+      },
+      position: { x: 2, y: 3 },
+      normal: { x: 1, y: 0 },
+      tangent: { x: 0, y: 1 },
+      clearWidthMeters: 1.5,
+      sourceWallIds: ["wall-b", "wall-a"],
+    };
+    const identity = passageWitnessKey(witness);
+
+    expect(
+      passageWitnessKey({ ...witness, sourceWallIds: ["wall-a", "wall-b"] }),
+    ).toBe(identity);
+    expect(passageWitnessKey({ ...witness, clearWidthMeters: 1.6 })).not.toBe(
+      identity,
+    );
+    expect(
+      passageWitnessKey({
+        ...witness,
+        span: {
+          ...witness.span,
+          end: { x: 2, y: 5.1 },
+        },
+      }),
+    ).not.toBe(identity);
+    expect(passageWitnessKey({ ...witness, normal: { x: -1, y: 0 } })).not.toBe(
+      identity,
+    );
   });
 });

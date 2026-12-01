@@ -272,7 +272,8 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
       config,
       connection,
     );
-    if (!wall) throw new Error("Expected an increment-aligned physical wall");
+    if (!wall || wall.kind !== "straight")
+      throw new Error("Expected an increment-aligned orthogonal physical wall");
     const half = wall.thicknessMeters / 2;
     const surfaces = [
       Math.min(wall.start.x, wall.end.x) - half,
@@ -727,6 +728,49 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
       },
     });
     expect(harness.published).toHaveLength(1);
+  });
+
+  it("uses independently validated circular navigation for progression and difficulty", async () => {
+    const harness = makeHarness(1);
+    const snapshot = optimizationSnapshot(
+      useConfigurationStore.getState().snapshotPending(),
+    );
+    const job = harness.pipeline.generate({
+      ...snapshot,
+      chambers: snapshot.chambers.map((chamber) => ({
+        ...chamber,
+        enabled: false,
+      })),
+      config: {
+        ...snapshot.config,
+        geometry: "circular",
+        widthMeters: 40,
+        depthMeters: 40,
+        targetTopologyNodes: 16,
+      },
+    });
+    const request = harness.workers[0].requests[0];
+    if (!request)
+      throw new Error(
+        `Expected circular generation request: ${JSON.stringify(await job)}`,
+      );
+    completeRequest(harness.workers[0]);
+    const outcome = await job;
+
+    expect(
+      outcome,
+      outcome.status === "failed" ? outcome.message : "",
+    ).toMatchObject({
+      status: "complete",
+      candidate: {
+        metadata: { verificationStatus: "solvable", fullyVerified: true },
+        geometry: { polarGrid: expect.any(Object) },
+        difficulty: {
+          scope: "selected",
+          score: { status: "scored" },
+        },
+      },
+    });
   });
 
   it("generates a 400-node candidate with both default chambers", async () => {

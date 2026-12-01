@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import type { MazeGeometry, StraightWall } from "../core/geometry/models";
+import type { MazeGeometry, Wall } from "../core/geometry/models";
 import { buildSvgScene } from "../core/geometry/svgScene";
 import type { CompletionRouteResult } from "../core/verification/verifiedCompletionRoute";
 import type { UnitSystem } from "../core/domain/types";
@@ -16,7 +16,7 @@ interface MazeViewportProps {
     required: boolean;
     position: { x: number; y: number };
   }[];
-  designatedWall?: StraightWall | null;
+  designatedWall?: Wall | null;
   completionRoute?: CompletionRouteResult | null;
   candidateOverlays?: readonly { id: string; geometry: MazeGeometry }[];
   displayUnit?: UnitSystem;
