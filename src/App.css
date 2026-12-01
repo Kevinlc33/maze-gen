@@ -114,6 +114,21 @@ textarea:focus-visible {
   justify-content: flex-end;
 }
 
+.viewport-scale {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  justify-content: flex-end;
+  color: #171a21;
+  font-size: 13px;
+}
+
+.viewport-scale svg {
+  width: 180px;
+  height: 24px;
+}
+
 .viewport-empty {
   min-height: 420px;
   display: grid;

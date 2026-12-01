@@ -520,11 +520,11 @@ describe("Maze application shell", () => {
     ).toBe(60);
   });
 
-  it("keeps unimplemented persistence and sharing actions unavailable", () => {
+  it("keeps destructive and sharing actions unavailable until a design completes", () => {
     render(<App />);
 
     expect(screen.getByRole("button", { name: "Save Project" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Load Project" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Load Project" })).toBeEnabled();
     expect(
       screen.getByRole("button", { name: "Copy Share Link" }),
     ).toBeDisabled();

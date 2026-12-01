@@ -3,7 +3,7 @@ import type { MazeGeometry, StraightWall } from "../core/geometry/models";
 import { buildSvgScene } from "../core/geometry/svgScene";
 import type { CompletionRouteResult } from "../core/verification/verifiedCompletionRoute";
 import type { UnitSystem } from "../core/domain/types";
-import { metersToLength, unitLabel } from "../core/geometry/units";
+import { METERS_PER_UNIT, metersToLength, unitLabel } from "../core/geometry/units";
 
 interface MazeViewportProps {
   geometry: MazeGeometry;
@@ -16,6 +16,7 @@ interface MazeViewportProps {
   completionRoute?: CompletionRouteResult | null;
   candidateOverlays?: readonly { id: string; geometry: MazeGeometry }[];
   displayUnit?: UnitSystem;
+  constructionIncrementMeters?: number | null;
 }
 
 function displayNumber(value: number): string {
@@ -29,6 +30,7 @@ export function MazeViewport({
   completionRoute = null,
   candidateOverlays = [],
   displayUnit = "m",
+  constructionIncrementMeters = null,
 }: MazeViewportProps) {
   const scene = buildSvgScene(geometry);
   const patternId = useId();
@@ -52,8 +54,20 @@ export function MazeViewport({
   const y = (scene.depthMeters - depth) / 2 + pan.y;
   const markerSize = Math.min(scene.widthMeters, scene.depthMeters) / 80;
   const scaleLengthMeters = 10 ** Math.floor(Math.log10(width / 4));
-  const gridSpacing = 2 ** Math.round(Math.log2(Math.max(width, depth) / 40));
+  const gridSpacing =
+    constructionIncrementMeters !== null &&
+    Number.isFinite(constructionIncrementMeters) &&
+    constructionIncrementMeters > 0
+      ? constructionIncrementMeters
+      : METERS_PER_UNIT[displayUnit];
   const majorGridSpacing = gridSpacing * 5;
+  const viewWidthInScreenPixels = 800;
+  const minorPixels =
+    (gridSpacing / width) * viewWidthInScreenPixels * (zoom / 1);
+  const minorVisible = minorPixels >= 8;
+  const majorPixels =
+    (majorGridSpacing / width) * viewWidthInScreenPixels * (zoom / 1);
+  const majorVisible = majorPixels >= 8;
   const designatedScene = designatedWall
     ? buildSvgScene({ ...geometry, walls: [designatedWall] }).walls[0]
     : null;
@@ -289,7 +303,7 @@ export function MazeViewport({
                   data-testid="grid-minor"
                   d={`M ${gridSpacing} 0 H 0 V ${gridSpacing}`}
                   fill="none"
-                  stroke="#666666"
+                  stroke="#64748b"
                   strokeWidth="1"
                   vectorEffect="non-scaling-stroke"
                 />
@@ -305,7 +319,7 @@ export function MazeViewport({
                   data-testid="grid-major"
                   d={`M ${majorGridSpacing} 0 H 0 V ${majorGridSpacing}`}
                   fill="none"
-                  stroke="#3f4652"
+                  stroke="#334155"
                   strokeWidth="1.5"
                   vectorEffect="non-scaling-stroke"
                 />
@@ -318,7 +332,8 @@ export function MazeViewport({
               y="0"
               width={scene.widthMeters}
               height={scene.depthMeters}
-              fill={`url(#${patternId}-minor)`}
+              fill={minorVisible ? `url(#${patternId}-minor)` : "none"}
+              opacity={minorVisible ? 0.9 : 0}
             />
             <rect
               role="img"
@@ -327,7 +342,8 @@ export function MazeViewport({
               y="0"
               width={scene.widthMeters}
               height={scene.depthMeters}
-              fill={`url(#${patternId}-major)`}
+              fill={majorVisible ? `url(#${patternId}-major)` : "none"}
+              opacity={majorVisible ? 1 : 0}
             />
           </>
         )}
@@ -580,29 +596,26 @@ export function MazeViewport({
             ))}
           </g>
         )}
-        {scale && (
-          <g role="group" aria-label="Scale indicator">
+      </svg>
+      {scale && (
+        <div className="viewport-scale" role="group" aria-label="Scale indicator">
+          <svg viewBox="0 0 180 24" aria-hidden="true">
             <line
-              x1={x + width * 0.05}
-              y1={y + depth * 0.9}
-              x2={x + width * 0.05 + scaleLengthMeters}
-              y2={y + depth * 0.9}
+              x1="10"
+              y1="14"
+              x2={10 + Math.min(160, scaleLengthMeters / width * 160)}
+              y2="14"
               stroke="#171a21"
-              strokeWidth={1}
+              strokeWidth="2"
               vectorEffect="non-scaling-stroke"
             />
-            <text
-              x={x + width * 0.05}
-              y={y + depth * 0.87}
-              fontSize={12}
-              fill="#171a21"
-            >
-              {displayNumber(metersToLength(scaleLengthMeters, displayUnit))}{" "}
-              {unitLabel(displayUnit)}
-            </text>
-          </g>
-        )}
-      </svg>
+          </svg>
+          <span>
+            {displayNumber(metersToLength(scaleLengthMeters, displayUnit))}{" "}
+            {unitLabel(displayUnit)}
+          </span>
+        </div>
+      )}
       {dimensions && (
         <p aria-label="Dimension annotations">
           Dimensions:{" "}

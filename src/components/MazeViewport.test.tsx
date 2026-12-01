@@ -76,6 +76,39 @@ describe("read-only maze viewport", () => {
     expect(geometry).toEqual(before);
   });
 
+  it("uses rendered grid spacing and keeps major lines at five intervals", () => {
+    render(
+      <MazeViewport
+        geometry={geometry}
+        displayUnit="ft"
+        constructionIncrementMeters={0.5}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText("Grid"));
+    expect(screen.getByTestId("grid-minor-pattern")).toHaveAttribute(
+      "width",
+      "0.5",
+    );
+    expect(screen.getByTestId("grid-major-pattern")).toHaveAttribute(
+      "width",
+      "2.5",
+    );
+
+    render(
+      <MazeViewport
+        geometry={geometry}
+        displayUnit="ft"
+        constructionIncrementMeters={null}
+      />,
+    );
+    const grids = screen.getAllByLabelText("Grid");
+    fireEvent.click(grids[grids.length - 1]);
+    expect(screen.getAllByTestId("grid-minor-pattern").at(-1)).toHaveAttribute(
+      "width",
+      "0.3048",
+    );
+  });
+
   it("meets grid contrast and reports scale and dimensions in the selected unit", () => {
     const luminance = (hex: string) => {
       const channels = hex
@@ -333,7 +366,7 @@ describe("read-only maze viewport", () => {
     expect(reference).toEqual(before);
   });
 
-  it("keeps the physical scale indicator inside the viewport at maximum zoom", () => {
+  it("moves the physical scale annotation outside the maze drawing area", () => {
     render(
       <MazeViewport
         geometry={{ ...geometry, boundsWidthMeters: 1, boundsDepthMeters: 1 }}
@@ -344,18 +377,13 @@ describe("read-only maze viewport", () => {
       fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
     }
     const svg = screen.getByRole("img", { name: "Read-only maze viewport" });
-    const [x, , width] = svg.getAttribute("viewBox")!.split(" ").map(Number);
+    const scale = screen.getByLabelText("Scale indicator");
     const line = screen
       .getByLabelText("Scale indicator")
       .querySelector("line")!;
-    const length =
-      Number(line.getAttribute("x2")) - Number(line.getAttribute("x1"));
-    expect(Number(line.getAttribute("x2"))).toBeLessThanOrEqual(x + width);
-    expect(
-      Number(
-        screen.getByLabelText("Scale indicator").textContent?.replace(" m", ""),
-      ),
-    ).toBeCloseTo(length);
+    expect(svg.contains(scale)).toBe(false);
+    expect(line).toBeInTheDocument();
+    expect(screen.getByLabelText("Scale indicator")).toHaveTextContent("0.01 m");
     fireEvent.click(screen.getByRole("button", { name: "Fit" }));
     expect(svg).toHaveAttribute("viewBox", "0 0 1 1");
   });

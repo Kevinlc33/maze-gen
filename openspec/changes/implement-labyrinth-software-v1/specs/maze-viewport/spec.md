@@ -75,6 +75,20 @@ The viewport SHALL support grid visibility, scale indicators, and dimension anno
 - **WHEN** grid lines are displayed at supported viewport scales and zoom levels
 - **THEN** meaningful minor and major grid lines SHALL meet applicable WCAG 2.2 AA non-text contrast, remain at least one screen pixel wide, and use adaptive density to avoid excessive visual clutter
 
+#### Scenario: Grid spacing follows rendered configuration
+- **WHEN** grid visibility is enabled
+- **THEN** the minor spacing SHALL equal the rendered construction increment when an increment is enabled, otherwise one unit of the rendered display unit, and major lines SHALL occur every five minor intervals
+- **WHEN** pending configuration changes
+- **THEN** the current grid SHALL remain aligned to the successful rendered configuration until a new design is published
+
+#### Scenario: Grid density adapts to zoom
+- **WHEN** zoom changes the grid density
+- **THEN** the viewport SHALL adapt minor-line visibility without moving or rescaling the physical grid alignment
+
+#### Scenario: Scale and dimensions remain outside the maze
+- **WHEN** scale or dimension annotations are enabled
+- **THEN** they SHALL be rendered outside the maze drawing area and SHALL use the rendered display unit
+
 #### Scenario: Physical annotations use the selected display unit
 - **WHEN** a selected display unit changes
 - **THEN** dimensions, scale labels, and measured corridor-width ranges SHALL use that unit without changing geometry

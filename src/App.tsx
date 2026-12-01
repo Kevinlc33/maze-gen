@@ -1,4 +1,5 @@
 import "./App.css";
+import { useEffect, useRef, useState } from "react";
 import { GenerationProgress } from "./components/GenerationProgress";
 import {
   DifficultyScorePanel,
@@ -27,6 +28,15 @@ import {
   squareMetersToArea,
   unitLabel,
 } from "./core/geometry/units";
+import {
+  createShareText,
+  createShareUrl,
+  downloadTextFile,
+  parseProjectJson,
+  readSharePayloadFromUrl,
+  serializeProjectJson,
+} from "./core/persistence/projectSharing";
+import { exportPngFile, exportSvgFile } from "./core/persistence/svgExport";
 
 type ApplicationPipeline = ReturnType<typeof createBrowserPipeline>;
 
@@ -133,6 +143,8 @@ const DISPLAY_UNITS: readonly UnitSystem[] = [
 ];
 
 function App() {
+  const [pngResolution, setPngResolution] = useState(2);
+  const loadInputRef = useRef<HTMLInputElement>(null);
   const {
     jobStatus,
     renderedDesignId,
@@ -192,6 +204,185 @@ function App() {
         : [],
     ) ?? [];
 
+  useEffect(() => {
+    try {
+      const reconstructed = readSharePayloadFromUrl();
+      if (!reconstructed) return;
+      useConfigurationStore.setState({
+        pending: { ...reconstructed.snapshot.config },
+        rendered: { ...reconstructed.snapshot.config },
+        renderedSnapshot: reconstructed.snapshot,
+        chambers: reconstructed.snapshot.chambers.map((chamber) => ({
+          ...chamber,
+        })),
+        difficultyWeights: { ...reconstructed.snapshot.difficultyWeights },
+        wallPlacementPreference:
+          reconstructed.snapshot.wallPlacementPreference,
+        progressionInput: reconstructed.snapshot.progressionInput,
+      });
+      useApplicationStore
+        .getState()
+        .completeGeneration(reconstructed.candidate);
+      useApplicationStore
+        .getState()
+        .reportSuccess("Share payload reconstructed successfully.");
+    } catch (error) {
+      useApplicationStore
+        .getState()
+        .failGeneration(
+          error instanceof Error
+            ? error.message
+            : "Unable to reconstruct the share payload.",
+        );
+    }
+  }, []);
+
+  const exportRenderedSvg = async (): Promise<void> => {
+    const svg = document.querySelector<SVGSVGElement>(
+      'svg[aria-label="Read-only maze viewport"]',
+    );
+    if (!svg || !renderedCandidate) {
+      reportFailure("SVG export requires a completed design.");
+      return;
+    }
+    try {
+      await exportSvgFile(svg, `${renderedCandidate.metadata.id}.svg`);
+      useApplicationStore.getState().reportSuccess("SVG export completed.");
+    } catch (error) {
+      reportFailure(
+        error instanceof Error
+          ? error.message
+          : "Unable to export the SVG.",
+      );
+    }
+  };
+
+  const exportRenderedPng = async (): Promise<void> => {
+    const svg = document.querySelector<SVGSVGElement>(
+      'svg[aria-label="Read-only maze viewport"]',
+    );
+    if (!svg || !renderedCandidate) {
+      reportFailure("PNG export requires a completed design.");
+      return;
+    }
+    try {
+      await exportPngFile(
+        svg,
+        `${renderedCandidate.metadata.id}.png`,
+        pngResolution,
+      );
+      useApplicationStore.getState().reportSuccess("PNG export completed.");
+    } catch (error) {
+      reportFailure(
+        error instanceof Error
+          ? error.message
+          : "Unable to export the PNG.",
+      );
+    }
+  };
+
+  const saveProject = (): void => {
+    if (!renderedCandidate || !renderedSnapshot) {
+      reportFailure("Save Project requires a completed design.");
+      return;
+    }
+    try {
+      downloadTextFile(
+        serializeProjectJson(renderedCandidate, renderedSnapshot),
+        `${renderedCandidate.metadata.id}.maze.json`,
+        "application/json",
+      );
+      useApplicationStore
+        .getState()
+        .reportSuccess("Project saved successfully.");
+    } catch (error) {
+      reportFailure(
+        error instanceof Error
+          ? error.message
+          : "Unable to save the project.",
+      );
+    }
+  };
+
+  const loadProject = async (file: File): Promise<void> => {
+    try {
+      const decoded = parseProjectJson(await file.text());
+      useConfigurationStore.setState({
+        pending: { ...decoded.snapshot.config },
+        rendered: { ...decoded.snapshot.config },
+        renderedSnapshot: decoded.snapshot,
+        chambers: decoded.snapshot.chambers.map((chamber) => ({
+          ...chamber,
+        })),
+        difficultyWeights: { ...decoded.snapshot.difficultyWeights },
+        wallPlacementPreference: decoded.snapshot.wallPlacementPreference,
+        progressionInput: decoded.snapshot.progressionInput,
+      });
+      useApplicationStore
+        .getState()
+        .completeGeneration(decoded.candidate);
+      useApplicationStore
+        .getState()
+        .reportSuccess("Project loaded successfully.");
+    } catch (error) {
+      reportFailure(
+        error instanceof Error
+          ? `Project load failed: ${error.message}`
+          : "Project load failed.",
+      );
+    }
+  };
+
+  const copyShareLink = async (): Promise<void> => {
+    if (!renderedCandidate || !renderedSnapshot) {
+      reportFailure("Copy Share Link requires a completed design.");
+      return;
+    }
+    try {
+      const url = createShareUrl(
+        renderedCandidate,
+        renderedSnapshot,
+        window.location.href,
+      );
+      await navigator.clipboard.writeText(url);
+      useApplicationStore
+        .getState()
+        .reportSuccess("Share link copied.");
+    } catch (error) {
+      reportFailure(
+        error instanceof Error
+          ? `Unable to copy share link: ${error.message}`
+          : "Unable to copy share link.",
+      );
+    }
+  };
+
+  const copyShareText = async (): Promise<void> => {
+    if (!renderedCandidate || !renderedSnapshot) {
+      reportFailure("Copy Share Text requires a completed design.");
+      return;
+    }
+    try {
+      const url = createShareUrl(
+        renderedCandidate,
+        renderedSnapshot,
+        window.location.href,
+      );
+      await navigator.clipboard.writeText(
+        createShareText(renderedCandidate, renderedSnapshot, url),
+      );
+      useApplicationStore
+        .getState()
+        .reportSuccess("Share text copied.");
+    } catch (error) {
+      reportFailure(
+        error instanceof Error
+          ? `Unable to copy share text: ${error.message}`
+          : "Unable to copy share text.",
+      );
+    }
+  };
+
   return (
     <main className="app-shell">
       <header className="app-header">
@@ -220,35 +411,68 @@ function App() {
           <button
             type="button"
             disabled={!hasRenderedDesign}
-            onClick={() =>
-              reportFailure(
-                "PNG export unavailable until rendering is implemented",
-              )
-            }
+            onClick={() => void exportRenderedPng()}
           >
             Export PNG
+          </button>
+          <label>
+            PNG resolution
+            <select
+              aria-label="PNG resolution"
+              value={pngResolution}
+              onChange={(event) =>
+                setPngResolution(Number(event.currentTarget.value))
+              }
+            >
+              <option value="1">1x</option>
+              <option value="2">2x</option>
+              <option value="4">4x</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            disabled={!hasRenderedDesign}
+            onClick={() => void exportRenderedSvg()}
+          >
+            Export SVG
           </button>
           <button
             type="button"
             disabled={!hasRenderedDesign}
-            onClick={() =>
-              reportFailure(
-                "SVG export unavailable until rendering is implemented",
-              )
-            }
+            onClick={saveProject}
           >
-            Export SVG
-          </button>
-          <button type="button" disabled title="Not yet available">
             Save Project
           </button>
-          <button type="button" disabled title="Not yet available">
+          <button
+            type="button"
+            onClick={() => loadInputRef.current?.click()}
+          >
             Load Project
           </button>
-          <button type="button" disabled title="Not yet available">
+          <input
+            ref={loadInputRef}
+            type="file"
+            accept=".json,application/json"
+            aria-label="Load project file"
+            hidden
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void loadProject(file);
+            }}
+          />
+          <button
+            type="button"
+            disabled={!hasRenderedDesign}
+            onClick={() => void copyShareLink()}
+          >
             Copy Share Link
           </button>
-          <button type="button" disabled title="Not yet available">
+          <button
+            type="button"
+            disabled={!hasRenderedDesign}
+            onClick={() => void copyShareText()}
+          >
             Copy Share Text
           </button>
         </div>
@@ -870,17 +1094,17 @@ function App() {
                   {displayNumber(
                     metersToLength(
                       renderedCandidate.geometry.boundsWidthMeters,
-                      pending.units,
+                      renderedSnapshot?.config.units ?? pending.units,
                     ),
                   )}{" "}
-                  {unitLabel(pending.units)} ×{" "}
+                  {unitLabel(renderedSnapshot?.config.units ?? pending.units)} ×{" "}
                   {displayNumber(
                     metersToLength(
                       renderedCandidate.geometry.boundsDepthMeters,
-                      pending.units,
+                      renderedSnapshot?.config.units ?? pending.units,
                     ),
                   )}{" "}
-                  {unitLabel(pending.units)}
+                  {unitLabel(renderedSnapshot?.config.units ?? pending.units)}
                 </dd>
                 <dt>Actual corridor width</dt>
                 <dd>
@@ -890,13 +1114,13 @@ function App() {
                         metersToLength(
                           renderedCandidate.geometry.gridAllocation
                             .corridorWidthRangeMeters[0],
-                          pending.units,
+                          renderedSnapshot?.config.units ?? pending.units,
                         ),
                       )}–${displayNumber(
                         metersToLength(
                           renderedCandidate.geometry.gridAllocation
                             .corridorWidthRangeMeters[1],
-                          pending.units,
+                          renderedSnapshot?.config.units ?? pending.units,
                         ),
                       )}`
                     : renderedCandidate.geometry.gridAllocation
@@ -905,11 +1129,11 @@ function App() {
                           metersToLength(
                             renderedCandidate.geometry.gridAllocation
                               .corridorWidthMeters,
-                            pending.units,
+                            renderedSnapshot?.config.units ?? pending.units,
                           ),
                         )
                       : "Unavailable"}{" "}
-                  {unitLabel(pending.units)}
+                  {unitLabel(renderedSnapshot?.config.units ?? pending.units)}
                 </dd>
                 <dt>Achieved topology-node count</dt>
                 <dd>{renderedCandidate.topology.nodes.length}</dd>
@@ -971,7 +1195,10 @@ function App() {
               <MazeViewport
                 key={renderedCandidate.metadata.id}
                 geometry={renderedCandidate.geometry}
-                displayUnit={pending.units}
+                displayUnit={renderedSnapshot?.config.units ?? pending.units}
+                constructionIncrementMeters={
+                  renderedSnapshot?.config.constructionIncrementMeters ?? null
+                }
                 objectives={renderedCandidate.objectiveLocations}
                 designatedWall={renderedCandidate.togglePair?.wall}
                 completionRoute={renderedCandidate.completionRoute}

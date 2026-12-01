@@ -8,7 +8,7 @@
 - [x] 1.4 Define central configuration, units, geometry, topology, chamber, objective, door, candidate, and verification types; verify unit tests cover default values and conversions.
 - [x] 1.5 Document supported browsers, static deployment assumptions, and project setup in README; verify the documented setup commands complete.
 - [x] 1.6 Implement Generate, Regenerate, Cancel, export, save/load, and copy-share control states; verify component tests cover enabled, disabled, success, and failure states.
-- [ ] 1.7 Disable or clearly label unimplemented Save, Load, and Share operations; verify no placeholder path reports success and implemented operations report success only after completion.
+- [x] 1.7 Disable or clearly label unimplemented Save, Load, and Share operations; verify no placeholder path reports success and implemented operations report success only after completion.
 
 ## 2. Geometry and Configuration
 
@@ -65,18 +65,18 @@
 
 - [x] 7.1 Implement authoritative geometry-to-SVG scene construction for straight walls and circular arcs; verify reference scene snapshots and physical proportions pass.
 - [x] 7.2 Implement zoom, pan, fit-to-view, grid, scale, and dimension controls; verify component tests prevent geometry mutation.
-- [ ] 7.3 Implement entrance, exit, chamber, objective, secret-door, restricted-door, designated-wall, completion-route, and candidate overlays; verify toggles affect presentation only.
-- [ ] 7.4 Add verified-status and resource/error presentation in the viewport shell; verify accessibility and error-state component tests pass.
-- [ ] 7.5 Audit applicable controls for WCAG 2.2 AA keyboard, focus, and status semantics; verify automated accessibility checks and manual keyboard smoke tests pass.
+- [x] 7.3 Implement entrance, exit, chamber, objective, secret-door, restricted-door, designated-wall, completion-route, and candidate overlays; verify toggles affect presentation only.
+- [x] 7.4 Add verified-status and resource/error presentation in the viewport shell; verify accessibility and error-state component tests pass.
+- [x] 7.5 Audit applicable controls for WCAG 2.2 AA keyboard, focus, and status semantics; verify automated accessibility checks and manual keyboard smoke tests pass.
 
 ## 8. Persistence, Export, and Sharing
 
-- [ ] 8.1 Implement versioned project JSON with progression-schema validation, stable anchor/dependency round-trips, legacy-version compatibility, migration rejection, and geometry revalidation; verify supported, legacy, malformed, and unsupported-progression-version tests pass.
-- [ ] 8.2 Implement configurable-resolution PNG export and SVG export from the shared scene model; verify physical proportions and optional overlays in integration tests.
-- [ ] 8.3 Implement compact versioned URL-fragment payload encoding including progression schema, stable anchor identities, and selected-candidate metadata; verify share round-trip tests preserve configuration and candidate identity.
-- [ ] 8.4 Implement payload length limits, schema validation, numerical bounds, generator compatibility checks, and reconstruction progress; verify malformed, oversized, and unsupported payload tests pass.
-- [ ] 8.5 Implement Copy Share Link and Copy Share Text feedback; verify both controls include accurate, completed-design-only information.
-- [ ] 8.6 Preserve project and viewport state across export, save/load, share, and reconstruction operations; verify integration tests prove each operation is non-destructive.
+- [x] 8.1 Implement versioned project JSON with progression-schema validation, stable anchor/dependency round-trips, legacy-version compatibility, migration rejection, and geometry revalidation; verify supported, legacy, malformed, and unsupported-progression-version tests pass.
+- [x] 8.2 Implement configurable-resolution PNG export and SVG export from the shared scene model; verify physical proportions and optional overlays in integration tests.
+- [x] 8.3 Implement compact versioned URL-fragment payload encoding including progression schema, stable anchor identities, and selected-candidate metadata; verify share round-trip tests preserve configuration and candidate identity.
+- [x] 8.4 Implement payload length limits, schema validation, numerical bounds, generator compatibility checks, and reconstruction progress; verify malformed, oversized, and unsupported payload tests pass.
+- [x] 8.5 Implement Copy Share Link and Copy Share Text feedback; verify both controls include accurate, completed-design-only information.
+- [x] 8.6 Preserve project and viewport state across export, save/load, share, and reconstruction operations; verify integration tests prove each operation is non-destructive.
 
 ## 9. Circular and Mixed Geometry
 
@@ -118,10 +118,13 @@
 - [x] 11.9.3 F-34 — Expose wall thickness, minimum passage width, optional uniform corridor width, construction increment, and individual chamber enablement/area in the sidebar without mutating rendered state before successful publication. Display actual generated dimensions, corridor width, and achieved topology-node count. Preserve validation and physical constraints; version affected algorithms and add production regressions for explicit 2 m uniform corridors and disabled chambers.
 - [x] 11.9.4 F-35 — Remove product-level dimension caps; support positive finite physically feasible dimensions and mm/cm/m/km/in/ft/yd/mi display units with canonical metric geometry. Convert lengths, areas, increments and annotations consistently; exclude display units from physical identity; preserve explicit workload limits and distinguish resource exhaustion from infeasibility. Test 160×160 m, kilometer-scale and equivalent metric/imperial production cases.
 - [x] 11.9.5 F-36 — Replace fixed chamber roles with zero-to-three independently configurable stable chamber IDs and exact usable areas. Decouple chamber geometry from progression assignments and preserve local reservation, compact proportions, authoritative solids and physical verification. Never drop or shrink a requested chamber.
-- [x] 11.9.6 F-37 — Preserve exact configured width in uniform mode. In nonuniform mode, construct genuine deterministic physical width variation respecting minimum clearance and increments; preserve continuous walls, junctions, chambers, and independently reconstructed navigation, and report measured minimum/maximum widths.
+- [x] 11.9.6 F-37 — Preserve exact configured width in uniform mode. In nonuniform mode, V1 accepts deterministic directional corridor-width variation respecting minimum clearance and increments; preserve continuous walls, junctions, chambers, and independently reconstructed navigation, and report measured minimum/maximum widths. Independent per-corridor variation is deferred beyond V1.
 - [x] 11.9.7 F-30 — Replace the arbitrary 75% per-axis sizing threshold with deterministic allocation prioritizing feasible utilization while meeting the minimum topology target and all hard constraints. Regress the 80×80 m, 1 m uniform corridor/wall, 400-node case against the feasible 79×79 m / 1521-node allocation. Report search/resource limits explicitly.
-- [x] 11.9.8 F-38 — Meet applicable WCAG 2.2 AA non-text contrast for meaningful grid lines; maintain screen-space widths across scales and zoom, distinguish major/minor lines, adapt grid density, and add contrast plus browser-level visual regressions.
-- [ ] 11.10 Provide reproducible representative production designs for 40 m × 40 m / 100 nodes, 40 m × 40 m / 300 nodes, 120 m × 80 m / 100 nodes, and 160 m × 80 m / 400 nodes. Make the resolved seed copyable and expose actual dimensions, corridor width, and achieved topology-node count for inspection. Stop for final live orthogonal geometry acceptance; do not resume unrelated Section 7 work or Sections 8–9 before acceptance.
+- [x] 11.9.8 F-38 — Improve grid contrast and screen-space visibility, maintain at least one screen pixel for meaningful lines, distinguish major/minor lines, adapt grid density, and add contrast plus browser-level visual regressions.
+  - F-39 — Grid spacing equals the rendered construction increment when enabled, otherwise one rendered display unit; major lines occur every five intervals; density adapts to zoom while preserving physical alignment and using rendered configuration rather than pending inputs.
+  - F-40 — Scale annotations render outside the maze drawing area and dimensions use the rendered display unit.
+- [x] 11.10 Provide reproducible representative production designs for 40 m × 40 m / 100 nodes, 40 m × 40 m / 300 nodes, 120 m × 80 m / 100 nodes, and 160 m × 80 m / 400 nodes. Make the resolved seed copyable and expose actual dimensions, corridor width, and achieved topology-node count for inspection. Stop for final live orthogonal geometry acceptance; do not resume unrelated Section 7 work or Sections 8–9 before acceptance.
+  - Product owner accepted 11.10 with documented nonblocking limitations. No additional orthogonal allocation optimization or Section 9 work is authorized.
 
 ## Dependency Graph and Review Gates
 

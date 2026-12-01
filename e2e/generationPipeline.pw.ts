@@ -117,8 +117,8 @@ test('grid contrast, distinction, density, and screen-space strokes survive zoom
         ?.getAttribute('stroke'),
     }))
   expect(colors.background).toBe('rgb(255, 255, 255)')
-  expect(colors.minor).toBe('#666666')
-  expect(colors.major).toBe('#3f4652')
+  expect(colors.minor).toBe('#64748b')
+  expect(colors.major).toBe('#334155')
   await expect(minor).toHaveAttribute('stroke-width', '1')
   await expect(major).toHaveAttribute('stroke-width', '1.5')
   await expect(minor).toHaveAttribute('vector-effect', 'non-scaling-stroke')
@@ -132,7 +132,7 @@ test('grid contrast, distinction, density, and screen-space strokes survive zoom
     await page.getByRole('button', { name: 'Zoom in' }).click()
   }
   const zoomedSpacing = Number(await minorPattern.getAttribute('width'))
-  expect(zoomedSpacing).toBeLessThan(initialSpacing)
+  expect(zoomedSpacing).toBe(initialSpacing)
   await expect(minor).toHaveAttribute('stroke-width', '1')
   await expect(major).toHaveAttribute('stroke-width', '1.5')
 })

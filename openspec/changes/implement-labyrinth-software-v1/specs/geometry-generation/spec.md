@@ -66,6 +66,12 @@ The generator SHALL construct continuous ordinary corridors and physically bound
 - **WHEN** nonuniform corridors have more than one physical clear width
 - **THEN** generated geometry and authoritative navigation SHALL preserve that variation and report measured minimum and maximum clear widths
 
+#### Scenario: V1 corridor variation
+- **WHEN** nonuniform corridor width variation is enabled for V1
+- **THEN** deterministic directional corridor-width variation SHALL be accepted
+- **WHEN** independent per-corridor variation is considered
+- **THEN** it SHALL remain deferred beyond V1 rather than changing the V1 acceptance contract
+
 #### Scenario: Chamber areas are constrained
 - **WHEN** a chamber is generated
 - **THEN** its physically bounded usable interior SHALL exclude wall footprints, satisfy the requested area and permitted range, and have exactly its intended connections
