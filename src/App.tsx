@@ -11,14 +11,19 @@ import { useConfigurationStore } from "./core/config/configurationStore";
 import { resolveGenerationSeed } from "./core/config/seed";
 import { validateChambers, validateMazeConfig } from "./core/config/validation";
 import {
+  MAX_RENDERED_DEPENDENCY_TARGET_OPTIONS,
+  MAX_RENDERED_OBJECTIVE_DEPENDENCY_OPTIONS,
   parseProgressionConfigurationJson,
+  PROGRESSION_RESOURCE_BUDGETS,
   validateProgressionConfiguration,
 } from "./core/config/progressionConfiguration";
 import { useApplicationStore } from "./core/state/applicationStore";
 import type {
+  DoorType,
   PerimeterPositionPreference,
   PerimeterWallPreference,
   ProgressionConfigurationInput,
+  ProgressionConfigurationV1,
   UnitSystem,
 } from "./core/domain/types";
 import {
@@ -34,6 +39,7 @@ import {
   downloadTextFile,
   parseProjectJson,
   readSharePayloadFromUrl,
+  revalidateProjectCandidate,
   serializeProjectJson,
 } from "./core/persistence/projectSharing";
 import { exportPngFile, exportSvgFile } from "./core/persistence/svgExport";
@@ -142,8 +148,207 @@ function progressionEditorValue(input: ProgressionConfigurationInput): string {
   return JSON.stringify(input.configuration, null, 2);
 }
 
+const PORTAL_TYPES: readonly DoorType[] = [
+  "ordinary",
+  "secret",
+  "permanently-inaccessible",
+  "subgoal-dependent",
+];
+
+function emptyProgression(): ProgressionConfigurationV1 {
+  return {
+    schemaVersion: 1,
+    mode: "unordered",
+    anchors: [],
+    objectives: [],
+    portals: [],
+    exitDependencies: [],
+  };
+}
+
+function configuredProgression(
+  input: ProgressionConfigurationInput,
+): ProgressionConfigurationV1 {
+  return input.status === "configured"
+    ? input.configuration
+    : emptyProgression();
+}
+
 function displayNumber(value: number): string {
   return String(Number(value.toPrecision(7)));
+}
+
+function nextUnusedId(prefix: string, usedIds: Set<string>): string {
+  let suffix = 1;
+  while (usedIds.has(`${prefix}-${suffix}`)) suffix += 1;
+  const id = `${prefix}-${suffix}`;
+  usedIds.add(id);
+  return id;
+}
+
+function nextUnusedAnchorId(id: string, usedIds: Set<string>): string {
+  const prefix = `anchor-${id}`;
+  let candidate = prefix;
+  let suffix = 1;
+  while (usedIds.has(candidate)) {
+    suffix += 1;
+    candidate = `${prefix}-${suffix}`;
+  }
+  usedIds.add(candidate);
+  return candidate;
+}
+
+function progressionDependencyCount(
+  configuration: ProgressionConfigurationV1,
+): number {
+  return (
+    configuration.exitDependencies.length +
+    configuration.objectives.reduce(
+      (count, objective) => count + objective.dependencies.length,
+      0,
+    ) +
+    configuration.portals.reduce(
+      (count, portal) => count + portal.dependencies.length,
+      0,
+    )
+  );
+}
+
+function resizeProgressionObjectives(
+  current: ProgressionConfigurationV1,
+  requiredCount: number,
+  optionalCount: number,
+): ProgressionConfigurationV1 {
+  const objectiveIds = new Set(current.objectives.map(({ id }) => id));
+  const anchorIds = new Set(current.anchors.map(({ id }) => id));
+  const resizeGroup = (required: boolean, count: number) => {
+    const retained = current.objectives
+      .filter((objective) => objective.required === required)
+      .slice(0, count);
+    while (retained.length < count) {
+      const id = nextUnusedId(
+        required ? "objective-required" : "objective-optional",
+        objectiveIds,
+      );
+      retained.push({
+        id,
+        anchorId: nextUnusedAnchorId(id, anchorIds),
+        required,
+        dependencies: [],
+      });
+    }
+    return retained;
+  };
+  const objectives = [
+    ...resizeGroup(true, requiredCount),
+    ...resizeGroup(false, optionalCount),
+  ];
+  const retainedObjectiveIds = new Set(objectives.map(({ id }) => id));
+  const existingEntityAnchorIds = new Set([
+    ...current.objectives.map(({ anchorId }) => anchorId),
+    ...current.portals.map(({ anchorId }) => anchorId),
+  ]);
+  const preservedObjectiveAnchors = current.anchors.filter(
+    (anchor) =>
+      anchor.kind === "objective-location" &&
+      !existingEntityAnchorIds.has(anchor.id),
+  );
+  const anchors = [
+    ...preservedObjectiveAnchors,
+    ...objectives.map((objective) => ({
+      id: objective.anchorId,
+      kind: "objective-location" as const,
+    })),
+    ...current.portals.map((portal) => ({
+      id: portal.anchorId,
+      kind: "portal-location" as const,
+    })),
+  ];
+  const orderedRequiredObjectiveIds = [
+    ...(current.orderedRequiredObjectiveIds ?? []),
+  ].filter((id) =>
+    objectives.some((objective) => objective.required && objective.id === id),
+  );
+  for (const objective of objectives) {
+    if (
+      objective.required &&
+      !orderedRequiredObjectiveIds.includes(objective.id)
+    ) {
+      orderedRequiredObjectiveIds.push(objective.id);
+    }
+  }
+  return {
+    ...current,
+    anchors,
+    objectives: objectives.map((objective) => ({
+      ...objective,
+      dependencies: objective.dependencies.filter((id) =>
+        retainedObjectiveIds.has(id),
+      ),
+    })),
+    portals: current.portals.map((portal) => ({
+      ...portal,
+      dependencies: portal.dependencies.filter((id) =>
+        retainedObjectiveIds.has(id),
+      ),
+    })),
+    exitDependencies: current.exitDependencies.filter((id) =>
+      retainedObjectiveIds.has(id),
+    ),
+    ...(current.mode === "ordered" ? { orderedRequiredObjectiveIds } : {}),
+  };
+}
+
+function resizeProgressionPortals(
+  current: ProgressionConfigurationV1,
+  counts: Record<DoorType, number>,
+): ProgressionConfigurationV1 {
+  const portalIds = new Set(current.portals.map(({ id }) => id));
+  const anchorIds = new Set(current.anchors.map(({ id }) => id));
+  const portals = PORTAL_TYPES.flatMap((type) => {
+    const retained = current.portals
+      .filter((portal) => portal.type === type)
+      .slice(0, counts[type]);
+    while (retained.length < counts[type]) {
+      const id = nextUnusedId(`portal-${type}`, portalIds);
+      retained.push({
+        id,
+        anchorId: nextUnusedAnchorId(id, anchorIds),
+        type,
+        dependencies: [],
+      });
+    }
+    return retained;
+  });
+  const existingEntityAnchorIds = new Set([
+    ...current.objectives.map(({ anchorId }) => anchorId),
+    ...current.portals.map(({ anchorId }) => anchorId),
+  ]);
+  const preservedObjectiveAnchors = current.anchors.filter(
+    (anchor) =>
+      anchor.kind === "objective-location" &&
+      !existingEntityAnchorIds.has(anchor.id),
+  );
+  const anchors = [
+    ...preservedObjectiveAnchors,
+    ...current.objectives.map((objective) => ({
+      id: objective.anchorId,
+      kind: "objective-location" as const,
+    })),
+    ...portals.map((portal) => ({
+      id: portal.anchorId,
+      kind: "portal-location" as const,
+    })),
+  ];
+  const objectiveIds = new Set(current.objectives.map(({ id }) => id));
+  return {
+    ...current,
+    anchors,
+    portals: portals.map((portal) => ({
+      ...portal,
+      dependencies: portal.dependencies.filter((id) => objectiveIds.has(id)),
+    })),
+  };
 }
 
 const DISPLAY_UNITS: readonly UnitSystem[] = [
@@ -159,6 +364,11 @@ const DISPLAY_UNITS: readonly UnitSystem[] = [
 
 function App() {
   const [pngResolution, setPngResolution] = useState(50);
+  const [progressionControlError, setProgressionControlError] = useState<
+    string | null
+  >(null);
+  const [dependencyTarget, setDependencyTarget] = useState("");
+  const [dependencyTargetFilter, setDependencyTargetFilter] = useState("");
   const [exportPresentation, setExportPresentation] =
     useState<ExportSceneOptions>({});
   const loadInputRef = useRef<HTMLInputElement>(null);
@@ -204,6 +414,57 @@ function App() {
       : progressionInput.status === "configured"
         ? validateProgressionConfiguration(progressionInput.configuration)
         : [];
+  if (progressionControlError) {
+    progressionIssues.push({
+      field: "progression.resource-limit",
+      message: progressionControlError,
+    });
+  }
+  const typedProgression = configuredProgression(progressionInput);
+  const requiredObjectiveCount = typedProgression.objectives.filter(
+    (objective) => objective.required,
+  ).length;
+  const optionalObjectiveCount = typedProgression.objectives.filter(
+    (objective) => !objective.required,
+  ).length;
+  const portalCountByType = Object.fromEntries(
+    PORTAL_TYPES.map((type) => [
+      type,
+      typedProgression.portals.filter((portal) => portal.type === type).length,
+    ]),
+  ) as Record<DoorType, number>;
+  const dependencyTargets = [
+    ...typedProgression.objectives.map((objective) => ({
+      key: `objective:${objective.id}`,
+      label: `Objective: ${objective.id}`,
+    })),
+    ...typedProgression.portals.map((portal) => ({
+      key: `portal:${portal.id}`,
+      label: `Portal: ${portal.id}`,
+    })),
+  ];
+  const selectedDependencyTarget =
+    dependencyTargets.find(({ key }) => key === dependencyTarget) ??
+    dependencyTargets[0];
+  const matchedDependencyTargets = dependencyTargets.filter(({ label }) =>
+    label.toLowerCase().includes(dependencyTargetFilter.toLowerCase()),
+  );
+  const visibleDependencyTargets = matchedDependencyTargets.slice(
+    0,
+    MAX_RENDERED_DEPENDENCY_TARGET_OPTIONS,
+  );
+  if (
+    selectedDependencyTarget &&
+    !visibleDependencyTargets.some(
+      ({ key }) => key === selectedDependencyTarget.key,
+    )
+  ) {
+    visibleDependencyTargets.splice(
+      MAX_RENDERED_DEPENDENCY_TARGET_OPTIONS - 1,
+      1,
+      selectedDependencyTarget,
+    );
+  }
   const configurationIssues = [
     ...validateMazeConfig(pending),
     ...validateChambers(chambers),
@@ -353,6 +614,10 @@ function App() {
       if (!decoded.candidate) {
         throw new Error("The project file does not contain geometry.");
       }
+      const validatedCandidate = await revalidateProjectCandidate(
+        decoded.candidate,
+        decoded.snapshot,
+      );
       useConfigurationStore.setState({
         pending: { ...decoded.snapshot.config },
         rendered: { ...decoded.snapshot.config },
@@ -364,7 +629,7 @@ function App() {
         wallPlacementPreference: decoded.snapshot.wallPlacementPreference,
         progressionInput: decoded.snapshot.progressionInput,
       });
-      useApplicationStore.getState().completeGeneration(decoded.candidate);
+      useApplicationStore.getState().completeGeneration(validatedCandidate);
       useApplicationStore
         .getState()
         .reportSuccess("Project loaded successfully.");
@@ -421,6 +686,153 @@ function App() {
           : "Unable to copy share text.",
       );
     }
+  };
+
+  const updateTypedProgression = (
+    update: (
+      configuration: ProgressionConfigurationV1,
+    ) => ProgressionConfigurationV1,
+  ): void => {
+    setProgressionControlError(null);
+    setProgressionInput({
+      status: "configured",
+      configuration: update(configuredProgression(progressionInput)),
+    });
+  };
+
+  const setObjectiveCounts = (
+    nextRequiredCount: number,
+    nextOptionalCount: number,
+  ): void => {
+    if (
+      !Number.isSafeInteger(nextRequiredCount) ||
+      nextRequiredCount < 0 ||
+      !Number.isSafeInteger(nextOptionalCount) ||
+      nextOptionalCount < 0
+    ) {
+      setProgressionControlError(
+        "Objective counts must be non-negative safe integers.",
+      );
+      return;
+    }
+    if (
+      nextRequiredCount + nextOptionalCount >
+      PROGRESSION_RESOURCE_BUDGETS.objectives
+    ) {
+      setProgressionControlError(
+        `Progression resource limit exceeded: at most ${PROGRESSION_RESOURCE_BUDGETS.objectives} total objectives are supported.`,
+      );
+      return;
+    }
+    updateTypedProgression((current) =>
+      resizeProgressionObjectives(
+        current,
+        nextRequiredCount,
+        nextOptionalCount,
+      ),
+    );
+  };
+
+  const setPortalCounts = (nextCounts: Record<DoorType, number>): void => {
+    if (
+      PORTAL_TYPES.some(
+        (type) =>
+          !Number.isSafeInteger(nextCounts[type]) || nextCounts[type] < 0,
+      )
+    ) {
+      setProgressionControlError(
+        "Portal counts must be non-negative safe integers.",
+      );
+      return;
+    }
+    const total = PORTAL_TYPES.reduce(
+      (count, type) => count + nextCounts[type],
+      0,
+    );
+    if (total > PROGRESSION_RESOURCE_BUDGETS.portals) {
+      setProgressionControlError(
+        `Progression resource limit exceeded: at most ${PROGRESSION_RESOURCE_BUDGETS.portals} total portals are supported.`,
+      );
+      return;
+    }
+    updateTypedProgression((current) =>
+      resizeProgressionPortals(current, nextCounts),
+    );
+  };
+
+  const setObjectiveDependency = (
+    target: (typeof dependencyTargets)[number] | undefined,
+    objectiveId: string,
+    checked: boolean,
+  ): void => {
+    if (!target) return;
+    const current = configuredProgression(progressionInput);
+    const entity = target.key.startsWith("objective:")
+      ? current.objectives.find(({ id }) => target.key === `objective:${id}`)
+      : current.portals.find(({ id }) => target.key === `portal:${id}`);
+    if (!entity) return;
+    if (
+      checked &&
+      !entity.dependencies.includes(objectiveId) &&
+      progressionDependencyCount(current) >=
+        PROGRESSION_RESOURCE_BUDGETS.dependencies
+    ) {
+      setProgressionControlError(
+        `Progression resource limit exceeded: at most ${PROGRESSION_RESOURCE_BUDGETS.dependencies} explicit dependency relationships are supported.`,
+      );
+      return;
+    }
+    updateTypedProgression((configuration) => {
+      if (target.key.startsWith("objective:")) {
+        return {
+          ...configuration,
+          objectives: configuration.objectives.map((objective) =>
+            target.key !== `objective:${objective.id}`
+              ? objective
+              : {
+                  ...objective,
+                  dependencies: checked
+                    ? [...objective.dependencies, objectiveId]
+                    : objective.dependencies.filter((id) => id !== objectiveId),
+                },
+          ),
+        };
+      }
+      return {
+        ...configuration,
+        portals: configuration.portals.map((portal) =>
+          target.key !== `portal:${portal.id}`
+            ? portal
+            : {
+                ...portal,
+                dependencies: checked
+                  ? [...portal.dependencies, objectiveId]
+                  : portal.dependencies.filter((id) => id !== objectiveId),
+              },
+        ),
+      };
+    });
+  };
+
+  const setExitDependency = (objectiveId: string, checked: boolean): void => {
+    const current = configuredProgression(progressionInput);
+    if (
+      checked &&
+      !current.exitDependencies.includes(objectiveId) &&
+      progressionDependencyCount(current) >=
+        PROGRESSION_RESOURCE_BUDGETS.dependencies
+    ) {
+      setProgressionControlError(
+        `Progression resource limit exceeded: at most ${PROGRESSION_RESOURCE_BUDGETS.dependencies} explicit dependency relationships are supported.`,
+      );
+      return;
+    }
+    updateTypedProgression((configuration) => ({
+      ...configuration,
+      exitDependencies: checked
+        ? [...configuration.exitDependencies, objectiveId]
+        : configuration.exitDependencies.filter((id) => id !== objectiveId),
+    }));
   };
 
   return (
@@ -863,19 +1275,13 @@ function App() {
           {progressionInput.status === "absent" ? (
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                setProgressionControlError(null);
                 setProgressionInput({
                   status: "configured",
-                  configuration: {
-                    schemaVersion: 1,
-                    mode: "unordered",
-                    anchors: [],
-                    objectives: [],
-                    portals: [],
-                    exitDependencies: [],
-                  },
-                })
-              }
+                  configuration: emptyProgression(),
+                });
+              }}
             >
               Configure progression
             </button>
@@ -885,23 +1291,293 @@ function App() {
                 Logical anchors are resolved to physical locations for each
                 candidate.
               </p>
+              <p>
+                Progression resource budgets:{" "}
+                {PROGRESSION_RESOURCE_BUDGETS.objectives} total objectives,{" "}
+                {PROGRESSION_RESOURCE_BUDGETS.portals} total portals, and{" "}
+                {PROGRESSION_RESOURCE_BUDGETS.dependencies} explicit dependency
+                relationships.
+              </p>
               <label>
-                Progression configuration (JSON)
-                <textarea
-                  aria-label="Progression configuration JSON"
-                  aria-invalid={progressionIssues.length > 0}
-                  value={progressionValue}
+                Required objectives
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  aria-label="Required objective count"
+                  aria-invalid={Boolean(progressionControlError)}
+                  value={requiredObjectiveCount}
                   onChange={(event) =>
-                    setProgressionInput(
-                      parseProgressionConfigurationJson(
-                        event.currentTarget.value,
-                      ),
+                    setObjectiveCounts(
+                      event.currentTarget.valueAsNumber,
+                      optionalObjectiveCount,
                     )
                   }
-                  rows={12}
-                  spellCheck={false}
                 />
               </label>
+              <label>
+                Optional objectives
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  aria-label="Optional objective count"
+                  aria-invalid={Boolean(progressionControlError)}
+                  value={optionalObjectiveCount}
+                  onChange={(event) =>
+                    setObjectiveCounts(
+                      requiredObjectiveCount,
+                      event.currentTarget.valueAsNumber,
+                    )
+                  }
+                />
+              </label>
+              <label>
+                Progression mode
+                <select
+                  aria-label="Progression mode"
+                  value={typedProgression.mode}
+                  onChange={(event) =>
+                    updateTypedProgression((current) =>
+                      event.currentTarget.value === "ordered"
+                        ? {
+                            ...current,
+                            mode: "ordered",
+                            orderedRequiredObjectiveIds: current.objectives
+                              .filter(({ required }) => required)
+                              .map(({ id }) => id),
+                          }
+                        : ((configuration) => {
+                            const unordered = {
+                              ...configuration,
+                              mode: "unordered" as const,
+                            } as {
+                              schemaVersion: 1;
+                              mode: "unordered";
+                              anchors: typeof configuration.anchors;
+                              objectives: typeof configuration.objectives;
+                              portals: typeof configuration.portals;
+                              exitDependencies: typeof configuration.exitDependencies;
+                              orderedRequiredObjectiveIds?: readonly string[];
+                            };
+                            delete unordered.orderedRequiredObjectiveIds;
+                            return unordered;
+                          })(current),
+                    )
+                  }
+                >
+                  <option value="unordered">Unordered</option>
+                  <option value="ordered">Ordered</option>
+                </select>
+              </label>
+              {typedProgression.mode === "ordered" && (
+                <fieldset>
+                  <legend>Required objective sequence</legend>
+                  {typedProgression.objectives
+                    .filter(({ required }) => required)
+                    .map((objective, positionIndex) => (
+                      <label key={objective.id}>
+                        Position {positionIndex + 1}
+                        <select
+                          aria-label={`Required objective at position ${positionIndex + 1}`}
+                          value={
+                            typedProgression.orderedRequiredObjectiveIds?.[
+                              positionIndex
+                            ] ?? objective.id
+                          }
+                          onChange={(event) =>
+                            updateTypedProgression((current) => {
+                              const requiredIds = current.objectives
+                                .filter(({ required }) => required)
+                                .map(({ id }) => id);
+                              const sequence = [
+                                ...(current.orderedRequiredObjectiveIds ??
+                                  requiredIds),
+                              ];
+                              const displacedObjectiveId =
+                                sequence[positionIndex];
+                              const selectedIndex = sequence.indexOf(
+                                event.currentTarget.value,
+                              );
+                              sequence[positionIndex] =
+                                event.currentTarget.value;
+                              if (
+                                selectedIndex >= 0 &&
+                                selectedIndex !== positionIndex
+                              ) {
+                                sequence[selectedIndex] = displacedObjectiveId;
+                              }
+                              return {
+                                ...current,
+                                orderedRequiredObjectiveIds: Array.from(
+                                  new Set(sequence),
+                                ).concat(
+                                  requiredIds.filter(
+                                    (id) => !sequence.includes(id),
+                                  ),
+                                ),
+                              };
+                            })
+                          }
+                        >
+                          {typedProgression.objectives
+                            .filter(({ required }) => required)
+                            .map((candidate) => (
+                              <option key={candidate.id} value={candidate.id}>
+                                {candidate.id}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                    ))}
+                </fieldset>
+              )}
+              <fieldset>
+                <legend>Exit dependencies</legend>
+                {typedProgression.objectives
+                  .slice(0, MAX_RENDERED_OBJECTIVE_DEPENDENCY_OPTIONS)
+                  .map((objective) => (
+                    <label key={objective.id}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Exit depends on ${objective.id}`}
+                        aria-invalid={Boolean(progressionControlError)}
+                        checked={typedProgression.exitDependencies.includes(
+                          objective.id,
+                        )}
+                        onChange={(event) =>
+                          setExitDependency(
+                            objective.id,
+                            event.currentTarget.checked,
+                          )
+                        }
+                      />
+                      {objective.id}
+                    </label>
+                  ))}
+              </fieldset>
+              {PORTAL_TYPES.map((type) => (
+                <label key={type}>
+                  {type} portal count
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    aria-label={`${type} portal count`}
+                    aria-invalid={Boolean(progressionControlError)}
+                    value={portalCountByType[type]}
+                    onChange={(event) =>
+                      setPortalCounts({
+                        ...portalCountByType,
+                        [type]: event.currentTarget.valueAsNumber,
+                      })
+                    }
+                  />
+                </label>
+              ))}
+              {dependencyTargets.length > 0 && (
+                <>
+                  <label>
+                    Find dependency target
+                    <input
+                      type="search"
+                      aria-label="Find dependency target"
+                      value={dependencyTargetFilter}
+                      onChange={(event) =>
+                        setDependencyTargetFilter(event.currentTarget.value)
+                      }
+                    />
+                  </label>
+                  <label>
+                    Dependency target
+                    <select
+                      aria-label="Dependency target"
+                      value={selectedDependencyTarget?.key ?? ""}
+                      onChange={(event) =>
+                        setDependencyTarget(event.currentTarget.value)
+                      }
+                    >
+                      {visibleDependencyTargets.map(({ key, label }) => (
+                        <option key={key} value={key}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <fieldset>
+                    <legend>
+                      {selectedDependencyTarget?.label} dependencies
+                    </legend>
+                    {typedProgression.objectives
+                      .slice(0, MAX_RENDERED_OBJECTIVE_DEPENDENCY_OPTIONS)
+                      .filter(
+                        (objective) =>
+                          selectedDependencyTarget?.key !==
+                          `objective:${objective.id}`,
+                      )
+                      .map((objective) => {
+                        const isObjective =
+                          selectedDependencyTarget?.key.startsWith(
+                            "objective:",
+                          ) ?? false;
+                        const selectedEntity = isObjective
+                          ? typedProgression.objectives.find(
+                              ({ id }) =>
+                                selectedDependencyTarget?.key ===
+                                `objective:${id}`,
+                            )
+                          : typedProgression.portals.find(
+                              ({ id }) =>
+                                selectedDependencyTarget?.key ===
+                                `portal:${id}`,
+                            );
+                        return (
+                          <label key={objective.id}>
+                            <input
+                              type="checkbox"
+                              aria-label={`${selectedDependencyTarget?.label} depends on ${objective.id}`}
+                              aria-invalid={Boolean(progressionControlError)}
+                              checked={
+                                selectedEntity?.dependencies.includes(
+                                  objective.id,
+                                ) ?? false
+                              }
+                              onChange={(event) =>
+                                setObjectiveDependency(
+                                  selectedDependencyTarget,
+                                  objective.id,
+                                  event.currentTarget.checked,
+                                )
+                              }
+                            />
+                            {objective.id}
+                          </label>
+                        );
+                      })}
+                  </fieldset>
+                </>
+              )}
+              <details>
+                <summary>Advanced JSON compatibility</summary>
+                <label>
+                  Progression configuration (JSON)
+                  <textarea
+                    aria-label="Progression configuration JSON"
+                    aria-invalid={progressionIssues.length > 0}
+                    value={progressionValue}
+                    onChange={(event) => {
+                      setProgressionControlError(null);
+                      setProgressionInput(
+                        parseProgressionConfigurationJson(
+                          event.currentTarget.value,
+                        ),
+                      );
+                    }}
+                    rows={12}
+                    spellCheck={false}
+                  />
+                </label>
+              </details>
               {progressionIssues.length > 0 && (
                 <ul role="alert">
                   {progressionIssues.map((issue, index) => (
@@ -1154,6 +1830,83 @@ function App() {
                 <dt>Achieved topology-node count</dt>
                 <dd>{renderedCandidate.topology.nodes.length}</dd>
               </dl>
+              {renderedCandidate.structuralComplexity.status === "complete" ? (
+                <>
+                  <p>
+                    Achieved structural metrics from the selected
+                    candidate&apos;s validated navigation. These differ from the
+                    configured topology target and weighted difficulty.
+                  </p>
+                  <dl aria-label="Achieved structural metrics">
+                    <dt>Junction density</dt>
+                    <dd>
+                      {displayNumber(
+                        renderedCandidate.structuralComplexity.metrics
+                          .junctionDensity,
+                      )}
+                    </dd>
+                    <dt>Branching degree</dt>
+                    <dd>
+                      {displayNumber(
+                        renderedCandidate.structuralComplexity.metrics
+                          .branchingDegree,
+                      )}
+                    </dd>
+                    <dt>Dead-end density</dt>
+                    <dd>
+                      {displayNumber(
+                        renderedCandidate.structuralComplexity.metrics
+                          .deadEndDensity,
+                      )}
+                    </dd>
+                    <dt>Total corridor length</dt>
+                    <dd>
+                      {displayNumber(
+                        metersToLength(
+                          renderedCandidate.structuralComplexity.metrics
+                            .totalCorridorLengthMeters,
+                          renderedSnapshot?.config.units ?? pending.units,
+                        ),
+                      )}{" "}
+                      {unitLabel(
+                        renderedSnapshot?.config.units ?? pending.units,
+                      )}
+                    </dd>
+                    <dt>Loop structure</dt>
+                    <dd>
+                      {displayNumber(
+                        renderedCandidate.structuralComplexity.metrics
+                          .loopStructure,
+                      )}
+                    </dd>
+                    <dt>Alternative-route availability</dt>
+                    <dd>
+                      {displayNumber(
+                        renderedCandidate.structuralComplexity.metrics
+                          .alternativeRouteAvailability,
+                      )}
+                    </dd>
+                    <dt>Structural evidence provenance</dt>
+                    <dd>
+                      Candidate {renderedCandidate.metadata.id}; algorithm{" "}
+                      {renderedCandidate.metadata.algorithmVersion}
+                    </dd>
+                  </dl>
+                </>
+              ) : (
+                <p
+                  role="status"
+                  aria-label="Achieved structural metrics unavailable"
+                >
+                  Achieved structural metrics unavailable:{" "}
+                  {renderedCandidate.structuralComplexity.status ===
+                  "incomplete"
+                    ? `incomplete (${renderedCandidate.structuralComplexity.reason})`
+                    : `invalid (${renderedCandidate.structuralComplexity.reason})`}
+                  . Configured topology target and weighted difficulty are not
+                  structural measurements.
+                </p>
+              )}
               <p>
                 Rendered generation seed:{" "}
                 <code aria-label="Rendered generation seed">

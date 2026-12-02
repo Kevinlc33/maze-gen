@@ -34,7 +34,10 @@ import {
   type CandidateBuildPayload,
   type CandidateBuildResult,
 } from "./candidateWorker";
-import { wallForProductionConnection } from "./productionWallToggle";
+import {
+  selectProductionWallToggle,
+  wallForProductionConnection,
+} from "./productionWallToggle";
 
 class FakeCandidateWorker implements WorkerPort<
   CandidateBuildPayload,
@@ -416,6 +419,64 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     });
   });
 
+  it("reports explicit no-match and cancellation outcomes for production wall selection", () => {
+    const config = {
+      ...DEFAULT_MAZE_CONFIG,
+      targetTopologyNodes: 4,
+      widthMeters: 10,
+      depthMeters: 10,
+    };
+    const progression = {
+      progressionMode: "unordered" as const,
+      objectives: [],
+      exitDependencies: [],
+    };
+    const cycleTopology = generateIntendedTopology({
+      rows: 2,
+      columns: 2,
+      mode: "maze",
+      seed: "wall-toggle-no-match",
+      loopChance: 1,
+    });
+    const cycleAllocation = allocatePhysicalGrid(cycleTopology, config, []);
+    if (!cycleAllocation)
+      throw new Error("Expected looped physical allocation");
+    const cycleGeometry = constructAllocatedGeometry(
+      cycleTopology,
+      config,
+      cycleAllocation,
+      [],
+    ).geometry;
+    if (!cycleGeometry) throw new Error("Expected looped physical geometry");
+    expect(
+      validatePhysicalCandidate(
+        cycleTopology,
+        cycleGeometry,
+        config.minimumPassageWidthMeters,
+      ).status,
+    ).toBe("valid");
+    expect(
+      selectProductionWallToggle(
+        cycleGeometry,
+        cycleTopology,
+        progression,
+        config,
+        "automatic",
+        () => false,
+      ),
+    ).toEqual({ status: "no-match" });
+    expect(
+      selectProductionWallToggle(
+        cycleGeometry,
+        cycleTopology,
+        progression,
+        config,
+        "automatic",
+        () => true,
+      ),
+    ).toEqual({ status: "incomplete", reason: "cancelled" });
+  });
+
   it.each(["single-wall-addition", "single-wall-removal"] as const)(
     "publishes independently verified production wall states for %s",
     async (mode) => {
@@ -458,6 +519,72 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
         ),
       ).toBe(false);
       const pair = candidate.togglePair!;
+      if (!candidate.progression)
+        throw new Error("Expected selected progression configuration");
+      const withWallEvidence = validatePhysicalCandidate(
+        pair.withWall.topology,
+        pair.withWall.geometry,
+        snapshot.config.minimumPassageWidthMeters,
+      );
+      const withoutWallEvidence = validatePhysicalCandidate(
+        pair.withoutWall.topology,
+        pair.withoutWall.geometry,
+        snapshot.config.minimumPassageWidthMeters,
+      );
+      expect(withWallEvidence.status).toBe("valid");
+      expect(withoutWallEvidence.status).toBe("valid");
+      if (
+        !withWallEvidence.validatedNavigation ||
+        !withoutWallEvidence.validatedNavigation
+      )
+        throw new Error("Expected both wall states to reconstruct physically");
+      expect(
+        withWallEvidence.validatedNavigation.connections.some(
+          ({ id }) => id === pair.connectionId,
+        ),
+      ).toBe(false);
+      const openPassage =
+        withoutWallEvidence.validatedNavigation.connections.find(
+          ({ id }) => id === pair.connectionId,
+        );
+      expect(openPassage).toBeDefined();
+      if (!openPassage) throw new Error("Expected the physically open passage");
+      const halfThickness = pair.wall.thicknessMeters / 2;
+      const alongPassageAxis =
+        openPassage.witness.axis === "vertical"
+          ? [pair.wall.start.y, pair.wall.end.y]
+          : [pair.wall.start.x, pair.wall.end.x];
+      expect(Math.min(...alongPassageAxis) - halfThickness).toBeLessThanOrEqual(
+        openPassage.witness.start + 1e-8,
+      );
+      expect(
+        Math.max(...alongPassageAxis) + halfThickness,
+      ).toBeGreaterThanOrEqual(openPassage.witness.end - 1e-8);
+      expect(pair.withWall.geometry.solidRegions).toEqual(
+        pair.withoutWall.geometry.solidRegions,
+      );
+      const independentlyVerifiedWithWall = verifySolvability(
+        withWallEvidence.validatedNavigation,
+        candidate.progression,
+      );
+      const independentlyVerifiedWithoutWall = verifySolvability(
+        withoutWallEvidence.validatedNavigation,
+        candidate.progression,
+      );
+      expect(independentlyVerifiedWithWall.status).toBe("unsolvable");
+      expect(independentlyVerifiedWithoutWall.status).toBe("solvable");
+      expect(independentlyVerifiedWithWall.provenance).toEqual(
+        pair.withWall.verification.provenance,
+      );
+      expect(independentlyVerifiedWithoutWall.provenance).toEqual(
+        pair.withoutWall.verification.provenance,
+      );
+      expect(independentlyVerifiedWithWall.provenance?.candidateId).toBe(
+        candidate.metadata.id,
+      );
+      expect(independentlyVerifiedWithoutWall.provenance?.candidateId).toBe(
+        candidate.metadata.id,
+      );
       expect({
         ...pair.withWall.geometry,
         walls: pair.withWall.geometry.walls.filter(
@@ -610,6 +737,56 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     );
   });
 
+  it("reports progression budget exhaustion before cloning or scheduling workers", async () => {
+    const harness = makeHarness(1);
+    const snapshot = useConfigurationStore.getState().snapshotPending();
+    const overBudgetObjectives = new Proxy(
+      Array.from({ length: 33 }, (_, index) => ({
+        id: `objective-${index}`,
+        anchorId: `anchor-${index}`,
+        required: false,
+        dependencies: [],
+      })),
+      {
+        get(target, property, receiver) {
+          if (property === "map") {
+            throw new Error("Over-budget progression must not be cloned.");
+          }
+          return Reflect.get(target, property, receiver);
+        },
+      },
+    );
+    const outcome = await harness.pipeline.generate({
+      ...snapshot,
+      progressionInput: {
+        status: "configured",
+        configuration: {
+          schemaVersion: 1,
+          mode: "unordered",
+          anchors: Array.from({ length: 33 }, (_, index) => ({
+            id: `anchor-${index}`,
+            kind: "objective-location" as const,
+          })),
+          objectives: overBudgetObjectives,
+          portals: [],
+          exitDependencies: [],
+        },
+      },
+    });
+
+    expect(outcome).toMatchObject({
+      status: "incomplete",
+      reason: "resource-exhausted",
+      message: expect.stringContaining("Progression resource limit exceeded"),
+    });
+    expect(harness.workers.flatMap((worker) => worker.requests)).toHaveLength(
+      0,
+    );
+    expect(useApplicationStore.getState().feedback).toContain(
+      "Progression resource limit exceeded",
+    );
+  });
+
   it("cancels during informational analysis without publishing a stale candidate", async () => {
     const harness = makeHarness(1);
     const snapshot = optimizationSnapshot(
@@ -631,6 +808,32 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
       reason: "cancelled",
     });
     expect(harness.published).toHaveLength(0);
+  });
+
+  it("keeps modification analysis unavailable without explicit progression", async () => {
+    const harness = makeHarness(1);
+    const snapshot = useConfigurationStore.getState().snapshotPending();
+    const job = harness.pipeline.generate({
+      ...snapshot,
+      config: { ...snapshot.config, strategy: "generate-once" },
+      progressionInput: { status: "absent" },
+    });
+    completeRequest(harness.workers[0]);
+    const outcome = await job;
+    expect(outcome).toMatchObject({ status: "complete" });
+    if (outcome.status !== "complete")
+      throw new Error("Expected navigation-only candidate publication");
+    expect(outcome.candidate.verification).toMatchObject({
+      status: "solvable",
+      scope: "navigation-reachability",
+    });
+    expect(outcome.candidate.completionRoute).toBeNull();
+    expect(outcome.candidate.modificationCandidates).toEqual({
+      status: "unavailable",
+      entries: [],
+      reason: "Explicit progression configuration is required.",
+    });
+    expect(outcome.candidate.geometry).toEqual(harness.published[0].geometry);
   });
 
   it("publishes verified objective locations, route geometry, and informational impact candidates", async () => {
@@ -668,6 +871,8 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     expect(candidate.objectiveLocations).toEqual([
       expect.objectContaining({ id: "key", required: true }),
     ]);
+    if (!candidate.progression)
+      throw new Error("Expected selected progression configuration");
     expect(candidate.completionRoute).toMatchObject({
       status: "complete",
       provenance: candidate.verification.provenance,
@@ -678,6 +883,133 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
         }),
       ]),
     });
+    const reconstructed = validatePhysicalCandidate(
+      candidate.topology,
+      candidate.geometry,
+      snapshot.config.minimumPassageWidthMeters,
+    );
+    expect(reconstructed.status).toBe("valid");
+    if (!reconstructed.validatedNavigation)
+      throw new Error(
+        "Expected physical navigation reconstructed from geometry",
+      );
+    const independentlyVerified = verifySolvability(
+      reconstructed.validatedNavigation,
+      candidate.progression,
+    );
+    expect(independentlyVerified.status).toBe("solvable");
+    if (independentlyVerified.status !== "solvable")
+      throw new Error("Expected independent full-progression verification");
+    if (candidate.completionRoute?.status !== "complete")
+      throw new Error("Expected a complete verified route");
+    expect(candidate.completionRoute?.provenance).toEqual(
+      independentlyVerified.provenance,
+    );
+    expect(candidate.completionRoute.provenance.candidateId).toBe(
+      candidate.metadata.id,
+    );
+    const expectedActions = independentlyVerified.routeSteps
+      .filter((step) => step.kind === "objective-action")
+      .map((step) => step.objectiveId);
+    expect(
+      candidate.completionRoute.steps
+        .filter((step) => step.kind === "objective-action")
+        .map((step) => step.objectiveId),
+    ).toEqual(expectedActions);
+    for (const objective of candidate.objectiveLocations) {
+      const action = candidate.completionRoute.steps.find(
+        (step) =>
+          step.kind === "objective-action" && step.objectiveId === objective.id,
+      );
+      expect(action).toMatchObject({ position: objective.position });
+    }
+    expect(
+      candidate.verification.provenance?.anchorMappingFingerprint,
+    ).not.toBe(null);
+    expect(candidate.completionRoute.provenance.anchorMappingFingerprint).toBe(
+      candidate.verification.provenance?.anchorMappingFingerprint,
+    );
+    const expectedMovements = independentlyVerified.routeSteps.filter(
+      (step) => step.kind === "movement",
+    );
+    const routePassages = candidate.completionRoute.steps.filter(
+      (step) => step.kind === "passage",
+    );
+    expect(routePassages.map(({ connectionId }) => connectionId)).toEqual(
+      expectedMovements.map(({ connectionId }) => connectionId),
+    );
+    const routeLocations = new Map(
+      reconstructed.validatedNavigation.routeLocations.map((location) => [
+        location.id,
+        location,
+      ]),
+    );
+    const physicalPassages = new Map(
+      reconstructed.validatedNavigation.routePassages.map((passage) => [
+        passage.connectionId,
+        passage,
+      ]),
+    );
+    const physicalConnections = new Map(
+      reconstructed.validatedNavigation.connections.map((connection) => [
+        connection.id,
+        connection,
+      ]),
+    );
+    for (const [index, movement] of expectedMovements.entries()) {
+      const passageStep = routePassages[index];
+      const connection = physicalConnections.get(movement.connectionId);
+      const passage = physicalPassages.get(movement.connectionId);
+      if (!passageStep || !connection || !passage)
+        throw new Error(
+          "Route passage is absent from reconstructed navigation",
+        );
+      const forward =
+        connection.fromRegionId === movement.fromRegionId &&
+        connection.toRegionId === movement.toRegionId;
+      const fromLocationId = forward
+        ? passage.fromLocationId
+        : passage.toLocationId;
+      const toLocationId = forward
+        ? passage.toLocationId
+        : passage.fromLocationId;
+      const from = routeLocations.get(fromLocationId);
+      const to = routeLocations.get(toLocationId);
+      if (!from || !to)
+        throw new Error("Reconstructed passage locations are missing");
+      expect(passageStep.waypoints).toEqual([from.position, to.position]);
+      expect(passageStep.distanceMeters).toBeCloseTo(passage.distanceMeters);
+    }
+    for (const step of candidate.completionRoute.steps) {
+      if (step.kind === "objective-action") continue;
+      if (step.kind === "travel") {
+        const physicalTravel =
+          reconstructed.validatedNavigation.routeTravel.find(
+            (travel) =>
+              JSON.stringify(travel.waypoints) ===
+              JSON.stringify(step.waypoints),
+          );
+        expect(physicalTravel).toBeDefined();
+        if (!physicalTravel)
+          throw new Error(
+            "Travel route is absent from reconstructed navigation",
+          );
+        expect(step.distanceMeters).toBeCloseTo(physicalTravel.distanceMeters);
+      } else {
+        expect(
+          reconstructed.validatedNavigation.connections.some(
+            ({ id }) => id === step.connectionId,
+          ),
+        ).toBe(true);
+      }
+    }
+    expect(
+      candidate.completionRoute.steps.reduce(
+        (sum, step) =>
+          sum + (step.kind === "objective-action" ? 0 : step.distanceMeters),
+        0,
+      ),
+    ).toBeCloseTo(candidate.completionRoute.distanceMeters);
     expect(candidate.modificationCandidates).toMatchObject({
       status: "incomplete",
       reason: expect.stringContaining("resource limit"),
@@ -685,6 +1017,51 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     expect(candidate.modificationCandidates.entries.length).toBeGreaterThan(0);
     expect(candidate.modificationCandidates.entries[0].impact.status).toBe(
       "complete",
+    );
+    const provenanceBoundImpact = candidate.modificationCandidates.entries.find(
+      ({ impact }) =>
+        impact.status === "complete" &&
+        impact.baseline.physicalValidation.status === "valid" &&
+        impact.modified.physicalValidation.status === "valid" &&
+        (impact.baseline.verification?.status === "solvable" ||
+          impact.baseline.verification?.status === "unsolvable") &&
+        (impact.modified.verification?.status === "solvable" ||
+          impact.modified.verification?.status === "unsolvable"),
+    );
+    expect(provenanceBoundImpact).toBeDefined();
+    if (
+      !provenanceBoundImpact ||
+      provenanceBoundImpact.impact.status !== "complete"
+    )
+      throw new Error(
+        "Expected a physically revalidated modification candidate",
+      );
+    const impact = provenanceBoundImpact.impact;
+    const baselineNavigation =
+      impact.baseline.physicalValidation.validatedNavigation;
+    const modifiedNavigation =
+      impact.modified.physicalValidation.validatedNavigation;
+    if (
+      !baselineNavigation ||
+      !modifiedNavigation ||
+      !impact.baseline.verification ||
+      !impact.modified.verification
+    )
+      throw new Error("Expected complete state-specific impact evidence");
+    expect(baselineNavigation.candidateId).toBe(candidate.metadata.id);
+    expect(impact.baseline.verification.provenance?.candidateId).toBe(
+      candidate.metadata.id,
+    );
+    expect(modifiedNavigation.candidateId).toBe(
+      impact.modifiedGeometry.levelId,
+    );
+    expect(impact.modified.verification.provenance?.candidateId).toBe(
+      impact.modifiedGeometry.levelId,
+    );
+    expect(impact.candidateOverlay.role).toBe("informational");
+    expect(impact.candidateOverlay.geometry).toEqual(impact.modifiedGeometry);
+    expect(impact.modifiedGeometry.solidRegions).toEqual(
+      candidate.geometry.solidRegions,
     );
     expect(candidate.geometry).toEqual(harness.published[0].geometry);
   });
@@ -1983,6 +2360,34 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     );
     expect(firstOutcome.candidate.geometry).toEqual(
       secondOutcome.candidate.geometry,
+    );
+    const modificationEvidence = (candidate: typeof firstOutcome.candidate) =>
+      candidate.modificationCandidates.entries.map(
+        ({ modification, impact }) => ({
+          modification,
+          status: impact.status,
+          baselineCandidateId:
+            impact.status === "complete"
+              ? (impact.baseline.physicalValidation.validatedNavigation
+                  ?.candidateId ?? null)
+              : null,
+          modifiedCandidateId:
+            impact.status === "complete"
+              ? (impact.modified.physicalValidation.validatedNavigation
+                  ?.candidateId ?? null)
+              : null,
+          baselineProvenance:
+            impact.status === "complete"
+              ? (impact.baseline.verification?.provenance ?? null)
+              : null,
+          modifiedProvenance:
+            impact.status === "complete"
+              ? (impact.modified.verification?.provenance ?? null)
+              : null,
+        }),
+      );
+    expect(modificationEvidence(firstOutcome.candidate)).toEqual(
+      modificationEvidence(secondOutcome.candidate),
     );
   });
 

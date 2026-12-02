@@ -2,6 +2,7 @@ import type { CandidateMetadata, MazeConfig } from "../domain/types";
 import type { ConfigurationSnapshot } from "../config/configurationStore";
 import {
   cloneProgressionConfigurationInput,
+  progressionResourceLimitIssues,
   validateProgressionConfiguration,
 } from "../config/progressionConfiguration";
 import { deriveCandidateId, deriveCandidateSeed } from "../config/seed";
@@ -1032,6 +1033,27 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
         scheduler.advanceRevision();
       }
       hasSubmitted = true;
+      const progressionInput = submittedConfiguration.progressionInput;
+      const progressionResourceIssue =
+        progressionInput.status === "configured"
+          ? progressionResourceLimitIssues(progressionInput.configuration)[0]
+              ?.message
+          : progressionInput.status === "invalid" &&
+              progressionInput.message.startsWith(
+                "Progression resource limit exceeded:",
+              )
+            ? progressionInput.message
+            : null;
+      if (progressionResourceIssue) {
+        options.onIncomplete(progressionResourceIssue);
+        return Promise.resolve(
+          incompleteOutcome(
+            "resource-exhausted",
+            scheduler.currentRevision,
+            progressionResourceIssue,
+          ),
+        );
+      }
       const configuration = normalizeAbsentProgressionForOptimization(
         snapshotConfiguration(submittedConfiguration),
       );

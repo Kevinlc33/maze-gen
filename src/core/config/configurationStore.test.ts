@@ -48,9 +48,7 @@ describe("configuration snapshots", () => {
       "Unknown chamber configuration: missing",
     );
     expect(useConfigurationStore.getState().editRevision).toBe(0);
-    expect(useConfigurationStore.getState().chambers).toEqual(
-      DEFAULT_CHAMBERS,
-    );
+    expect(useConfigurationStore.getState().chambers).toEqual(DEFAULT_CHAMBERS);
   });
 
   it("adds and removes chambers with stable IDs and never exceeds three", () => {
@@ -92,7 +90,9 @@ describe("configuration snapshots", () => {
   });
 
   it("stores an independently copied rendered configuration", () => {
-    const snapshot = useConfigurationStore.getState().snapshotPending("resolved");
+    const snapshot = useConfigurationStore
+      .getState()
+      .snapshotPending("resolved");
 
     useConfigurationStore.getState().setRenderedSnapshot(snapshot);
 

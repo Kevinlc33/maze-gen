@@ -426,7 +426,10 @@ describe("read-only maze viewport", () => {
           "subgoal-dependent",
         ],
         designatedWall,
-        completionRoute: [{ x: 1, y: 1 }, { x: 5, y: 5 }],
+        completionRoute: [
+          { x: 1, y: 1 },
+          { x: 5, y: 5 },
+        ],
         candidateGeometry,
       }),
     );

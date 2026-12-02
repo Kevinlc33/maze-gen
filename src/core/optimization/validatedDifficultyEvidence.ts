@@ -537,6 +537,13 @@ export function buildValidatedDifficultyEvidence(
     evidence: {
       completeness: { status: "complete" },
       progressionMode: progression.progressionMode,
+      ...(progression.orderedRequiredObjectiveIds !== undefined
+        ? {
+            orderedRequiredObjectiveIds: [
+              ...progression.orderedRequiredObjectiveIds,
+            ],
+          }
+        : {}),
       states: [...states.values()],
       transitions,
       objectives: progression.objectives.map((objective) => ({

@@ -5,6 +5,7 @@ import {
   DEFAULT_DIFFICULTY_WEIGHTS,
   DEFAULT_MAZE_CONFIG,
 } from "../config/defaults";
+import { PROGRESSION_RESOURCE_BUDGETS } from "../config/progressionConfiguration";
 import type { ConfigurationSnapshot } from "../config/configurationStore";
 import type { RenderedCandidate } from "../generation/browserPipelineProtocol";
 import {
@@ -59,6 +60,7 @@ const candidate = {
   },
   topology: {
     nodes: [{ id: "node-1" }],
+    edges: [],
   },
 } as unknown as RenderedCandidate;
 
@@ -118,6 +120,68 @@ describe("project JSON and share payload persistence", () => {
       ),
     ).toThrow("Unsupported project schema");
     expect(() => decodeSharePayload("%%%")).toThrow("malformed");
+  });
+
+  it("enforces progression resource budgets for project and share payloads", () => {
+    const objectives = Array.from(
+      { length: PROGRESSION_RESOURCE_BUDGETS.objectives + 1 },
+      (_, index) => ({
+        id: `objective-${index}`,
+        anchorId: `anchor-${index}`,
+        required: false,
+        dependencies: [],
+      }),
+    );
+    const resourceLimitedSnapshot: ConfigurationSnapshot = {
+      ...snapshot,
+      progressionInput: {
+        status: "configured",
+        configuration: {
+          schemaVersion: 1,
+          mode: "unordered",
+          anchors: objectives.map(({ anchorId }) => ({
+            id: anchorId,
+            kind: "objective-location",
+          })),
+          objectives,
+          portals: [],
+          exitDependencies: [],
+        },
+      },
+    };
+
+    expect(() =>
+      serializeProjectJson(candidate, resourceLimitedSnapshot),
+    ).toThrow("Progression resource limit exceeded");
+    expect(() =>
+      encodeSharePayload(candidate, resourceLimitedSnapshot),
+    ).toThrow("Progression resource limit exceeded");
+    expect(() =>
+      parseProjectJson(
+        JSON.stringify({
+          schemaVersion: 2,
+          generatorAlgorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+          snapshot: resourceLimitedSnapshot,
+          candidate,
+        }),
+      ),
+    ).toThrow("Progression resource limit exceeded");
+
+    const payload = btoa(
+      JSON.stringify({
+        schemaVersion: 2,
+        generatorAlgorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+        snapshot: resourceLimitedSnapshot,
+        candidateIndex: 0,
+        candidateId: "candidate-1",
+      }),
+    )
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/g, "");
+    expect(() => decodeSharePayload(payload)).toThrow(
+      "Progression resource limit exceeded",
+    );
   });
 
   it("creates share text from completed geometry and resolved configuration", () => {

@@ -176,9 +176,12 @@ class TestCandidateWorker {
 
 async function generateRenderedDesign() {
   fireEvent.click(screen.getByRole("button", { name: /^Generate$/ }));
-  await waitFor(() => {
-    expect(useApplicationStore.getState().jobStatus).toBe("complete");
-  });
+  await waitFor(
+    () => {
+      expect(useApplicationStore.getState().jobStatus).toBe("complete");
+    },
+    { timeout: 120_000 },
+  );
   const candidate = useApplicationStore.getState().renderedCandidate;
   const snapshot = useConfigurationStore.getState().renderedSnapshot;
   if (!candidate || !snapshot) {
@@ -543,6 +546,251 @@ describe("Maze application shell", () => {
     });
   });
 
+  it("creates typed progression and portal snapshots from sidebar controls", () => {
+    render(<App />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Configure progression" }),
+    );
+    fireEvent.change(screen.getByLabelText("Required objective count"), {
+      target: { value: "2" },
+    });
+    fireEvent.change(screen.getByLabelText("Optional objective count"), {
+      target: { value: "1" },
+    });
+    fireEvent.change(screen.getByLabelText("Progression mode"), {
+      target: { value: "ordered" },
+    });
+    fireEvent.click(
+      screen.getByLabelText(
+        "Objective: objective-required-1 depends on objective-required-2",
+      ),
+    );
+    fireEvent.click(
+      screen.getByLabelText("Exit depends on objective-required-1"),
+    );
+    fireEvent.change(screen.getByLabelText("secret portal count"), {
+      target: { value: "1" },
+    });
+    fireEvent.change(screen.getByLabelText("Dependency target"), {
+      target: { value: "portal:portal-secret-1" },
+    });
+    fireEvent.click(
+      screen.getByLabelText(
+        "Portal: portal-secret-1 depends on objective-required-1",
+      ),
+    );
+
+    const snapshot = useConfigurationStore.getState().snapshotPending();
+    expect(snapshot.progressionInput).toMatchObject({
+      status: "configured",
+      configuration: {
+        schemaVersion: 1,
+        mode: "ordered",
+        objectives: [
+          {
+            id: "objective-required-1",
+            required: true,
+            dependencies: ["objective-required-2"],
+          },
+          {
+            id: "objective-required-2",
+            required: true,
+            dependencies: [],
+          },
+          {
+            id: "objective-optional-1",
+            required: false,
+            dependencies: [],
+          },
+        ],
+        portals: [
+          {
+            id: "portal-secret-1",
+            type: "secret",
+            dependencies: ["objective-required-1"],
+          },
+        ],
+        exitDependencies: ["objective-required-1"],
+        orderedRequiredObjectiveIds: [
+          "objective-required-1",
+          "objective-required-2",
+        ],
+      },
+    });
+  });
+
+  it("preserves the current ordered objectives across repeated reordering", () => {
+    render(<App />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Configure progression" }),
+    );
+    fireEvent.change(screen.getByLabelText("Required objective count"), {
+      target: { value: "3" },
+    });
+    fireEvent.change(screen.getByLabelText("Progression mode"), {
+      target: { value: "ordered" },
+    });
+
+    fireEvent.change(
+      screen.getByLabelText("Required objective at position 1"),
+      { target: { value: "objective-required-2" } },
+    );
+    fireEvent.change(
+      screen.getByLabelText("Required objective at position 2"),
+      { target: { value: "objective-required-2" } },
+    );
+
+    expect(
+      screen.getByLabelText("Required objective at position 1"),
+    ).toHaveValue("objective-required-1");
+    expect(
+      screen.getByLabelText("Required objective at position 2"),
+    ).toHaveValue("objective-required-2");
+    expect(
+      screen.getByLabelText("Required objective at position 3"),
+    ).toHaveValue("objective-required-3");
+  });
+
+  it("preserves imported objective IDs and dependencies when reducing counts", () => {
+    render(<App />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Configure progression" }),
+    );
+    const configuration = {
+      schemaVersion: 1,
+      mode: "ordered",
+      anchors: [
+        { id: "goal-anchor", kind: "objective-location" },
+        { id: "return-anchor", kind: "objective-location" },
+        { id: "optional-anchor", kind: "objective-location" },
+        { id: "gate-anchor", kind: "portal-location" },
+      ],
+      objectives: [
+        {
+          id: "imported-goal",
+          anchorId: "goal-anchor",
+          required: true,
+          dependencies: [],
+        },
+        {
+          id: "imported-return",
+          anchorId: "return-anchor",
+          required: true,
+          dependencies: ["imported-goal"],
+        },
+        {
+          id: "imported-optional",
+          anchorId: "optional-anchor",
+          required: false,
+          dependencies: ["imported-return"],
+        },
+      ],
+      portals: [
+        {
+          id: "imported-gate",
+          anchorId: "gate-anchor",
+          type: "subgoal-dependent",
+          dependencies: ["imported-goal", "imported-return"],
+        },
+      ],
+      exitDependencies: ["imported-return"],
+      orderedRequiredObjectiveIds: ["imported-goal", "imported-return"],
+    };
+    fireEvent.change(screen.getByLabelText("Progression configuration JSON"), {
+      target: { value: JSON.stringify(configuration) },
+    });
+
+    fireEvent.change(screen.getByLabelText("Required objective count"), {
+      target: { value: "1" },
+    });
+    fireEvent.change(screen.getByLabelText("Optional objective count"), {
+      target: { value: "0" },
+    });
+
+    const updatedInput = useConfigurationStore.getState().progressionInput;
+    const updated =
+      updatedInput.status === "configured" ? updatedInput.configuration : null;
+    expect(updated).toMatchObject({
+      objectives: [
+        {
+          id: "imported-goal",
+          anchorId: "goal-anchor",
+          dependencies: [],
+        },
+      ],
+      portals: [
+        {
+          id: "imported-gate",
+          anchorId: "gate-anchor",
+          dependencies: ["imported-goal"],
+        },
+      ],
+      exitDependencies: [],
+      orderedRequiredObjectiveIds: ["imported-goal"],
+    });
+    expect(updated?.anchors.map(({ id }) => id)).toEqual([
+      "goal-anchor",
+      "gate-anchor",
+    ]);
+  });
+
+  it("enforces aggregate progression budgets without clamping or excessive dependency options", () => {
+    render(<App />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Configure progression" }),
+    );
+    fireEvent.change(screen.getByLabelText("Required objective count"), {
+      target: { value: "16" },
+    });
+    fireEvent.change(screen.getByLabelText("Optional objective count"), {
+      target: { value: "16" },
+    });
+    const objectiveInput = useConfigurationStore.getState().progressionInput;
+    expect(objectiveInput.status).toBe("configured");
+    if (objectiveInput.status === "configured") {
+      expect(objectiveInput.configuration.objectives).toHaveLength(32);
+    }
+    expect(
+      screen.getByLabelText("Dependency target").querySelectorAll("option")
+        .length,
+    ).toBeLessThanOrEqual(32);
+
+    fireEvent.change(screen.getByLabelText("Required objective count"), {
+      target: { value: "17" },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "at most 32 total objectives",
+    );
+    expect(screen.getByLabelText("Required objective count")).toHaveValue(16);
+
+    fireEvent.change(screen.getByLabelText("ordinary portal count"), {
+      target: { value: "64" },
+    });
+    fireEvent.change(screen.getByLabelText("secret portal count"), {
+      target: { value: "64" },
+    });
+    fireEvent.change(
+      screen.getByLabelText("permanently-inaccessible portal count"),
+      { target: { value: "1" } },
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "at most 128 total portals",
+    );
+    const portalInput = useConfigurationStore.getState().progressionInput;
+    expect(portalInput.status).toBe("configured");
+    if (portalInput.status === "configured") {
+      expect(portalInput.configuration.portals).toHaveLength(128);
+    }
+
+    fireEvent.change(screen.getByLabelText("Required objective count"), {
+      target: { value: "16.5" },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "non-negative safe integers",
+    );
+  });
+
   it("tracks generation, cancellation, and rendered export availability", () => {
     render(<App />);
 
@@ -627,6 +875,24 @@ describe("Maze application shell", () => {
     expect(
       useConfigurationStore.getState().renderedSnapshot?.config.widthMeters,
     ).toBe(60);
+  });
+
+  it("displays achieved structural metrics from the selected validated candidate", async () => {
+    render(<App />);
+
+    await generateRenderedDesign();
+
+    const metrics = screen.getByLabelText("Achieved structural metrics");
+    expect(metrics).toHaveTextContent("Junction density");
+    expect(metrics).toHaveTextContent("Branching degree");
+    expect(metrics).toHaveTextContent("Dead-end density");
+    expect(metrics).toHaveTextContent("Total corridor length");
+    expect(metrics).toHaveTextContent("Loop structure");
+    expect(metrics).toHaveTextContent("Alternative-route availability");
+    expect(metrics).toHaveTextContent("Structural evidence provenance");
+    expect(
+      screen.getByText(/differ from the configured\s+topology target/i),
+    ).toBeInTheDocument();
   });
 
   it("keeps destructive and sharing actions unavailable until a design completes", () => {
@@ -738,9 +1004,9 @@ describe("Maze application shell", () => {
     fireEvent.change(screen.getByLabelText("Entrance position"), {
       target: { value: "random" },
     });
-    expect(
-      screen.getByLabelText("Entrance position"),
-    ).toHaveDisplayValue("Random");
+    expect(screen.getByLabelText("Entrance position")).toHaveDisplayValue(
+      "Random",
+    );
 
     fireEvent.change(screen.getByLabelText("Entrance wall"), {
       target: { value: "west" },
@@ -752,16 +1018,14 @@ describe("Maze application shell", () => {
     fireEvent.change(screen.getByLabelText("Entrance position"), {
       target: { value: "middle" },
     });
-    expect(
-      screen.getByLabelText("Entrance position"),
-    ).toHaveDisplayValue("Middle");
+    expect(screen.getByLabelText("Entrance position")).toHaveDisplayValue(
+      "Middle",
+    );
 
     fireEvent.change(screen.getByLabelText("Exit wall"), {
       target: { value: "north" },
     });
-    expect(screen.getAllByRole("option", { name: "Left" })).not.toHaveLength(
-      0,
-    );
+    expect(screen.getAllByRole("option", { name: "Left" })).not.toHaveLength(0);
     expect(screen.getAllByRole("option", { name: "Right" })).not.toHaveLength(
       0,
     );
@@ -807,9 +1071,9 @@ describe("Maze application shell", () => {
       screen.getByRole("button", { name: "Remove chamber chamber-2" }),
     );
     expect(
-      useConfigurationStore.getState().chambers.some(
-        ({ id }) => id === "chamber-2",
-      ),
+      useConfigurationStore
+        .getState()
+        .chambers.some(({ id }) => id === "chamber-2"),
     ).toBe(false);
     expect(useConfigurationStore.getState().renderedSnapshot).toBeNull();
 
@@ -992,11 +1256,15 @@ describe("Maze application shell", () => {
         "Share link copied.",
       ),
     );
-    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("#maze="));
+    expect(writeText).toHaveBeenLastCalledWith(
+      expect.stringContaining("#maze="),
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Copy Share Text" }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent("Share text copied."),
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Share text copied.",
+      ),
     );
     expect(writeText).toHaveBeenCalledTimes(2);
 
@@ -1045,9 +1313,7 @@ describe("Maze application shell", () => {
       throw new Error("Storage unavailable");
     });
     fireEvent.click(screen.getByRole("button", { name: "Save Project" }));
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Storage unavailable",
-    );
+    expect(screen.getByRole("status")).toHaveTextContent("Storage unavailable");
     vi.mocked(downloadTextFile).mockImplementationOnce(() => {
       throw "unknown storage failure";
     });
@@ -1139,7 +1405,9 @@ describe("Maze application shell", () => {
     const { candidate, snapshot } = await generateRenderedDesign();
     const gridAllocation = candidate.geometry.gridAllocation;
     if (!gridAllocation) {
-      throw new Error("Expected the reference design to include grid allocation");
+      throw new Error(
+        "Expected the reference design to include grid allocation",
+      );
     }
     const baselineValidation = validatePhysicalCandidate(
       candidate.topology,
@@ -1236,23 +1504,22 @@ describe("Maze application shell", () => {
       "Unavailable",
     );
     expect(
-      screen.getByText(/Candidate analysis incomplete: candidate analysis is incomplete/),
+      screen.getByText(
+        /Candidate analysis incomplete: candidate analysis is incomplete/,
+      ),
     ).toBeVisible();
-    expect(
-      screen.getByLabelText("Difficulty candidates"),
-    ).toBeDisabled();
+    expect(screen.getByLabelText("Difficulty candidates")).toBeDisabled();
     expect(
       screen.queryByLabelText("Submitted difficulty"),
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(/Toggle pair verified:/),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Toggle pair verified:/)).not.toBeInTheDocument();
     expect(
       screen.queryByText(/Completion route unavailable:/),
     ).not.toBeInTheDocument();
 
     const wall = candidate.geometry.walls[0];
-    if (!wall) throw new Error("Expected the reference design to contain a wall");
+    if (!wall)
+      throw new Error("Expected the reference design to contain a wall");
     const toggleState = {
       geometry: candidate.geometry,
       topology: candidate.topology,
@@ -1282,11 +1549,11 @@ describe("Maze application shell", () => {
     };
     useApplicationStore.setState({ renderedCandidate: reportedCandidate });
     await waitFor(() => {
+      expect(screen.getByText(/Toggle pair verified:/)).toBeInTheDocument();
       expect(
-        screen.getByText(/Toggle pair verified:/),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText(/Completion route unavailable: route-evidence-incomplete/),
+        screen.getByText(
+          /Completion route unavailable: route-evidence-incomplete/,
+        ),
       ).toBeInTheDocument();
       expect(
         screen.getByText("Actual corridor width").nextElementSibling,
@@ -1318,8 +1585,27 @@ describe("Maze application shell", () => {
     });
   }, 65_000);
 
-  it("loads project files and preserves actionable errors for invalid or empty files", async () => {
+  it("loads project files and preserves transactional state on invalid imports", async () => {
     render(<App />);
+    useConfigurationStore.getState().setPending({ targetTopologyNodes: 16 });
+    useConfigurationStore.getState().setProgressionInput({
+      status: "configured",
+      configuration: {
+        schemaVersion: 1,
+        mode: "unordered",
+        anchors: [{ id: "goal-location", kind: "objective-location" }],
+        objectives: [
+          {
+            id: "goal",
+            anchorId: "goal-location",
+            required: true,
+            dependencies: [],
+          },
+        ],
+        portals: [],
+        exitDependencies: [],
+      },
+    });
     const { candidate, snapshot } = await generateRenderedDesign();
     const input = screen.getByLabelText("Load project file");
     const projectText = serializeProjectJson(candidate, snapshot);
@@ -1328,17 +1614,96 @@ describe("Maze application shell", () => {
     Object.defineProperty(projectFile, "text", {
       value: vi.fn().mockResolvedValue(projectText),
     });
+    useConfigurationStore.getState().setPending({ widthMeters: 88 });
     fireEvent.change(input, { target: { files: [projectFile] } });
-    await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "Project loaded successfully.",
-      ),
+    await waitFor(
+      () => {
+        expect(screen.getByRole("status")).toHaveTextContent(
+          "Project loaded successfully.",
+        );
+      },
+      { timeout: 120_000 },
     );
     expect(useApplicationStore.getState().renderedCandidate?.metadata).toEqual(
       candidate.metadata,
     );
     expect(useApplicationStore.getState().renderedCandidate?.geometry).toEqual(
       candidate.geometry,
+    );
+    expect(
+      useConfigurationStore.getState().renderedSnapshot?.progressionInput,
+    ).toEqual(snapshot.progressionInput);
+    expect(useConfigurationStore.getState().pending.widthMeters).toBe(
+      snapshot.config.widthMeters,
+    );
+
+    useConfigurationStore.getState().setPending({ widthMeters: 88 });
+    const retainedCandidate = useApplicationStore.getState().renderedCandidate;
+    const retainedPending = useConfigurationStore.getState().pending;
+    const retainedRendered = useConfigurationStore.getState().rendered;
+    const retainedSnapshot = useConfigurationStore.getState().renderedSnapshot;
+    const importAndExpectFailure = async (
+      fileName: string,
+      projectText: string,
+      expectedMessage: string,
+    ): Promise<void> => {
+      const file = new File([projectText], fileName);
+      Object.defineProperty(file, "text", {
+        value: vi.fn().mockResolvedValue(projectText),
+      });
+      fireEvent.change(input, { target: { files: [file] } });
+      await waitFor(
+        () => {
+          expect(screen.getByRole("status")).toHaveTextContent(expectedMessage);
+        },
+        { timeout: 120_000 },
+      );
+      expect(useApplicationStore.getState().renderedCandidate).toBe(
+        retainedCandidate,
+      );
+      expect(useConfigurationStore.getState().pending).toBe(retainedPending);
+      expect(useConfigurationStore.getState().rendered).toBe(retainedRendered);
+      expect(useConfigurationStore.getState().renderedSnapshot).toBe(
+        retainedSnapshot,
+      );
+    };
+
+    const tampered = structuredClone(candidate);
+    if (tampered.verification.status !== "solvable") {
+      throw new Error("Expected a solvable production candidate.");
+    }
+    tampered.verification.regionPath[0] = "fabricated-region";
+    await importAndExpectFailure(
+      "tampered.maze.json",
+      serializeProjectJson(tampered, snapshot),
+      "Project load failed: The project verification evidence is stale or inconsistent.",
+    );
+
+    const stale = structuredClone(candidate);
+    stale.metadata.verificationStatus = "unsolvable";
+    if (stale.metadata.verificationProvenance) {
+      stale.metadata.verificationProvenance.algorithmVersion = "stale-verifier";
+    }
+    await importAndExpectFailure(
+      "stale.maze.json",
+      serializeProjectJson(stale, snapshot),
+      "Project load failed: The project metadata evidence is stale or inconsistent.",
+    );
+
+    const unsupported = JSON.parse(projectText);
+    unsupported.schemaVersion = 999;
+    await importAndExpectFailure(
+      "unsupported.maze.json",
+      JSON.stringify(unsupported),
+      "Project load failed: Unsupported project schema version: 999.",
+    );
+
+    const physicallyInconsistent = structuredClone(candidate);
+    physicallyInconsistent.geometry.walls[0].thicknessMeters = 0;
+    await importAndExpectFailure(
+      "inconsistent.maze.json",
+      serializeProjectJson(physicallyInconsistent, snapshot),
+      "Project load failed:",
     );
 
     vi.mocked(parseProjectJson).mockReturnValueOnce({
@@ -1386,7 +1751,7 @@ describe("Maze application shell", () => {
     const click = vi.spyOn(input, "click");
     fireEvent.click(screen.getByRole("button", { name: "Load Project" }));
     expect(click).toHaveBeenCalledOnce();
-  }, 65_000);
+  }, 120_000);
 
   it("reconstructs shared designs and rejects a candidate with a different identity", async () => {
     const firstView = render(<App />);
@@ -1459,78 +1824,78 @@ describe("Maze application shell", () => {
     initialView.unmount();
 
     vi.mocked(readSharePayloadFromUrl).mockReturnValueOnce({
-    snapshot,
-    candidate: null,
+      snapshot,
+      candidate: null,
     });
     const missingMetadataView = render(<App />);
     expect(useApplicationStore.getState()).toMatchObject({
-    jobStatus: "failed",
-    feedback: "The share payload is missing reconstruction metadata.",
+      jobStatus: "failed",
+      feedback: "The share payload is missing reconstruction metadata.",
     });
     missingMetadataView.unmount();
 
     const pipeline = pipelineTestHooks.instance as ReturnType<
-    typeof import("./core/generation/browserPipeline").createBrowserPipeline
+      typeof import("./core/generation/browserPipeline").createBrowserPipeline
     >;
     vi.spyOn(pipeline, "generate")
-    .mockRejectedValueOnce(new Error("reconstruction rejected"))
-    .mockRejectedValueOnce("unknown reconstruction failure");
+      .mockRejectedValueOnce(new Error("reconstruction rejected"))
+      .mockRejectedValueOnce("unknown reconstruction failure");
 
     vi.mocked(readSharePayloadFromUrl).mockReturnValueOnce({
-    snapshot,
-    candidate: null,
-    candidateIndex: 0,
-    candidateId: "expected-candidate",
+      snapshot,
+      candidate: null,
+      candidateIndex: 0,
+      candidateId: "expected-candidate",
     });
     useApplicationStore.setState({
-    jobStatus: "idle",
-    renderedDesignId: null,
-    renderedCandidate: null,
-    feedback: "Ready",
-    progress: null,
+      jobStatus: "idle",
+      renderedDesignId: null,
+      renderedCandidate: null,
+      feedback: "Ready",
+      progress: null,
     });
     const errorView = render(<App />);
     await waitFor(() =>
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "reconstruction rejected",
-    ),
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "reconstruction rejected",
+      ),
     );
     errorView.unmount();
 
     vi.mocked(readSharePayloadFromUrl).mockReturnValueOnce({
-    snapshot,
-    candidate: null,
-    candidateIndex: 0,
-    candidateId: "expected-candidate",
+      snapshot,
+      candidate: null,
+      candidateIndex: 0,
+      candidateId: "expected-candidate",
     });
     useApplicationStore.setState({
-    jobStatus: "idle",
-    renderedDesignId: null,
-    renderedCandidate: null,
-    feedback: "Ready",
-    progress: null,
+      jobStatus: "idle",
+      renderedDesignId: null,
+      renderedCandidate: null,
+      feedback: "Ready",
+      progress: null,
     });
     const unknownErrorView = render(<App />);
     await waitFor(() =>
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Unable to reconstruct the share payload.",
-    ),
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Unable to reconstruct the share payload.",
+      ),
     );
     unknownErrorView.unmount();
 
     vi.mocked(readSharePayloadFromUrl).mockImplementationOnce(() => {
-    throw "unknown payload failure";
+      throw "unknown payload failure";
     });
     useApplicationStore.setState({
-    jobStatus: "idle",
-    renderedDesignId: null,
-    renderedCandidate: null,
-    feedback: "Ready",
-    progress: null,
+      jobStatus: "idle",
+      renderedDesignId: null,
+      renderedCandidate: null,
+      feedback: "Ready",
+      progress: null,
     });
     render(<App />);
     expect(screen.getByRole("status")).toHaveTextContent(
-    "Unable to reconstruct the share payload.",
+      "Unable to reconstruct the share payload.",
     );
     const callbacks = pipelineTestHooks.options as BrowserPipelineOptions;
     callbacks.onPublish(candidate, snapshot);

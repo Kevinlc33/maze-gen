@@ -15,6 +15,7 @@ The existing project is a Vite/React starter and has no implementation of the ma
 - Add seeded candidate generation, a configurable structural-complexity target, difficulty metrics, and bounded, incremental, deterministic candidate evaluation.
 - Add a read-only SVG viewport with zoom, pan, fit, overlays, progress, and cancellation.
 - Add PNG/SVG export, versioned project JSON, and versioned, safety-validated share links.
+- Close accepted audit findings F-54–F-58 with typed progression and door controls, independently revalidated transactional project imports, structural-metric readouts, production and cross-browser acceptance evidence, and live functional review.
 - Keep unimplemented Save, Load, and Share operations visibly unavailable and report success only after the operation completes.
 - Add focused unit, property, integration, and end-to-end coverage for physical and logical correctness.
 
@@ -45,4 +46,5 @@ None.
 - Requires Web Workers and static-hosting-compatible browser APIs.
 - The PRD in `docs/storyDetails.md` and the approved `docs/maze-geometry-architecture.md` provide product intent; reconciled OpenSpec requirements govern implementation and acceptance. The approved geometry architecture supersedes conflicting prior perimeter and topology-sizing assumptions.
 - PRD FR-025 and FR-030–031 govern explicit objective actions, required progression data, and full-progression verification.
+- Audit follow-up preserves `ProgressionConfigurationV1`, deterministic candidate anchor resolution, existing structural-metric formulas, the V4 geometry boundary, and all 100% per-file coverage thresholds. Imported verification metadata is not authoritative evidence.
 - Product roadmap: V1 orthogonal; V2 multi-level; V3 hidden message mazes; V4 circular and mixed geometry.

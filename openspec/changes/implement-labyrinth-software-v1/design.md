@@ -197,9 +197,35 @@ The combined candidate algorithm version includes `progression-anchor-resolution
 
 Persist progression schema versions and logical IDs in project and share payloads. Unsupported progression versions fail explicitly. Payload versions that predate progression configuration may remain loadable as absent progression only where the existing version-compatibility policy supports them; such payloads never imply full-progression verification.
 
+### 16. Parameter-driven progression controls and structural readouts
+
+Expose required and optional objective counts, unordered or ordered required progression, required-objective ordering, objective and exit dependencies, portal counts and dependencies, and all four V1 portal types through typed controls. The controls create stable logical IDs and anchors; users do not author progression JSON or manually place doors or objectives. Keep the existing `ProgressionConfigurationV1` schema and resolve logical anchors deterministically against each generated candidate's authoritative physical navigation. Production acceptance must show that configured secret and restricted portals reach the real candidate pipeline and retain type, dependency, mapping, and verification provenance.
+
+Display the existing achieved structural metrics—junction density, branching degree, dead-end density, total corridor length, loop structure, and alternative-route availability—from the selected candidate's validated physical navigation. Keep the configured topology target and weighted difficulty visibly distinct. Do not change metric formulas or present a target, estimate, or imported claim as an achieved measurement.
+
+Rationale: raw JSON editing is not a user-facing configuration control, and engine support alone does not establish that a user can configure or inspect these features.
+
+### 17. Project imports are independently revalidated and transactional
+
+Decode a project into temporary state. Independently reconstruct navigation and physical clearance from the persisted wall footprints and authoritative solid regions, validate chambers, portals, and connectivity, and recompute or verify every derived result that will be published, including progression verification and structural evidence. Persisted verification flags, routes, metrics, and provenance are claims to check, never substitutes for reconstructed evidence. Reject mismatched or unsupported evidence explicitly, or expose it as unavailable only where the existing contract permits; never silently downgrade verification scope.
+
+Publish configuration, geometry, and derived evidence as one atomic state transition only after all applicable checks succeed. Any decoding, physical-validation, provenance, or derived-evidence failure leaves the previously displayed project and configuration unchanged. Loading explicit geometry remains distinct from regenerating geometry from a seed.
+
+Rationale: persisted metadata can be stale or inconsistent with the physical state. Staging and independent reconstruction prevent untrusted claims or partial imports from replacing a known-good project.
+
+### 18. V1 acceptance evidence and order
+
+Map V1 physical-validation acceptance to independently specified fixtures executed through production generation or import paths. The evidence must reconstruct traversability from actual wall and solid surfaces, measure clearances between physical wall surfaces, and establish chamber area and access from constructed geometry; checked task boxes or metadata-only assertions do not satisfy these criteria. Curved, polar, and mixed-specific portions remain deferred to V4.
+
+Close import verification first, then typed controls and structural readouts, then production integration and the complete browser workflow matrix in Chrome, Firefox, and Edge. Product-owner live functional acceptance follows those automated checks and must precede final coverage remediation. Preserve Package A and the unchanged 100% per-file statement, branch, function, and line thresholds; do not broaden V1 or weaken a gate.
+
+Rationale: the V1 completion claim requires independently evidenced production behavior and a live acceptance gate, not isolated engine support or coverage numbers.
+
 ## Risks / Trade-offs
 
 - Physical free-space reconstruction is algorithmically complex → Use robust orthogonal decomposition and independently test physical clearance and connectivity.
+- A persisted project may contain stale or fabricated derived evidence → Reconstruct physical navigation and verify derived claims before atomic publication; leave current state untouched on failure.
+- Typed controls and readouts may diverge from core contracts → Bind controls to the existing progression schema and display only metrics from validated selected-candidate evidence.
 - Circular and mixed geometry are deferred to V4 → Revisit their construction, verification, and resource contracts as a separate approved scope.
 - Three-tier optimization may produce partial progress → Display stage and candidate counts separately and never infer a conclusive status.
 - Streaming worker completion may tempt first-result publication → Keep candidate identity and final selection independent of completion order; label partial searches incomplete.

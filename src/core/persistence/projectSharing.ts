@@ -1,8 +1,34 @@
 import { CANDIDATE_GENERATOR_ALGORITHM_VERSION } from "../algorithmVersions";
 import type { ConfigurationSnapshot } from "../config/configurationStore";
-import type { RenderedCandidate } from "../generation/browserPipelineProtocol";
+import { deriveCandidateId, deriveCandidateSeed } from "../config/seed";
+import type { CandidateAnchorMapping } from "../domain/types";
+import { type VerifiedCandidate } from "../generation/candidatePipeline";
+import {
+  planCandidateAnchorMappings,
+  resolveCandidateAnchorMappings,
+} from "../generation/progressionAnchors";
+import { selectProductionWallToggle } from "../generation/productionWallToggle";
+import {
+  analyzeStructuralComplexity,
+  type StructuralComplexityResult,
+} from "../optimization/structuralComplexity";
+import { analyzeDifficultyMetrics } from "../optimization/difficultyMetrics";
+import { scoreDifficulty } from "../optimization/difficultyScoring";
+import { buildValidatedDifficultyEvidence } from "../optimization/validatedDifficultyEvidence";
 import { validateMazeConfig, validateChambers } from "../config/validation";
-import { validateProgressionConfiguration } from "../config/progressionConfiguration";
+import {
+  preflightProgressionResourceLimitJson,
+  progressionResourceLimitIssues,
+  validateProgressionConfiguration,
+} from "../config/progressionConfiguration";
+import { validatePhysicalCandidate } from "../navigation/physicalNavigation";
+import {
+  isFullProgressionRankingEligible,
+  verifySolvability,
+  type ProgressionVerificationConfig,
+} from "../verification/finiteStateVerifier";
+import { buildVerifiedCompletionRoute } from "../verification/verifiedCompletionRoute";
+import type { RenderedCandidate } from "../generation/browserPipelineProtocol";
 import { metersToLength, unitLabel } from "../geometry/units";
 
 export const PROJECT_SCHEMA_VERSION = 1;
@@ -15,6 +41,16 @@ export interface PersistencePayload {
   generatorAlgorithmVersion: string;
   snapshot: ConfigurationSnapshot;
   candidate: RenderedCandidate;
+}
+
+function assertProgressionResourceBudget(
+  input: ConfigurationSnapshot["progressionInput"],
+): void {
+  if (input.status !== "configured") return;
+  const issues = progressionResourceLimitIssues(input.configuration);
+  if (issues.length > 0) {
+    throw new Error(issues.map(({ message }) => message).join(" "));
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -50,6 +86,7 @@ export function createProjectPayload(
   candidate: RenderedCandidate,
   snapshot: ConfigurationSnapshot,
 ): PersistencePayload {
+  assertProgressionResourceBudget(snapshot.progressionInput);
   return {
     schemaVersion: PROJECT_SCHEMA_VERSION,
     generatorAlgorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
@@ -72,7 +109,365 @@ export interface DecodedPersistenceResult {
   candidateId?: string;
 }
 
+type PersistedCandidate = Omit<VerifiedCandidate, "navigation"> & {
+  navigation: unknown;
+};
+
+function canonicalEvidence(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalEvidence);
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, canonicalEvidence(value[key])]),
+  );
+}
+
+function assertEvidenceMatches(
+  label: string,
+  imported: unknown,
+  reconstructed: unknown,
+): void {
+  if (
+    JSON.stringify(canonicalEvidence(imported)) !==
+    JSON.stringify(canonicalEvidence(reconstructed))
+  ) {
+    throw new Error(`The project ${label} evidence is stale or inconsistent.`);
+  }
+}
+
+function validatedCandidate(candidate: RenderedCandidate): PersistedCandidate {
+  validatePersistenceCandidate(candidate);
+  return candidate as unknown as PersistedCandidate;
+}
+
+export function revalidateProjectCandidate(
+  importedCandidate: RenderedCandidate,
+  snapshot: ConfigurationSnapshot,
+): RenderedCandidate {
+  const candidate = validatedCandidate(importedCandidate);
+  const { metadata } = candidate;
+  if (
+    !Number.isSafeInteger(metadata.candidateIndex) ||
+    metadata.candidateIndex < 0 ||
+    metadata.id !== candidate.geometry.levelId ||
+    metadata.seed !==
+      deriveCandidateSeed(snapshot.config.seed, metadata.candidateIndex) ||
+    candidate.topology.seed !== metadata.seed
+  ) {
+    throw new Error("The project candidate identity or seed is inconsistent.");
+  }
+
+  const isToggleMode = snapshot.config.solvabilityMode !== "standard-solvable";
+  let baseGeometry = candidate.geometry;
+  let baseTopology = candidate.topology;
+  if (snapshot.config.solvabilityMode === "single-wall-removal") {
+    if (!candidate.togglePair) {
+      throw new Error("The project is missing its wall-toggle evidence.");
+    }
+    baseGeometry = candidate.togglePair.withoutWall.geometry;
+    baseTopology = candidate.togglePair.withoutWall.topology;
+  }
+
+  if (
+    baseGeometry.levelId !== metadata.id ||
+    baseTopology.seed !== metadata.seed
+  ) {
+    throw new Error("The project base geometry has inconsistent provenance.");
+  }
+
+  let plannedMappings: readonly CandidateAnchorMapping[] = [];
+  let progression: ProgressionVerificationConfig | null = null;
+  if (snapshot.progressionInput.status === "configured") {
+    const planning = planCandidateAnchorMappings(
+      snapshot.progressionInput.configuration,
+      baseTopology,
+      metadata.seed,
+    );
+    if (planning.status !== "resolved") {
+      throw new Error(
+        `Project progression anchor ${planning.anchorId} could not be reconstructed: ${planning.reason}.`,
+      );
+    }
+    plannedMappings = planning.mappings;
+  } else if (snapshot.progressionInput.status === "invalid") {
+    throw new Error("The project progression configuration is invalid.");
+  }
+
+  if (
+    deriveCandidateId(
+      snapshot,
+      metadata.candidateIndex,
+      CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+      plannedMappings,
+      baseGeometry.solidRegions,
+      baseGeometry.endpointPlacement,
+    ) !== metadata.id
+  ) {
+    throw new Error(
+      "The project candidate identity does not match its inputs.",
+    );
+  }
+
+  const basePhysical = validatePhysicalCandidate(
+    baseTopology,
+    baseGeometry,
+    snapshot.config.minimumPassageWidthMeters,
+  );
+  if (basePhysical.status === "incomplete") {
+    throw new Error(
+      "Physical navigation reconstruction reached its resource limit.",
+    );
+  }
+  if (!basePhysical.validatedNavigation) {
+    throw new Error(
+      basePhysical.connectivityMismatches[0]?.message ??
+        basePhysical.navigation.issues[0]?.message ??
+        "The persisted physical geometry failed independent validation.",
+    );
+  }
+
+  if (snapshot.progressionInput.status === "configured") {
+    const resolution = resolveCandidateAnchorMappings(
+      snapshot.progressionInput.configuration,
+      plannedMappings,
+      basePhysical.validatedNavigation,
+    );
+    if (resolution.status !== "resolved") {
+      throw new Error(
+        `Project progression anchor ${resolution.anchorId ?? "(unknown)"} could not be resolved: ${resolution.reason}.`,
+      );
+    }
+    progression = resolution.progression;
+  }
+
+  const baseVerification = verifySolvability(
+    basePhysical.validatedNavigation,
+    progression,
+  );
+  if (
+    baseVerification.status === "verification-incomplete" ||
+    baseVerification.status === "invalid-geometry"
+  ) {
+    throw new Error(
+      `The persisted project could not be conclusively verified: ${
+        "reason" in baseVerification
+          ? baseVerification.reason
+          : "invalid physical geometry"
+      }.`,
+    );
+  }
+
+  let togglePair: VerifiedCandidate["togglePair"] = null;
+  if (isToggleMode) {
+    if (!progression) {
+      throw new Error(
+        "Wall-toggle project imports require explicit progression configuration.",
+      );
+    }
+    const toggle = selectProductionWallToggle(
+      baseGeometry,
+      baseTopology,
+      progression,
+      snapshot.config,
+      snapshot.wallPlacementPreference,
+      () => false,
+    );
+    if (toggle.status !== "complete") {
+      throw new Error(
+        toggle.status === "no-match"
+          ? "The persisted wall-toggle state could not be independently reproduced."
+          : "Wall-toggle verification reached its resource limit.",
+      );
+    }
+    togglePair = toggle.pair;
+  } else if (candidate.togglePair !== null) {
+    throw new Error("The project contains unsupported wall-toggle evidence.");
+  }
+
+  const selectedState =
+    snapshot.config.solvabilityMode === "single-wall-removal"
+      ? togglePair!.withWall
+      : snapshot.config.solvabilityMode === "single-wall-addition"
+        ? togglePair?.withoutWall
+        : null;
+  const selectedGeometry = selectedState?.geometry ?? baseGeometry;
+  const selectedTopology = selectedState?.topology ?? baseTopology;
+  const selectedNavigation =
+    selectedState?.navigation ?? basePhysical.validatedNavigation;
+  const verification = selectedState?.verification ?? baseVerification;
+
+  if (
+    selectedGeometry !== candidate.geometry &&
+    JSON.stringify(canonicalEvidence(selectedGeometry)) !==
+      JSON.stringify(canonicalEvidence(candidate.geometry))
+  ) {
+    throw new Error(
+      "The persisted candidate geometry does not match its verified state.",
+    );
+  }
+  assertEvidenceMatches("topology", candidate.topology, selectedTopology);
+
+  if (
+    verification.status !== "solvable" &&
+    !(
+      snapshot.config.solvabilityMode === "single-wall-removal" &&
+      verification.status === "unsolvable"
+    )
+  ) {
+    throw new Error("The persisted candidate has no publishable verification.");
+  }
+
+  const semanticBoundaryRegionIds = [
+    ...new Set(progression?.objectives.map(({ regionId }) => regionId) ?? []),
+  ];
+  const structuralComplexity: StructuralComplexityResult =
+    analyzeStructuralComplexity(selectedNavigation, semanticBoundaryRegionIds);
+
+  let difficulty: VerifiedCandidate["difficulty"] = null;
+  if (snapshot.config.strategy === "optimize-preferences") {
+    if (!progression) {
+      throw new Error(
+        "Preference-optimized project imports require configured progression.",
+      );
+    }
+    const evidence = buildValidatedDifficultyEvidence(
+      basePhysical.validatedNavigation,
+      progression,
+      baseVerification,
+    );
+    if (evidence.status !== "complete") {
+      throw new Error(
+        `The project difficulty evidence is ${evidence.status}: ${evidence.reason}.`,
+      );
+    }
+    const metrics = analyzeDifficultyMetrics(evidence.evidence);
+    if (metrics.status !== "complete") {
+      throw new Error(
+        `The project difficulty analysis is ${metrics.status}: ${
+          "reason" in metrics ? metrics.reason : "no qualifying completion"
+        }.`,
+      );
+    }
+    const score = scoreDifficulty(metrics.raw, snapshot.difficultyWeights);
+    if (score.status !== "scored") {
+      throw new Error(
+        `The project difficulty score is invalid: ${score.field}/${score.reason}.`,
+      );
+    }
+    difficulty = {
+      scope: togglePair ? "wall-removed" : "selected",
+      score,
+    };
+  }
+
+  const objectiveLocations =
+    progression?.objectives.flatMap((objective) => {
+      const mapping = progression.provenance?.anchorMappings.find(
+        (entry) =>
+          entry.kind === "objective-location" &&
+          entry.anchorId === objective.anchorId,
+      );
+      return mapping?.kind === "objective-location"
+        ? [
+            {
+              id: objective.id,
+              required: objective.required,
+              position: { ...mapping.position },
+            },
+          ]
+        : [];
+    }) ?? [];
+  const completionRoute = progression
+    ? buildVerifiedCompletionRoute(selectedNavigation, progression)
+    : null;
+  const modificationCandidates: VerifiedCandidate["modificationCandidates"] =
+    progression
+      ? {
+          status: "unavailable",
+          entries: [],
+          reason: "Modification evidence must be regenerated after import.",
+        }
+      : {
+          status: "unavailable",
+          entries: [],
+          reason: "Explicit progression configuration is required.",
+        };
+
+  const reconstructed: VerifiedCandidate = {
+    metadata: {
+      id: metadata.id,
+      algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+      candidateIndex: metadata.candidateIndex,
+      seed: metadata.seed,
+      verificationStatus: verification.status,
+      verificationScope: verification.scope,
+      verificationProvenance: verification.provenance,
+      fullyVerified:
+        verification.provenance !== null &&
+        isFullProgressionRankingEligible(verification, verification.provenance),
+    },
+    geometry: selectedGeometry,
+    topology: selectedTopology,
+    navigation: selectedNavigation,
+    verification,
+    structuralComplexity,
+    togglePair,
+    difficulty,
+    progression,
+    objectiveLocations,
+    completionRoute,
+    modificationCandidates,
+  };
+
+  assertEvidenceMatches("metadata", candidate.metadata, reconstructed.metadata);
+  assertEvidenceMatches("geometry", candidate.geometry, reconstructed.geometry);
+  assertEvidenceMatches(
+    "navigation",
+    candidate.navigation,
+    reconstructed.navigation,
+  );
+  assertEvidenceMatches(
+    "verification",
+    candidate.verification,
+    reconstructed.verification,
+  );
+  assertEvidenceMatches(
+    "progression",
+    candidate.progression,
+    reconstructed.progression,
+  );
+  assertEvidenceMatches(
+    "structural",
+    candidate.structuralComplexity,
+    reconstructed.structuralComplexity,
+  );
+  assertEvidenceMatches(
+    "wall-toggle",
+    candidate.togglePair,
+    reconstructed.togglePair,
+  );
+  assertEvidenceMatches(
+    "difficulty",
+    candidate.difficulty,
+    reconstructed.difficulty,
+  );
+  assertEvidenceMatches(
+    "objective-location",
+    candidate.objectiveLocations,
+    reconstructed.objectiveLocations,
+  );
+  assertEvidenceMatches(
+    "completion-route",
+    candidate.completionRoute,
+    reconstructed.completionRoute,
+  );
+  return reconstructed;
+}
+
 export function parseProjectJson(text: string): DecodedPersistenceResult {
+  const resourceIssue = preflightProgressionResourceLimitJson(text, "project");
+  if (resourceIssue) throw new Error(resourceIssue.message);
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -104,8 +499,29 @@ export function parseProjectJson(text: string): DecodedPersistenceResult {
 }
 
 function validatePersistenceSnapshot(snapshot: ConfigurationSnapshot): void {
-  if (!isRecord(snapshot.config)) {
+  if (
+    !isRecord(snapshot.config) ||
+    !Array.isArray(snapshot.chambers) ||
+    !isRecord(snapshot.difficultyWeights) ||
+    !isRecord(snapshot.progressionInput)
+  ) {
     throw new Error("The project configuration is invalid.");
+  }
+  assertProgressionResourceBudget(snapshot.progressionInput);
+  if (
+    !["automatic", "early", "middle", "late"].includes(
+      snapshot.wallPlacementPreference,
+    ) ||
+    !Number.isSafeInteger(snapshot.editRevision) ||
+    snapshot.editRevision < 0
+  ) {
+    throw new Error("The project configuration metadata is invalid.");
+  }
+  if (
+    snapshot.progressionInput.status !== "absent" &&
+    snapshot.progressionInput.status !== "configured"
+  ) {
+    throw new Error("The project progression configuration is invalid.");
   }
   const issues = [
     ...validateMazeConfig(snapshot.config),
@@ -167,9 +583,21 @@ function validatePersistenceCandidate(candidate: RenderedCandidate): void {
   }
   const geometryRecord = candidate.geometry as unknown as {
     walls?: unknown[];
+    solidRegions?: unknown[];
+    chambers?: unknown[];
+    portals?: unknown[];
   };
   if (
-    Array.isArray(geometryRecord.walls) &&
+    !Array.isArray(geometryRecord.walls) ||
+    !Array.isArray(geometryRecord.solidRegions) ||
+    !Array.isArray(geometryRecord.chambers) ||
+    !Array.isArray(geometryRecord.portals) ||
+    !Array.isArray(candidate.topology.nodes) ||
+    !Array.isArray(candidate.topology.edges)
+  ) {
+    throw new Error("The project candidate is missing physical geometry data.");
+  }
+  if (
     geometryRecord.walls.some(
       (wall) => isRecord(wall) && wall.kind !== "straight",
     )
@@ -184,6 +612,7 @@ export function encodeSharePayload(
   candidate: RenderedCandidate,
   snapshot: ConfigurationSnapshot,
 ): string {
+  assertProgressionResourceBudget(snapshot.progressionInput);
   const candidateIndex =
     typeof candidate.metadata.candidateIndex === "number"
       ? candidate.metadata.candidateIndex
@@ -221,6 +650,11 @@ export function decodeSharePayload(encoded: string): DecodedPersistenceResult {
   if (decoded.length > MAX_SHARE_DECODED_LENGTH) {
     throw new Error("The share payload exceeds the decoded size limit.");
   }
+  const resourceIssue = preflightProgressionResourceLimitJson(
+    decoded,
+    "project",
+  );
+  if (resourceIssue) throw new Error(resourceIssue.message);
   let value: unknown;
   try {
     value = JSON.parse(decoded);

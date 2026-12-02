@@ -340,6 +340,76 @@ describe("validated difficulty evidence adapter", () => {
     expect(completionState?.completionFlags.goal).toBe(true);
   });
 
+  it("preserves explicit required-objective order for optimized difficulty analysis", () => {
+    const candidate = referenceCandidate();
+    const objectiveRegion = candidate.navigation.regions.find(
+      (regionId) =>
+        regionId !== candidate.navigation.entranceRegionId &&
+        regionId !== candidate.navigation.exitRegionId,
+    );
+    if (!objectiveRegion)
+      throw new Error("Expected an interior objective fixture location.");
+    const routeLocation = candidate.navigation.routeLocations.find(
+      (location) => location.id === `route-node:${objectiveRegion}`,
+    );
+    if (!routeLocation)
+      throw new Error("Expected a physically mapped objective location.");
+    const anchorMappings = [
+      {
+        anchorId: "goal-a-anchor",
+        kind: "objective-location" as const,
+        regionId: objectiveRegion,
+        position: { ...routeLocation.position },
+      },
+      {
+        anchorId: "goal-b-anchor",
+        kind: "objective-location" as const,
+        regionId: objectiveRegion,
+        position: { ...routeLocation.position },
+      },
+    ];
+    const progression: ProgressionVerificationConfig = {
+      progressionMode: "ordered",
+      orderedRequiredObjectiveIds: ["goal-b", "goal-a"],
+      objectives: [
+        {
+          id: "goal-a",
+          anchorId: "goal-a-anchor",
+          regionId: objectiveRegion,
+          required: true,
+          dependencies: ["goal-b"],
+        },
+        {
+          id: "goal-b",
+          anchorId: "goal-b-anchor",
+          regionId: objectiveRegion,
+          required: true,
+          dependencies: [],
+        },
+      ],
+      exitDependencies: ["goal-a"],
+      provenance: { schemaVersion: 1, anchorMappings },
+    };
+    const verification = verifySolvability(candidate.navigation, progression);
+    if (verification.status !== "solvable") {
+      throw new Error("Expected the ordered objectives to be reachable.");
+    }
+
+    const result = buildValidatedDifficultyEvidence(
+      candidate.navigation,
+      progression,
+      verification,
+    );
+
+    expect(result.status).toBe("complete");
+    if (result.status !== "complete") return;
+    expect(result.evidence.orderedRequiredObjectiveIds).toEqual([
+      "goal-b",
+      "goal-a",
+    ]);
+    expect(analyzeDifficultyMetrics(result.evidence).status).toBe("complete");
+  });
+
   it("rejects unvalidated or navigation-only evidence before metric analysis", () => {
     const candidate = referenceCandidate();
     const navigationOnly = verifySolvability(candidate.navigation, null);

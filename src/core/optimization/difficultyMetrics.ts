@@ -54,6 +54,7 @@ export type DifficultyGraphCompleteness =
 export interface DifficultyEvidence {
   completeness: DifficultyGraphCompleteness;
   progressionMode: "ordered" | "unordered";
+  orderedRequiredObjectiveIds?: readonly string[];
   states: readonly DifficultyState[];
   transitions: readonly DifficultyTransition[];
   objectives: readonly DifficultyObjective[];
@@ -339,6 +340,39 @@ function validateProgression(evidence: DifficultyEvidence): boolean {
   for (const dependency of evidence.exitDependencies) {
     if (!known.has(dependency)) return false;
   }
+  const requiredIds = new Set(
+    evidence.objectives.filter(({ required }) => required).map(({ id }) => id),
+  );
+  const orderedRequiredIds = evidence.orderedRequiredObjectiveIds;
+  if (
+    (evidence.progressionMode === "unordered" &&
+      orderedRequiredIds !== undefined) ||
+    (orderedRequiredIds !== undefined &&
+      (orderedRequiredIds.length !== requiredIds.size ||
+        new Set(orderedRequiredIds).size !== orderedRequiredIds.length ||
+        orderedRequiredIds.some((id) => !requiredIds.has(id))))
+  ) {
+    return false;
+  }
+  if (orderedRequiredIds !== undefined) {
+    const sequenceIndex = new Map(
+      orderedRequiredIds.map((id, index) => [id, index]),
+    );
+    for (const objective of evidence.objectives) {
+      if (!objective.required) continue;
+      const objectiveIndex = sequenceIndex.get(objective.id);
+      if (objectiveIndex === undefined) return false;
+      for (const dependencyId of objective.dependencies) {
+        const dependencyIndex = sequenceIndex.get(dependencyId);
+        if (
+          dependencyIndex !== undefined &&
+          dependencyIndex >= objectiveIndex
+        ) {
+          return false;
+        }
+      }
+    }
+  }
   const dependents = new Map(objectiveIds.map((id) => [id, [] as string[]]));
   const dependencyCounts = new Map<string, number>();
   for (const objective of evidence.objectives) {
@@ -371,18 +405,20 @@ function availableObjectives(
 ): DifficultyObjective[] {
   const nextRequired =
     evidence.progressionMode === "ordered"
-      ? evidence.objectives.find(
-          ({ id, required }) => required && !state.completionFlags[id],
-        )
+      ? evidence.orderedRequiredObjectiveIds
+        ? evidence.orderedRequiredObjectiveIds.find(
+            (id) => !state.completionFlags[id],
+          )
+        : evidence.objectives.find(
+            ({ id, required }) => required && !state.completionFlags[id],
+          )?.id
       : undefined;
   return evidence.objectives.filter(
     (objective) =>
       objective.locationId === state.locationId &&
       !state.completionFlags[objective.id] &&
       objective.dependencies.every((id) => state.completionFlags[id]) &&
-      (!objective.required ||
-        !nextRequired ||
-        objective.id === nextRequired.id),
+      (!objective.required || !nextRequired || objective.id === nextRequired),
   );
 }
 

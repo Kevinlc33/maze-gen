@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  cloneProgressionConfigurationInput,
   parseProgressionConfigurationJson,
+  preflightProgressionResourceLimitJson,
+  progressionResourceLimitIssues,
+  PROGRESSION_RESOURCE_BUDGETS,
   validateProgressionConfiguration,
 } from "./progressionConfiguration";
 import type { ProgressionConfigurationV1 } from "../domain/types";
@@ -33,6 +37,38 @@ const validOrderedConfiguration: ProgressionConfigurationV1 = {
   exitDependencies: ["second"],
   orderedRequiredObjectiveIds: ["first", "second"],
 };
+
+function resourceBudgetConfiguration(
+  objectiveCount: number = PROGRESSION_RESOURCE_BUDGETS.objectives,
+  portalCount: number = PROGRESSION_RESOURCE_BUDGETS.portals,
+  dependencyCount: number = PROGRESSION_RESOURCE_BUDGETS.dependencies,
+): ProgressionConfigurationV1 {
+  return {
+    schemaVersion: 1,
+    mode: "unordered",
+    anchors: Array.from(
+      { length: objectiveCount + portalCount },
+      (_, index) => ({
+        id: `anchor-${index}`,
+        kind: index < objectiveCount ? "objective-location" : "portal-location",
+      }),
+    ),
+    objectives: Array.from({ length: objectiveCount }, (_, index) => ({
+      id: `objective-${index}`,
+      anchorId: `anchor-${index}`,
+      required: false,
+      dependencies:
+        index === 0 ? Array(dependencyCount).fill("objective-0") : [],
+    })),
+    portals: Array.from({ length: portalCount }, (_, index) => ({
+      id: `portal-${index}`,
+      anchorId: `anchor-${objectiveCount + index}`,
+      type: "ordinary",
+      dependencies: [],
+    })),
+    exitDependencies: [],
+  };
+}
 
 describe("progression configuration", () => {
   it("accepts shared objective locations and equal IDs in distinct typed namespaces", () => {
@@ -388,6 +424,88 @@ describe("progression configuration", () => {
         orderedRequiredObjectiveIds: ["first", 2],
       }).some(({ message }) => message.includes("exact permutation")),
     ).toBe(true);
+  });
+
+  it("accepts aggregate progression budgets at their exact boundaries", () => {
+    const configuration = resourceBudgetConfiguration();
+
+    expect(progressionResourceLimitIssues(configuration)).toEqual([]);
+    expect(
+      preflightProgressionResourceLimitJson(
+        JSON.stringify(configuration),
+        "configuration",
+      ),
+    ).toBeNull();
+  });
+
+  it("scopes project preflight limits to persisted progression configuration", () => {
+    const projectText = JSON.stringify({
+      candidate: {
+        progression: resourceBudgetConfiguration(
+          PROGRESSION_RESOURCE_BUDGETS.objectives + 1,
+          0,
+          0,
+        ),
+      },
+      snapshot: { progressionInput: { status: "absent" } },
+    });
+
+    expect(
+      preflightProgressionResourceLimitJson(projectText, "project"),
+    ).toBeNull();
+  });
+
+  it("reports resource limits before cloning, dependency traversal, or generation", () => {
+    const cases = [
+      resourceBudgetConfiguration(
+        PROGRESSION_RESOURCE_BUDGETS.objectives + 1,
+        0,
+        0,
+      ),
+      resourceBudgetConfiguration(
+        0,
+        PROGRESSION_RESOURCE_BUDGETS.portals + 1,
+        0,
+      ),
+      resourceBudgetConfiguration(
+        1,
+        0,
+        PROGRESSION_RESOURCE_BUDGETS.dependencies + 1,
+      ),
+    ];
+
+    for (const configuration of cases) {
+      expect(progressionResourceLimitIssues(configuration)[0]).toMatchObject({
+        field: "progression.resource-limit",
+        message: expect.stringContaining("Progression resource limit exceeded"),
+      });
+      expect(() =>
+        cloneProgressionConfigurationInput({
+          status: "configured",
+          configuration,
+        }),
+      ).toThrow("Progression resource limit exceeded");
+    }
+
+    const overBudget = resourceBudgetConfiguration(
+      PROGRESSION_RESOURCE_BUDGETS.objectives + 1,
+      0,
+      0,
+    );
+    expect(
+      preflightProgressionResourceLimitJson(
+        JSON.stringify(overBudget),
+        "configuration",
+      ),
+    ).toMatchObject({
+      message: expect.stringContaining("Progression resource limit exceeded"),
+    });
+    expect(
+      parseProgressionConfigurationJson(JSON.stringify(overBudget)),
+    ).toMatchObject({
+      status: "invalid",
+      message: expect.stringContaining("Progression resource limit exceeded"),
+    });
   });
 
   it("distinguishes genuinely absent input from malformed or semantically invalid input", () => {

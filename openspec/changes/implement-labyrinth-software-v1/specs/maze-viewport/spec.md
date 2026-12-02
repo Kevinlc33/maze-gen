@@ -100,3 +100,15 @@ The rendered-design summary SHALL expose actual generated width and depth, the m
 #### Scenario: A generated design is inspected
 - **WHEN** a candidate is rendered
 - **THEN** displayed dimensions and corridor-width measurements SHALL come from physical geometry and achieved node count SHALL come from contracted logical topology
+
+### Requirement: Achieved structural metrics are inspectable
+
+The rendered-design summary SHALL display junction density, branching degree, dead-end density, total corridor length, loop structure, and alternative-route availability from the selected candidate's validated physical navigation and existing structural-metric formulas. It SHALL distinguish achieved measurements from the configured topology target and weighted difficulty and SHALL NOT present unvalidated imported metadata as measured evidence.
+
+#### Scenario: A validated candidate is inspected
+- **WHEN** a selected candidate has complete validated structural evidence
+- **THEN** the summary SHALL display the six achieved metrics with their existing definitions and candidate provenance
+
+#### Scenario: Structural analysis is incomplete or unavailable
+- **WHEN** structural evidence is absent, incompatible, or incomplete
+- **THEN** the interface SHALL report it as unavailable or incomplete and SHALL NOT substitute the configured target, difficulty score, or persisted unverified values

@@ -13,6 +13,10 @@ The application SHALL support current stable releases of Chrome, Firefox, and Ed
 - **WHEN** the static application loads in Chrome, Firefox, or Edge
 - **THEN** core generation, rendering, export, persistence, and sharing workflows SHALL operate without backend services
 
+#### Scenario: V1 functional workflows are acceptance-tested in each browser
+- **WHEN** production end-to-end acceptance is performed
+- **THEN** Chrome, Firefox, and Edge SHALL each exercise typed progression and door configuration, generation and verification, overlays, project import success and failure, export, and share reconstruction
+
 ### Requirement: Iframe delivery
 The application SHALL adapt to its embedding container and SHALL remain usable in iframe layouts.
 
@@ -47,3 +51,15 @@ A story SHALL require passing acceptance criteria and applicable automated tests
 #### Scenario: A story is considered complete
 - **WHEN** implementation and verification finish
 - **THEN** no known critical correctness defect SHALL remain and the static application SHALL be deployable
+
+### Requirement: Live acceptance precedes final coverage remediation
+
+V1 production and cross-browser functional acceptance SHALL be completed before the final coverage-remediation phase. Coverage SHALL retain 100% per-file statement, branch, function, and line thresholds; coverage completion SHALL NOT replace production integration, browser testing, or product-owner live acceptance.
+
+#### Scenario: Functional acceptance is not yet complete
+- **WHEN** production integration, the required cross-browser matrix, or product-owner live review remains open
+- **THEN** final coverage remediation and V1 release completion SHALL remain gated
+
+#### Scenario: Live functional acceptance is complete
+- **WHEN** task 12.4 is accepted with recorded build, browser, seed/configuration, and observed outcomes
+- **THEN** the remaining coverage remediation MAY proceed under the unchanged per-file thresholds and without exclusions
