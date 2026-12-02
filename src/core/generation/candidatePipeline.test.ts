@@ -812,21 +812,34 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     expect(outcome.candidate.structuralComplexity.status).toBe("complete");
   });
 
-  it("requires explicit progression for Optimize for Preferences", async () => {
+  it("normalizes absent progression for Optimize for Preferences", async () => {
     const harness = makeHarness(1);
     const snapshot = useConfigurationStore.getState().snapshotPending();
-    const outcome = await harness.pipeline.generate({
+    const job = harness.pipeline.generate({
       ...snapshot,
       config: { ...snapshot.config, strategy: "optimize-preferences" },
       progressionInput: { status: "absent" },
     });
-
-    expect(outcome).toMatchObject({ status: "failed" });
-    expect(outcome.status === "failed" ? outcome.message : "").toContain(
-      "requires explicit progression configuration",
-    );
-    expect(harness.workers.flatMap((worker) => worker.requests)).toHaveLength(
-      0,
+    await Promise.resolve();
+    await Promise.resolve();
+    const request = harness.workers[0].requests[0];
+    if (!request) throw new Error("Expected normalized generation request.");
+    expect(request.payload.configuration.progressionInput).toEqual({
+      status: "configured",
+      configuration: {
+        schemaVersion: 1,
+        mode: "unordered",
+        anchors: [],
+        objectives: [],
+        portals: [],
+        exitDependencies: [],
+      },
+    });
+    completeRequest(harness.workers[0]);
+    const outcome = await job;
+    expect(outcome.status).not.toBe("failed");
+    expect(harness.published[0]?.configuration.progressionInput.status).toBe(
+      "configured",
     );
   });
 
@@ -885,6 +898,13 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     if (outcome.status !== "complete")
       throw new Error("Expected generated candidate");
     const { geometry, topology } = outcome.candidate;
+    expect(outcome.candidate.metadata).toMatchObject({
+      verificationScope: "navigation-reachability",
+      fullyVerified: false,
+    });
+    expect(
+      outcome.candidate.verification.provenance?.progressionFingerprint,
+    ).toBeNull();
     const perimeterWall = geometry.walls.find(
       (wall) =>
         wall.kind === "straight" &&
@@ -2101,7 +2121,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
         [anotherSolid, solid],
       ),
     );
-    expect(first.algorithmVersion).toContain("topology-sizing-v9");
+    expect(first.algorithmVersion).toContain("topology-sizing-v10");
     expect(first.algorithmVersion).toContain("structural-complexity-v2");
     expect(first.geometry?.levelId).not.toBe(
       deriveCandidateId(

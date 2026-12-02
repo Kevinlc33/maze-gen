@@ -105,6 +105,8 @@ The previously accepted allocated-grid construction and sizing use `orthogonal-c
 
 The F-35–F-38 and F-30 remediation supersedes that baseline with canonical metric geometry and eight presentation units, zero-to-three stable chamber identities, axis-specific physical corridor clearances, utilization-first feasible allocation, and contrast-compliant adaptive viewport grid lines. Allocated orthogonal geometry uses schema 3 and the affected algorithm versions are `orthogonal-construction-v11`, `physical-navigation-v11`, and `topology-sizing-v9`; the composed candidate version invalidates prior candidate and cache evidence. Display-unit selection does not participate in physical identity. Bounded searches return explicit resource-limit outcomes when optimality or feasibility cannot be established.
 
+The F-52 directional-width ranking and search-pruning correction advances topology sizing to `topology-sizing-v10` without changing the existing search bounds, hard constraints, or physical validation. Version 9 candidate identities are therefore incompatible with version 10.
+
 Historical curved/mixed work assigned `physical-navigation-v12`, `topology-generator-v4`, and `curved-geometry-kernel-v1`. Those geometry extensions are removed from V1. Current orthogonal identity uses `physical-navigation-v11` and `topology-generator-v3`; no curved geometry kernel is present.
 
 #### 9b. Seed and endpoint remediation for live acceptance

@@ -91,7 +91,10 @@ export function createBrowserPipeline(options: BrowserPipelineOptions) {
     return created;
   };
   return {
-    generate(configuration: ConfigurationSnapshot): Promise<void> {
+    generate(
+      configuration: ConfigurationSnapshot,
+      reconstructionCandidateIndex?: number,
+    ): Promise<void> {
       if (disposed) throw new Error("Candidate pipeline has been disposed.");
       if (active) discardWorker();
       const currentWorker = ensureWorker();
@@ -99,7 +102,11 @@ export function createBrowserPipeline(options: BrowserPipelineOptions) {
       return new Promise((resolve, reject) => {
         active = { runId, resolve };
         try {
-          currentWorker.postMessage({ runId, configuration });
+          currentWorker.postMessage({
+            runId,
+            configuration,
+            reconstructionCandidateIndex,
+          });
           options.onStart();
         } catch (error) {
           active = null;

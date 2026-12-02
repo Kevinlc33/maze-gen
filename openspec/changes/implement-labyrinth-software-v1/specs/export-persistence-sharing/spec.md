@@ -207,6 +207,7 @@ Exported grid lines SHALL preserve every configured construction-increment inter
 #### Scenario: An export grid is rendered
 - **WHEN** a selected grid overlay is included in an export
 - **THEN** every required minor interval SHALL be present regardless of viewport zoom or screen size, and major lines SHALL remain distinguishable from minor lines
+- **AND** minor and major strokes SHALL use sufficiently contrasting embedded colors and widths for corridor and chamber backgrounds
 
 #### Scenario: An export is opened independently
 - **WHEN** an exported SVG is opened outside the application

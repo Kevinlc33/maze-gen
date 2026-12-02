@@ -6,7 +6,7 @@ import { validateProgressionConfiguration } from "../config/progressionConfigura
 import { metersToLength, unitLabel } from "../geometry/units";
 
 export const PROJECT_SCHEMA_VERSION = 1;
-export const SHARE_SCHEMA_VERSION = 1;
+export const SHARE_SCHEMA_VERSION = 2;
 export const MAX_SHARE_ENCODED_LENGTH = 12000;
 export const MAX_SHARE_DECODED_LENGTH = 16000;
 
@@ -67,7 +67,9 @@ export function serializeProjectJson(
 
 export interface DecodedPersistenceResult {
   snapshot: ConfigurationSnapshot;
-  candidate: RenderedCandidate;
+  candidate: RenderedCandidate | null;
+  candidateIndex?: number;
+  candidateId?: string;
 }
 
 export function parseProjectJson(text: string): DecodedPersistenceResult {
@@ -163,17 +165,44 @@ function validatePersistenceCandidate(candidate: RenderedCandidate): void {
       "The project candidate uses incompatible algorithm versions.",
     );
   }
+  const geometryRecord = candidate.geometry as unknown as {
+    walls?: unknown[];
+  };
+  if (
+    Array.isArray(geometryRecord.walls) &&
+    geometryRecord.walls.some(
+      (wall) => isRecord(wall) && wall.kind !== "straight",
+    )
+  ) {
+    throw new Error(
+      "The project contains unsupported curved or mixed geometry.",
+    );
+  }
 }
 
 export function encodeSharePayload(
   candidate: RenderedCandidate,
   snapshot: ConfigurationSnapshot,
 ): string {
+  const candidateIndex =
+    typeof candidate.metadata.candidateIndex === "number"
+      ? candidate.metadata.candidateIndex
+      : null;
+  if (
+    candidateIndex === null ||
+    !Number.isSafeInteger(candidateIndex) ||
+    candidateIndex < 0
+  ) {
+    throw new Error(
+      "The completed design has no reproducible candidate index.",
+    );
+  }
   const payload = JSON.stringify({
     schemaVersion: SHARE_SCHEMA_VERSION,
     generatorAlgorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
     snapshot,
-    candidate,
+    candidateIndex,
+    candidateId: candidate.metadata.id,
   });
   if (
     payload.length > MAX_SHARE_DECODED_LENGTH ||
@@ -211,14 +240,26 @@ export function decodeSharePayload(encoded: string): DecodedPersistenceResult {
   ) {
     throw new Error("The share link uses an incompatible generator version.");
   }
-  if (!isRecord(value.snapshot) || !isRecord(value.candidate)) {
-    throw new Error("The share payload is missing configuration or geometry.");
+  if (!isRecord(value.snapshot)) {
+    throw new Error("The share payload is missing configuration.");
+  }
+  if (
+    !Number.isSafeInteger(value.candidateIndex) ||
+    (value.candidateIndex as number) < 0 ||
+    typeof value.candidateId !== "string"
+  ) {
+    throw new Error(
+      "The share payload has invalid candidate reconstruction values.",
+    );
   }
   const snapshot = value.snapshot as unknown as ConfigurationSnapshot;
-  const candidate = value.candidate as unknown as RenderedCandidate;
   validatePersistenceSnapshot(snapshot);
-  validatePersistenceCandidate(candidate);
-  return { snapshot, candidate };
+  return {
+    snapshot,
+    candidate: null as unknown as RenderedCandidate,
+    candidateIndex: value.candidateIndex as number,
+    candidateId: value.candidateId,
+  };
 }
 
 export function createShareUrl(

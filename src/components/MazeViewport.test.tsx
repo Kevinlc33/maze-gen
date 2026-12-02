@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { MazeGeometry } from "../core/geometry/models";
 import { MazeViewport } from "./MazeViewport";
 
@@ -142,8 +142,8 @@ describe("read-only maze viewport", () => {
     expect(
       contrastRatio(major.getAttribute("stroke")!, "#ffffff"),
     ).toBeGreaterThanOrEqual(3);
-    expect(minor).toHaveAttribute("stroke-width", "1");
-    expect(major).toHaveAttribute("stroke-width", "1.5");
+    expect(minor).toHaveAttribute("stroke-width", "1.5");
+    expect(major).toHaveAttribute("stroke-width", "2");
     expect(minor).toHaveAttribute("vector-effect", "non-scaling-stroke");
     expect(major).toHaveAttribute("vector-effect", "non-scaling-stroke");
     expect(screen.getByLabelText("Scale indicator")).toHaveTextContent(
@@ -311,6 +311,137 @@ describe("read-only maze viewport", () => {
     expect(reference).toEqual(before);
   });
 
+  it("publishes only the selected viewport overlays for export", () => {
+    const onPresentationChange = vi.fn();
+    const designatedWall = {
+      id: "designated",
+      kind: "straight" as const,
+      start: { x: 10, y: 1 },
+      end: { x: 10, y: 4 },
+      thicknessMeters: 0.5,
+    };
+    const candidateGeometry: MazeGeometry = {
+      ...geometry,
+      walls: [...geometry.walls, { ...designatedWall, id: "candidate-wall" }],
+    };
+    const completionRoute = {
+      status: "complete" as const,
+      algorithmVersion: "completion-route-v1" as const,
+      provenance: {
+        candidateId: "viewport-reference",
+        algorithmVersion: "test",
+        configurationFingerprint: "geometry",
+        progressionFingerprint: "progression",
+        progressionSchemaVersion: 1 as const,
+        anchorMappingFingerprint: "anchors",
+      },
+      steps: [
+        {
+          kind: "travel" as const,
+          waypoints: [{ x: 1, y: 1 }],
+          distanceMeters: 0,
+        },
+        {
+          kind: "objective-action" as const,
+          objectiveId: "goal",
+          position: { x: 5, y: 5 },
+        },
+      ],
+      distanceMeters: 0,
+    };
+    const { rerender } = render(
+      <MazeViewport
+        geometry={{
+          ...geometry,
+          chambers: [
+            {
+              id: "room",
+              kind: "rectangle",
+              areaMetersSquared: 4,
+              points: [
+                { x: 1, y: 1 },
+                { x: 3, y: 1 },
+                { x: 3, y: 3 },
+              ],
+            },
+          ],
+          portals: [
+            {
+              id: "secret",
+              kind: "portal",
+              type: "secret",
+              position: { x: 4, y: 5 },
+              widthMeters: 1,
+              connectedRegionIds: ["a", "b"],
+              dependencies: [],
+            },
+            {
+              id: "restricted",
+              kind: "portal",
+              type: "subgoal-dependent",
+              position: { x: 6, y: 5 },
+              widthMeters: 1,
+              connectedRegionIds: ["a", "b"],
+              dependencies: ["goal"],
+            },
+          ],
+        }}
+        objectives={[{ id: "goal", required: true, position: { x: 5, y: 5 } }]}
+        designatedWall={designatedWall}
+        completionRoute={completionRoute}
+        candidateOverlays={[{ id: "candidate", geometry: candidateGeometry }]}
+        onPresentationChange={onPresentationChange}
+      />,
+    );
+
+    expect(onPresentationChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        chambers: true,
+        entranceExit: true,
+        objectives: [{ id: "goal", required: true, position: { x: 5, y: 5 } }],
+        highlightedDoorTypes: [],
+        designatedWall: null,
+        completionRoute: [],
+        candidateGeometry: null,
+      }),
+    );
+    fireEvent.click(screen.getByLabelText("Chambers"));
+    fireEvent.click(screen.getByLabelText("Entrance and exit"));
+    fireEvent.click(screen.getByLabelText("Scale"));
+    fireEvent.click(screen.getByLabelText("Secret doors"));
+    fireEvent.click(screen.getByLabelText("Restricted doors"));
+    fireEvent.click(screen.getByLabelText("Objectives"));
+    fireEvent.click(screen.getByLabelText("Designated wall"));
+    fireEvent.click(screen.getByLabelText("Completion route"));
+    fireEvent.click(screen.getByLabelText("Difficulty candidates"));
+    expect(onPresentationChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        chambers: false,
+        entranceExit: false,
+        scale: true,
+        objectives: [],
+        highlightedDoorTypes: [
+          "secret",
+          "permanently-inaccessible",
+          "subgoal-dependent",
+        ],
+        designatedWall,
+        completionRoute: [{ x: 1, y: 1 }, { x: 5, y: 5 }],
+        candidateGeometry,
+      }),
+    );
+
+    rerender(
+      <MazeViewport
+        geometry={geometry}
+        onPresentationChange={onPresentationChange}
+      />,
+    );
+    expect(onPresentationChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ candidateGeometry: null }),
+    );
+  });
+
   it("shows only added or modified candidate doors, not unchanged doors", () => {
     const door = {
       id: "existing",
@@ -403,7 +534,7 @@ describe("read-only maze viewport", () => {
         }}
         completionRoute={{
           status: "complete",
-          algorithmVersion: "completion-route-v1",
+          algorithmVersion: "completion-route-v1" as const,
           provenance: {
             candidateId: "viewport-reference",
             algorithmVersion: "test",
@@ -473,5 +604,81 @@ describe("read-only maze viewport", () => {
       screen.queryByText("Required objective: key"),
     ).not.toBeInTheDocument();
     expect(geometry).toEqual(before);
+  });
+
+  it("suppresses imperceptible grid lines and keeps optional objectives distinct", () => {
+    render(
+      <MazeViewport
+        geometry={{
+          ...geometry,
+          boundsWidthMeters: 100_000,
+          boundsDepthMeters: 100_000,
+        }}
+        objectives={[
+          { id: "optional", required: false, position: { x: 4, y: 4 } },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByLabelText("Grid"));
+    expect(screen.getByLabelText("Grid overlay")).toHaveAttribute(
+      "fill",
+      "none",
+    );
+    expect(screen.getByLabelText("Grid overlay")).toHaveAttribute(
+      "opacity",
+      "0",
+    );
+    expect(screen.getByLabelText("Major grid overlay")).toHaveAttribute(
+      "fill",
+      "none",
+    );
+    expect(
+      screen.getByText("Optional objective: optional").parentElement,
+    ).toHaveAttribute("fill", "#654300");
+  });
+
+  it("exports an empty route when a formerly verified route becomes unavailable", () => {
+    const onPresentationChange = vi.fn();
+    const completeRoute = {
+      status: "complete" as const,
+      algorithmVersion: "completion-route-v1" as const,
+      provenance: {
+        candidateId: "viewport-reference",
+        algorithmVersion: "test",
+        configurationFingerprint: "geometry",
+        progressionFingerprint: "progression",
+        progressionSchemaVersion: 1 as const,
+        anchorMappingFingerprint: "anchors",
+      },
+      steps: [],
+      distanceMeters: 0,
+    };
+    const { rerender } = render(
+      <MazeViewport
+        geometry={geometry}
+        completionRoute={completeRoute}
+        onPresentationChange={onPresentationChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByLabelText("Completion route"));
+    expect(onPresentationChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ completionRoute: [] }),
+    );
+
+    rerender(
+      <MazeViewport
+        geometry={geometry}
+        completionRoute={{
+          status: "unavailable",
+          reason: "route-evidence-incomplete",
+        }}
+        onPresentationChange={onPresentationChange}
+      />,
+    );
+    expect(onPresentationChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ completionRoute: [] }),
+    );
   });
 });

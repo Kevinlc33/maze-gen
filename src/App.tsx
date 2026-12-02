@@ -37,10 +37,12 @@ import {
   serializeProjectJson,
 } from "./core/persistence/projectSharing";
 import { exportPngFile, exportSvgFile } from "./core/persistence/svgExport";
+import type { ExportSceneOptions } from "./core/persistence/svgExport";
 
 type ApplicationPipeline = ReturnType<typeof createBrowserPipeline>;
 
 let applicationPipeline: ApplicationPipeline | null = null;
+let expectedShareCandidateId: string | null = null;
 
 function getApplicationPipeline(): ApplicationPipeline {
   if (applicationPipeline) return applicationPipeline;
@@ -49,6 +51,19 @@ function getApplicationPipeline(): ApplicationPipeline {
     onProgress: (progress) =>
       useApplicationStore.getState().reportProgress(progress),
     onPublish: (candidate, configuration) => {
+      if (
+        expectedShareCandidateId !== null &&
+        candidate.metadata.id !== expectedShareCandidateId
+      ) {
+        useApplicationStore
+          .getState()
+          .failGeneration(
+            "The reconstructed candidate does not match the share link identity.",
+          );
+        expectedShareCandidateId = null;
+        return;
+      }
+      expectedShareCandidateId = null;
       useConfigurationStore.getState().setRenderedSnapshot(configuration);
       useApplicationStore.getState().completeGeneration(candidate);
     },
@@ -143,7 +158,9 @@ const DISPLAY_UNITS: readonly UnitSystem[] = [
 ];
 
 function App() {
-  const [pngResolution, setPngResolution] = useState(2);
+  const [pngResolution, setPngResolution] = useState(50);
+  const [exportPresentation, setExportPresentation] =
+    useState<ExportSceneOptions>({});
   const loadInputRef = useRef<HTMLInputElement>(null);
   const {
     jobStatus,
@@ -177,6 +194,7 @@ function App() {
   const progressionInput = useConfigurationStore(
     (state) => state.progressionInput,
   );
+  const progressionValue = progressionEditorValue(progressionInput);
   const setProgressionInput = useConfigurationStore(
     (state) => state.setProgressionInput,
   );
@@ -219,12 +237,29 @@ function App() {
         wallPlacementPreference: reconstructed.snapshot.wallPlacementPreference,
         progressionInput: reconstructed.snapshot.progressionInput,
       });
+      if (
+        reconstructed.candidateIndex === undefined ||
+        reconstructed.candidateId === undefined
+      ) {
+        throw new Error(
+          "The share payload is missing reconstruction metadata.",
+        );
+      }
+      expectedShareCandidateId = reconstructed.candidateId;
       useApplicationStore
         .getState()
-        .completeGeneration(reconstructed.candidate);
-      useApplicationStore
-        .getState()
-        .reportSuccess("Share payload reconstructed successfully.");
+        .reportSuccess("Share payload decoding and compatibility validated.");
+      void getApplicationPipeline()
+        .generate(reconstructed.snapshot, reconstructed.candidateIndex)
+        .catch((error: unknown) => {
+          useApplicationStore
+            .getState()
+            .failGeneration(
+              error instanceof Error
+                ? error.message
+                : "Unable to reconstruct the share payload.",
+            );
+        });
     } catch (error) {
       useApplicationStore
         .getState()
@@ -237,15 +272,24 @@ function App() {
   }, []);
 
   const exportRenderedSvg = async (): Promise<void> => {
-    const svg = document.querySelector<SVGSVGElement>(
-      'svg[aria-label="Read-only maze viewport"]',
-    );
-    if (!svg || !renderedCandidate) {
+    if (!renderedCandidate) {
       reportFailure("SVG export requires a completed design.");
       return;
     }
     try {
-      await exportSvgFile(svg, `${renderedCandidate.metadata.id}.svg`);
+      await exportSvgFile(
+        renderedCandidate.geometry,
+        `${renderedCandidate.metadata.id}.svg`,
+        {
+          ...exportPresentation,
+          objectives:
+            exportPresentation.objectives ??
+            renderedCandidate.objectiveLocations,
+          constructionIncrementMeters:
+            renderedSnapshot?.config.constructionIncrementMeters ?? null,
+          displayUnit: renderedSnapshot?.config.units ?? "m",
+        },
+      );
       useApplicationStore.getState().reportSuccess("SVG export completed.");
     } catch (error) {
       reportFailure(
@@ -255,18 +299,24 @@ function App() {
   };
 
   const exportRenderedPng = async (): Promise<void> => {
-    const svg = document.querySelector<SVGSVGElement>(
-      'svg[aria-label="Read-only maze viewport"]',
-    );
-    if (!svg || !renderedCandidate) {
+    if (!renderedCandidate) {
       reportFailure("PNG export requires a completed design.");
       return;
     }
     try {
       await exportPngFile(
-        svg,
+        renderedCandidate.geometry,
         `${renderedCandidate.metadata.id}.png`,
         pngResolution,
+        {
+          ...exportPresentation,
+          objectives:
+            exportPresentation.objectives ??
+            renderedCandidate.objectiveLocations,
+          constructionIncrementMeters:
+            renderedSnapshot?.config.constructionIncrementMeters ?? null,
+          displayUnit: renderedSnapshot?.config.units ?? "m",
+        },
       );
       useApplicationStore.getState().reportSuccess("PNG export completed.");
     } catch (error) {
@@ -300,6 +350,9 @@ function App() {
   const loadProject = async (file: File): Promise<void> => {
     try {
       const decoded = parseProjectJson(await file.text());
+      if (!decoded.candidate) {
+        throw new Error("The project file does not contain geometry.");
+      }
       useConfigurationStore.setState({
         pending: { ...decoded.snapshot.config },
         rendered: { ...decoded.snapshot.config },
@@ -411,9 +464,9 @@ function App() {
                 setPngResolution(Number(event.currentTarget.value))
               }
             >
-              <option value="1">1x</option>
-              <option value="2">2x</option>
-              <option value="4">4x</option>
+              <option value="25">25 px/m</option>
+              <option value="50">50 px/m (default)</option>
+              <option value="100">100 px/m</option>
             </select>
           </label>
           <button
@@ -837,7 +890,7 @@ function App() {
                 <textarea
                   aria-label="Progression configuration JSON"
                   aria-invalid={progressionIssues.length > 0}
-                  value={progressionEditorValue(progressionInput)}
+                  value={progressionValue}
                   onChange={(event) =>
                     setProgressionInput(
                       parseProgressionConfigurationJson(
@@ -1060,8 +1113,7 @@ function App() {
                       renderedSnapshot?.config.units ?? pending.units,
                     ),
                   )}{" "}
-                  {unitLabel(renderedSnapshot?.config.units ?? pending.units)}{" "}
-                  ×{" "}
+                  {unitLabel(renderedSnapshot?.config.units ?? pending.units)} ×{" "}
                   {displayNumber(
                     metersToLength(
                       renderedCandidate.geometry.boundsDepthMeters,
@@ -1167,6 +1219,7 @@ function App() {
                 designatedWall={renderedCandidate.togglePair?.wall}
                 completionRoute={renderedCandidate.completionRoute}
                 candidateOverlays={candidateOverlays}
+                onPresentationChange={setExportPresentation}
               />
             </>
           ) : (

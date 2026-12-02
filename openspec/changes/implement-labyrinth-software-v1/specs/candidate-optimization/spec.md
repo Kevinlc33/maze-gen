@@ -17,12 +17,12 @@ Generate Once SHALL evaluate one candidate and SHALL not relax mandatory constra
 - **WHEN** Optimize for Preferences is selected
 - **THEN** the highest-ranked fully verified eligible candidate SHALL be selected
 
-### Requirement: Optimization requires explicit progression
-Optimize for Preferences SHALL require a valid, explicitly configured `ProgressionConfigurationV1`; it SHALL NOT reinterpret absent input as an empty progression or rank navigation-only candidates. Generate Once MAY operate with absent progression and SHALL retain navigation-only verification scope. An explicitly configured empty progression SHALL remain distinct from absent input and MAY qualify after full-progression verification.
+### Requirement: Optimization progression normalization
+Optimize for Preferences SHALL normalize absent progression input to an explicitly configured empty `ProgressionConfigurationV1` for the immutable optimization snapshot. It SHALL NOT rank navigation-only candidates. Generate Once MAY operate with absent progression and SHALL retain navigation-only verification scope. An explicitly configured empty progression SHALL remain valid and SHALL qualify after full-progression verification.
 
 #### Scenario: Optimize is requested without progression
 - **WHEN** Optimize for Preferences is selected while progression input is absent
-- **THEN** generation SHALL be rejected with guidance to configure progression or select Generate Once
+- **THEN** the pipeline SHALL create an immutable empty ordered/unordered progression snapshot and SHALL perform full-progression verification
 
 #### Scenario: Generate Once uses absent progression
 - **WHEN** Generate Once is selected with progression input absent

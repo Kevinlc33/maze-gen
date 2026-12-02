@@ -17,10 +17,10 @@ import {
 } from "./generator";
 
 const MAX_GRID_COMBINATIONS = 100_000;
-const MAX_GRID_CELL_EVALUATIONS = 100_000;
-const MAX_ALLOCATION_EVALUATIONS = 4_096;
-const MAX_ALLOCATION_COMBINATIONS_PER_GRID = 64;
-const MAX_PHYSICAL_CHECKS = 256;
+const MAX_GRID_CELL_EVALUATIONS = 1_000_000;
+const MAX_ALLOCATION_EVALUATIONS = 16_384;
+const MAX_ALLOCATION_COMBINATIONS_PER_GRID = 256;
+const MAX_PHYSICAL_CHECKS = 1_024;
 
 export type TopologyDimensionsResult =
   | {
@@ -48,6 +48,23 @@ function compareDimensions(
   },
 ): number {
   return (
+    compareAllocationQuality(left, right) || left.nodeCount - right.nodeCount
+  );
+}
+
+function compareAllocationQuality(
+  left: {
+    minimumAxisUtilization: number;
+    areaUtilization: number;
+    aspectDifference: number;
+  },
+  right: {
+    minimumAxisUtilization: number;
+    areaUtilization: number;
+    aspectDifference: number;
+  },
+): number {
+  return (
     right.minimumAxisUtilization - left.minimumAxisUtilization ||
     right.areaUtilization - left.areaUtilization ||
     (Math.abs(left.aspectDifference - right.aspectDifference) <=
@@ -55,8 +72,7 @@ function compareDimensions(
       Number.EPSILON *
       Math.max(1, left.aspectDifference, right.aspectDifference)
       ? 0
-      : left.aspectDifference - right.aspectDifference) ||
-    left.nodeCount - right.nodeCount
+      : left.aspectDifference - right.aspectDifference)
   );
 }
 function gridTopology(
@@ -293,6 +309,72 @@ export function deriveTopologyDimensions(
     rows: number;
     columns: number;
   }) => {
+    if (config.uniformCorridorWidthMeters === null) {
+      const quantize = (maximum: number) =>
+        config.constructionIncrementMeters === null
+          ? maximum
+          : Math.floor(
+              (maximum + GEOMETRY_EPSILON_METERS) /
+                config.constructionIncrementMeters,
+            ) * config.constructionIncrementMeters;
+      const minimumCorridorWidth =
+        config.constructionIncrementMeters === null
+          ? config.minimumPassageWidthMeters
+          : Math.ceil(
+              (config.minimumPassageWidthMeters - GEOMETRY_EPSILON_METERS) /
+                config.constructionIncrementMeters,
+            ) * config.constructionIncrementMeters;
+      const verticalCorridorWidth = quantize(
+        Math.min(
+          (config.widthMeters - config.wallThicknessMeters) / columns -
+            config.wallThicknessMeters,
+          maximumChamberWidth,
+        ),
+      );
+      let horizontalCorridorWidth = quantize(
+        Math.min(
+          (config.depthMeters - config.wallThicknessMeters) / rows -
+            config.wallThicknessMeters,
+          maximumChamberWidth,
+        ),
+      );
+      if (
+        Math.abs(verticalCorridorWidth - horizontalCorridorWidth) <
+        GEOMETRY_EPSILON_METERS
+      ) {
+        const available = verticalCorridorWidth - minimumCorridorWidth;
+        const variation =
+          config.constructionIncrementMeters === null
+            ? Math.min(available, verticalCorridorWidth * 0.1)
+            : available >=
+                config.constructionIncrementMeters - GEOMETRY_EPSILON_METERS
+              ? config.constructionIncrementMeters
+              : 0;
+        horizontalCorridorWidth = Math.max(
+          minimumCorridorWidth,
+          horizontalCorridorWidth - variation,
+        );
+      }
+      const width =
+        columns * (verticalCorridorWidth + config.wallThicknessMeters) +
+        config.wallThicknessMeters;
+      const depth =
+        rows * (horizontalCorridorWidth + config.wallThicknessMeters) +
+        config.wallThicknessMeters;
+      return {
+        width,
+        depth,
+        minimumAxisUtilization: Math.min(
+          width / config.widthMeters,
+          depth / config.depthMeters,
+        ),
+        areaUtilization:
+          (width * depth) / (config.widthMeters * config.depthMeters),
+        aspectDifference: Math.abs(
+          Math.log(width / depth / (config.widthMeters / config.depthMeters)),
+        ),
+      };
+    }
     const maximumCorridorWidth =
       config.uniformCorridorWidthMeters ??
       Math.min(
@@ -342,7 +424,14 @@ export function deriveTopologyDimensions(
       left.rows - right.rows ||
       left.columns - right.columns,
   );
-  for (const { rows, columns, nodeCount } of grids) {
+  for (const grid of grids) {
+    const { rows, columns, nodeCount } = grid;
+    if (
+      best &&
+      compareAllocationQuality(approximateAllocation(grid), best) > 0
+    ) {
+      break;
+    }
     const maximumCorridorWidth =
       config.uniformCorridorWidthMeters ??
       Math.min(
@@ -480,13 +569,6 @@ export function deriveTopologyDimensions(
         areaUtilization: null,
         aspectDifference: null,
       });
-    if (
-      best &&
-      best.rows === maxRows &&
-      best.columns === maxColumns &&
-      best.nodeCount >= config.targetTopologyNodes
-    )
-      break;
   }
 
   if (!best) {

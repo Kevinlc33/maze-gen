@@ -4,7 +4,7 @@ export const TOPOLOGY_GENERATOR_ALGORITHM_VERSION = "topology-generator-v3";
 export const ORTHOGONAL_CONSTRUCTION_ALGORITHM_VERSION =
   "orthogonal-construction-v11";
 export const PHYSICAL_NAVIGATION_ALGORITHM_VERSION = "physical-navigation-v11";
-export const TOPOLOGY_SIZING_ALGORITHM_VERSION = "topology-sizing-v9";
+export const TOPOLOGY_SIZING_ALGORITHM_VERSION = "topology-sizing-v10";
 export const FINITE_STATE_VERIFIER_ALGORITHM_VERSION =
   "finite-state-verifier-v3";
 export const PROGRESSION_ANCHOR_RESOLUTION_ALGORITHM_VERSION =

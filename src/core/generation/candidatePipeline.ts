@@ -171,6 +171,31 @@ function snapshotConfiguration(
   });
 }
 
+function normalizeAbsentProgressionForOptimization(
+  snapshot: ConfigurationSnapshot,
+): ConfigurationSnapshot {
+  if (
+    snapshot.config.strategy !== "optimize-preferences" ||
+    snapshot.progressionInput.status !== "absent"
+  ) {
+    return snapshot;
+  }
+  return snapshotConfiguration({
+    ...snapshot,
+    progressionInput: {
+      status: "configured",
+      configuration: {
+        schemaVersion: 1,
+        mode: "unordered",
+        anchors: [],
+        objectives: [],
+        portals: [],
+        exitDependencies: [],
+      },
+    },
+  });
+}
+
 function invalidConfigurationMessage(
   snapshot: ConfigurationSnapshot,
 ): string | null {
@@ -210,16 +235,6 @@ function invalidConfigurationMessage(
       field: "progression",
       message:
         "Progression input must be absent, configured, or explicitly invalid.",
-    });
-  }
-  if (
-    snapshot.config.strategy === "optimize-preferences" &&
-    snapshot.progressionInput.status === "absent"
-  ) {
-    issues.push({
-      field: "progression",
-      message:
-        "Optimize for Preferences requires explicit progression configuration; use Generate Once for navigation-only generation.",
     });
   }
   if (
@@ -410,6 +425,7 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
     configuration: ConfigurationSnapshot,
     run: ActiveRun,
     totalCandidates: number,
+    reconstructionCandidateIndex: number | null = null,
   ): Promise<CandidatePipelineOutcome> {
     let bestCandidate: VerifiedCandidate | undefined;
     try {
@@ -449,7 +465,7 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
         candidate: VerifiedCandidate;
         score: number;
       } | null = null;
-      let nextCandidateIndex = 0;
+      let nextCandidateIndex = reconstructionCandidateIndex ?? 0;
       let resourceLimitMessage: string | null = null;
       let generatedCandidate: VerifiedCandidate | null = null;
 
@@ -649,6 +665,7 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
           metadata: {
             id: geometry.levelId,
             algorithmVersion: result.algorithmVersion,
+            candidateIndex: index,
             seed: result.seed,
             verificationStatus: publishedVerification.status,
             verificationScope: publishedVerification.scope,
@@ -793,7 +810,10 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
 
       const runWorkerSlot = async (): Promise<void> => {
         while (
-          nextCandidateIndex < totalCandidates &&
+          nextCandidateIndex <
+            (reconstructionCandidateIndex !== null
+              ? reconstructionCandidateIndex + 1
+              : totalCandidates) &&
           resourceLimitMessage === null &&
           generatedCandidate === null &&
           cancellationReason(run) === null
@@ -834,7 +854,10 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
         }
       };
 
-      const activeSlots = Math.min(totalCandidates, options.maximumWorkers);
+      const activeSlots = Math.min(
+        reconstructionCandidateIndex !== null ? 1 : totalCandidates,
+        options.maximumWorkers,
+      );
       await Promise.all(
         Array.from({ length: activeSlots }, () => runWorkerSlot()),
       );
@@ -998,6 +1021,7 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
   return {
     generate(
       submittedConfiguration: ConfigurationSnapshot,
+      reconstructionCandidateIndex: number | null = null,
     ): Promise<CandidatePipelineOutcome> {
       if (disposed) throw new Error("Candidate pipeline has been disposed.");
       if (activeRun) {
@@ -1008,7 +1032,9 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
         scheduler.advanceRevision();
       }
       hasSubmitted = true;
-      const configuration = snapshotConfiguration(submittedConfiguration);
+      const configuration = normalizeAbsentProgressionForOptimization(
+        snapshotConfiguration(submittedConfiguration),
+      );
       const validationMessage = invalidConfigurationMessage(configuration);
       if (validationMessage) {
         options.onFailure?.(validationMessage);
@@ -1032,12 +1058,19 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
       };
       activeRun = run;
       const totalCandidates =
-        configuration.config.strategy === "generate-once"
-          ? 1
-          : (configuredCandidateCount ??
-            candidateCountFor(configuration.config));
+        reconstructionCandidateIndex !== null
+          ? reconstructionCandidateIndex + 1
+          : configuration.config.strategy === "generate-once"
+            ? 1
+            : (configuredCandidateCount ??
+              candidateCountFor(configuration.config));
       options.onStart?.();
-      return execute(configuration, run, totalCandidates);
+      return execute(
+        configuration,
+        run,
+        reconstructionCandidateIndex !== null ? 1 : totalCandidates,
+        reconstructionCandidateIndex,
+      );
     },
     cancel(): boolean {
       if (!activeRun || disposed) return false;

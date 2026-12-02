@@ -30,6 +30,7 @@ export type BrowserPipelineMessage =
 export interface BrowserPipelineRequest {
   runId: number;
   configuration: ConfigurationSnapshot;
+  reconstructionCandidateIndex?: number;
 }
 
 export interface BrowserPipelineResponse {

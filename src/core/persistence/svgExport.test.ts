@@ -1,0 +1,295 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { MazeGeometry } from "../geometry/models";
+import {
+  buildExportSvg,
+  DEFAULT_PNG_PIXELS_PER_METER,
+  exportPngFile,
+  exportSvgFile,
+  MAX_PNG_CANVAS_EDGE,
+  MAX_PNG_CANVAS_PIXELS,
+  serializeSvgElement,
+} from "./svgExport";
+
+const geometry: MazeGeometry = {
+  schemaVersion: "3",
+  levelId: "export-reference",
+  boundsWidthMeters: 10,
+  boundsDepthMeters: 10,
+  walls: [
+    {
+      id: "base-wall",
+      kind: "straight",
+      start: { x: 2, y: 1 },
+      end: { x: 2, y: 9 },
+      thicknessMeters: 0.5,
+    },
+  ],
+  solidRegions: [
+    {
+      id: "solid",
+      kind: "rectangle",
+      bounds: { minX: 7, maxX: 8, minY: 7, maxY: 8 },
+    },
+  ],
+  chambers: [
+    {
+      id: "room",
+      kind: "rectangle",
+      areaMetersSquared: 4,
+      points: [
+        { x: 1, y: 1 },
+        { x: 3, y: 1 },
+        { x: 3, y: 3 },
+        { x: 1, y: 3 },
+      ],
+    },
+  ],
+  portals: [
+    {
+      id: "secret",
+      kind: "portal",
+      type: "secret",
+      position: { x: 4, y: 5 },
+      widthMeters: 1,
+      connectedRegionIds: ["a", "b"],
+      dependencies: [],
+    },
+  ],
+  entrance: {
+    id: "in",
+    kind: "entrance",
+    position: { x: 0, y: 5 },
+    connectedRegionId: "a",
+  },
+  exit: {
+    id: "out",
+    kind: "exit",
+    position: { x: 10, y: 5 },
+    connectedRegionId: "b",
+  },
+};
+
+const originalUrl = URL.createObjectURL;
+const originalRevoke = URL.revokeObjectURL;
+const originalCanvasContext = HTMLCanvasElement.prototype.getContext;
+const originalCanvasToBlob = HTMLCanvasElement.prototype.toBlob;
+const originalImage = window.Image;
+const originalAnchorClick = HTMLAnchorElement.prototype.click;
+
+function mockImageLoad(event: "load" | "error") {
+  return vi.spyOn(window, "Image").mockImplementation(function MockImage() {
+    const image = document.createElement("img");
+    Object.defineProperty(image, "src", {
+      set: () => image.dispatchEvent(new Event(event)),
+    });
+    return image;
+  });
+}
+
+function mockCanvasContext(context: CanvasRenderingContext2D | null) {
+  HTMLCanvasElement.prototype.getContext = vi.fn(
+    () => context,
+  ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+}
+
+afterEach(() => {
+  URL.createObjectURL = originalUrl;
+  URL.revokeObjectURL = originalRevoke;
+  HTMLCanvasElement.prototype.getContext = originalCanvasContext;
+  HTMLCanvasElement.prototype.toBlob = originalCanvasToBlob;
+  window.Image = originalImage;
+  HTMLAnchorElement.prototype.click = originalAnchorClick;
+  vi.restoreAllMocks();
+});
+
+describe("self-contained SVG and PNG export", () => {
+  it("preserves physical geometry while honoring selected visual overlays", () => {
+    const candidate: MazeGeometry = {
+      ...geometry,
+      walls: [
+        {
+          id: "candidate-wall",
+          kind: "straight",
+          start: { x: 5, y: 1 },
+          end: { x: 5, y: 9 },
+          thicknessMeters: 0.5,
+        },
+      ],
+      solidRegions: [
+        {
+          id: "solid",
+          kind: "rectangle",
+          bounds: { minX: 6, maxX: 7, minY: 7, maxY: 8 },
+        },
+      ],
+      portals: [
+        {
+          ...geometry.portals[0]!,
+          position: { x: 5, y: 5 },
+          widthMeters: 1.5,
+        },
+      ],
+    };
+    const svg = buildExportSvg(geometry, {
+      grid: true,
+      chambers: false,
+      entranceExit: false,
+      highlightedDoorTypes: ["secret"],
+      objectives: [{ id: "goal", position: { x: 3, y: 5 } }],
+      designatedWall: geometry.walls[0],
+      completionRoute: [
+        { x: 0, y: 5 },
+        { x: 4, y: 5 },
+        { x: 10, y: 5 },
+      ],
+      candidateGeometry: candidate,
+      constructionIncrementMeters: 0.5,
+    });
+
+    expect(svg).toContain('viewBox="-0.5 -0.5 11 11"');
+    expect(svg).toContain('stroke="#475569"');
+    expect(svg).toContain('stroke="#0f172a"');
+    expect(svg).toContain('cx="4" cy="5" r="0.25" fill="#7b3fa0"');
+    expect(svg).toContain("<title>secret door</title>");
+    expect(svg).toContain('cx="3" cy="5"');
+    expect(svg).toContain("<polyline");
+    expect(svg).toContain('stroke="#b10e1e"');
+    expect(svg).toContain("<title>Added wall</title>");
+    expect(svg).toContain("<title>Removed wall</title>");
+    expect(svg).toContain("<title>Added solid region: solid</title>");
+    expect(svg).toContain("<title>Removed solid region: solid</title>");
+    expect(svg).toContain("<title>Candidate secret door: secret</title>");
+    expect(svg).not.toContain("<polygon");
+    expect(svg).not.toContain('fill="#137333"');
+    expect(svg).not.toContain('fill="#b26a00"');
+  });
+
+  it("uses one display-unit grid interval when construction increments are absent", () => {
+    const svg = buildExportSvg(geometry, {
+      grid: true,
+      constructionIncrementMeters: null,
+      displayUnit: "ft",
+    });
+    expect(svg).toContain('x1="0.3048"');
+    expect(svg).toContain('x1="1.524"');
+  });
+
+  it("serializes an SVG clone with the namespace without mutating its source", () => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 10 10");
+    const text = serializeSvgElement(svg);
+
+    expect(text).toContain('xmlns="http://www.w3.org/2000/svg"');
+    expect(svg).not.toHaveAttribute("xmlns");
+  });
+
+  it("downloads SVG output and revokes its object URL", async () => {
+    URL.createObjectURL = vi.fn(() => "blob:svg");
+    URL.revokeObjectURL = vi.fn();
+    HTMLAnchorElement.prototype.click = vi.fn();
+
+    await exportSvgFile(geometry, "maze.svg");
+
+    expect(URL.createObjectURL).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "image/svg+xml;charset=utf-8" }),
+    );
+    expect(document.querySelector('a[download="maze.svg"]')).toBeNull();
+    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledOnce();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:svg");
+  });
+
+  it("exports a PNG at the configured pixels-per-meter and cleans up URLs", async () => {
+    URL.createObjectURL = vi
+      .fn()
+      .mockReturnValueOnce("blob:source")
+      .mockReturnValueOnce("blob:png");
+    URL.revokeObjectURL = vi.fn();
+    HTMLAnchorElement.prototype.click = vi.fn();
+    const imageFactory = mockImageLoad("load");
+    const drawImage = vi.fn();
+    mockCanvasContext({ drawImage } as unknown as CanvasRenderingContext2D);
+    HTMLCanvasElement.prototype.toBlob = vi.fn((callback) =>
+      callback(new Blob(["png"], { type: "image/png" })),
+    );
+
+    await exportPngFile(geometry, "maze.png");
+
+    expect(DEFAULT_PNG_PIXELS_PER_METER).toBe(50);
+    expect(imageFactory).toHaveBeenCalledOnce();
+    expect(HTMLCanvasElement.prototype.getContext).toHaveBeenCalledWith("2d");
+    expect(drawImage).toHaveBeenCalledWith(
+      expect.any(HTMLImageElement),
+      0,
+      0,
+      550,
+      550,
+    );
+    expect(HTMLCanvasElement.prototype.toBlob).toHaveBeenCalledWith(
+      expect.any(Function),
+      "image/png",
+    );
+    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledOnce();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:png");
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:source");
+  });
+
+  it.each([Number.NaN, 0, 1001])(
+    "rejects an invalid PNG resolution: %s",
+    async (resolution) => {
+      await expect(
+        exportPngFile(geometry, "maze.png", resolution),
+      ).rejects.toThrow("PNG resolution");
+    },
+  );
+
+  it.each([
+    ["width", { boundsWidthMeters: MAX_PNG_CANVAS_EDGE }],
+    ["height", { boundsDepthMeters: MAX_PNG_CANVAS_EDGE }],
+    [
+      "area",
+      {
+        boundsWidthMeters: Math.sqrt(MAX_PNG_CANVAS_PIXELS) + 10,
+        boundsDepthMeters: Math.sqrt(MAX_PNG_CANVAS_PIXELS) + 10,
+      },
+    ],
+  ])("rejects a PNG canvas exceeding the %s limit", async (_limit, bounds) => {
+    URL.createObjectURL = vi.fn(() => "blob:source");
+    URL.revokeObjectURL = vi.fn();
+    mockImageLoad("load");
+
+    await expect(
+      exportPngFile({ ...geometry, ...bounds }, "maze.png", 1),
+    ).rejects.toThrow("PNG canvas resource limit exceeded");
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:source");
+  });
+
+  it("reports SVG rendering, canvas, and PNG encoding failures", async () => {
+    URL.createObjectURL = vi.fn(() => "blob:source");
+    URL.revokeObjectURL = vi.fn();
+    mockImageLoad("error");
+    await expect(exportPngFile(geometry, "maze.png")).rejects.toThrow(
+      "Unable to render the SVG export.",
+    );
+
+    vi.restoreAllMocks();
+    URL.createObjectURL = vi.fn(() => "blob:source");
+    URL.revokeObjectURL = vi.fn();
+    mockImageLoad("load");
+    mockCanvasContext(null);
+    await expect(exportPngFile(geometry, "maze.png")).rejects.toThrow(
+      "PNG export is unavailable in this browser.",
+    );
+
+    vi.restoreAllMocks();
+    URL.createObjectURL = vi.fn(() => "blob:source");
+    URL.revokeObjectURL = vi.fn();
+    mockImageLoad("load");
+    mockCanvasContext({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    HTMLCanvasElement.prototype.toBlob = vi.fn((callback) => callback(null));
+    await expect(exportPngFile(geometry, "maze.png")).rejects.toThrow(
+      "Unable to encode the PNG export.",
+    );
+  });
+});

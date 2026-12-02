@@ -22,6 +22,18 @@ npm run test:e2e
 
 Create a static production build with `npm run build`. Deploy the generated `dist/` directory through a static host or iframe embedding. Core functionality requires no backend.
 
+## Persistence and compatibility
+
+Project JSON retains the complete rendered candidate and geometry. Share links use a
+bounded compact payload containing the immutable configuration, base seed,
+candidate index and candidate identity. Compatible links reconstruct exactly one
+candidate without rerunning the optimization search. Unsupported share schemas,
+incompatible generator or geometry algorithm versions, and malformed or oversized
+payloads are rejected explicitly.
+
+V1 supports orthogonal geometry only. Circular and mixed geometry payloads are
+not supported and are rejected rather than presented as renderable mazes.
+
 ## Supported browsers
 
 Target current stable releases of Chrome, Firefox, and Edge.

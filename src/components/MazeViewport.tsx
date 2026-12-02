@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { MazeGeometry, Wall } from "../core/geometry/models";
 import { buildSvgScene } from "../core/geometry/svgScene";
 import type { CompletionRouteResult } from "../core/verification/verifiedCompletionRoute";
@@ -8,6 +8,7 @@ import {
   metersToLength,
   unitLabel,
 } from "../core/geometry/units";
+import type { ExportSceneOptions } from "../core/persistence/svgExport";
 
 interface MazeViewportProps {
   geometry: MazeGeometry;
@@ -21,6 +22,7 @@ interface MazeViewportProps {
   candidateOverlays?: readonly { id: string; geometry: MazeGeometry }[];
   displayUnit?: UnitSystem;
   constructionIncrementMeters?: number | null;
+  onPresentationChange?: (options: ExportSceneOptions) => void;
 }
 
 function displayNumber(value: number): string {
@@ -35,6 +37,7 @@ export function MazeViewport({
   candidateOverlays = [],
   displayUnit = "m",
   constructionIncrementMeters = null,
+  onPresentationChange,
 }: MazeViewportProps) {
   const scene = buildSvgScene(geometry);
   const patternId = useId();
@@ -115,6 +118,54 @@ export function MazeViewport({
       );
       return JSON.stringify(original) !== JSON.stringify(modified);
     }) ?? [];
+  useEffect(() => {
+    onPresentationChange?.({
+      grid,
+      dimensions,
+      scale,
+      chambers,
+      entranceExit,
+      objectives: objectiveMarkers ? objectives : [],
+      highlightedDoorTypes: [
+        ...(secretDoors ? (["secret"] as const) : []),
+        ...(restrictedDoors
+          ? (["permanently-inaccessible", "subgoal-dependent"] as const)
+          : []),
+      ],
+      designatedWall: showDesignatedWall ? designatedWall : null,
+      completionRoute: showRoute
+        ? completionRoute?.status === "complete"
+          ? completionRoute.steps.flatMap((step) =>
+              step.kind === "objective-action"
+                ? [step.position]
+                : [...step.waypoints],
+            )
+          : []
+        : [],
+      candidateGeometry: showCandidates ? (candidateGeometry ?? null) : null,
+      constructionIncrementMeters,
+      displayUnit,
+    });
+  }, [
+    grid,
+    dimensions,
+    scale,
+    chambers,
+    entranceExit,
+    secretDoors,
+    restrictedDoors,
+    objectiveMarkers,
+    objectives,
+    designatedWall,
+    showDesignatedWall,
+    completionRoute,
+    showRoute,
+    candidateGeometry,
+    showCandidates,
+    constructionIncrementMeters,
+    displayUnit,
+    onPresentationChange,
+  ]);
 
   const fit = () => {
     setZoom(1);
@@ -307,8 +358,8 @@ export function MazeViewport({
                   data-testid="grid-minor"
                   d={`M ${gridSpacing} 0 H 0 V ${gridSpacing}`}
                   fill="none"
-                  stroke="#64748b"
-                  strokeWidth="1"
+                  stroke="#475569"
+                  strokeWidth="1.5"
                   vectorEffect="non-scaling-stroke"
                 />
               </pattern>
@@ -323,8 +374,8 @@ export function MazeViewport({
                   data-testid="grid-major"
                   d={`M ${majorGridSpacing} 0 H 0 V ${majorGridSpacing}`}
                   fill="none"
-                  stroke="#334155"
-                  strokeWidth="1.5"
+                  stroke="#0f172a"
+                  strokeWidth="2"
                   vectorEffect="non-scaling-stroke"
                 />
               </pattern>
@@ -444,15 +495,15 @@ export function MazeViewport({
           ))}
         {showDesignatedWall && designatedScene && (
           <g role="group" aria-label="Designated wall overlay">
-              <line
-                x1={designatedScene.x1}
-                y1={designatedScene.y1}
-                x2={designatedScene.x2}
-                y2={designatedScene.y2}
-                stroke="#b10e1e"
-                strokeWidth={designatedScene.width}
-                strokeLinecap="square"
-              />
+            <line
+              x1={designatedScene.x1}
+              y1={designatedScene.y1}
+              x2={designatedScene.x2}
+              y2={designatedScene.y2}
+              stroke="#b10e1e"
+              strokeWidth={designatedScene.width}
+              strokeLinecap="square"
+            />
           </g>
         )}
         {showRoute && completionRoute?.status === "complete" && (

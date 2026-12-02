@@ -1,3 +1,192 @@
+import { buildSvgScene } from "../geometry/svgScene";
+import type { MazeGeometry } from "../geometry/models";
+import type { UnitSystem } from "../domain/types";
+import { METERS_PER_UNIT, metersToLength, unitLabel } from "../geometry/units";
+
+export interface ExportSceneOptions {
+  grid?: boolean;
+  dimensions?: boolean;
+  scale?: boolean;
+  chambers?: boolean;
+  entranceExit?: boolean;
+  objectives?: readonly { id: string; position: { x: number; y: number } }[];
+  highlightedDoorTypes?: readonly MazeGeometry["portals"][number]["type"][];
+  designatedWall?: MazeGeometry["walls"][number] | null;
+  completionRoute?: readonly { x: number; y: number }[];
+  candidateGeometry?: MazeGeometry | null;
+  constructionIncrementMeters?: number | null;
+  displayUnit?: UnitSystem;
+}
+
+export const DEFAULT_PNG_PIXELS_PER_METER = 50;
+export const MAX_PNG_CANVAS_PIXELS = 100_000_000;
+export const MAX_PNG_CANVAS_EDGE = 32768;
+
+export function buildExportSvg(
+  geometry: MazeGeometry,
+  options: ExportSceneOptions = {},
+): string {
+  const scene = buildSvgScene(geometry);
+  const padding = Math.max(scene.widthMeters, scene.depthMeters) * 0.05;
+  const left = -padding;
+  const top = -padding;
+  const width = scene.widthMeters + padding * 2;
+  const height = scene.depthMeters + padding * 2;
+  const gridSpacing =
+    options.constructionIncrementMeters &&
+    options.constructionIncrementMeters > 0
+      ? options.constructionIncrementMeters
+      : METERS_PER_UNIT[options.displayUnit ?? "m"];
+  const lines: string[] = [];
+  if (options.grid) {
+    for (let x = 0; x <= scene.widthMeters + 1e-9; x += gridSpacing) {
+      const major = Math.abs((x / gridSpacing) % 5) < 1e-9;
+      lines.push(
+        `<line x1="${x}" y1="0" x2="${x}" y2="${scene.depthMeters}" stroke="${major ? "#0f172a" : "#475569"}" stroke-width="${major ? 2 : 1.5}" vector-effect="non-scaling-stroke"/>`,
+      );
+    }
+    for (let y = 0; y <= scene.depthMeters + 1e-9; y += gridSpacing) {
+      const major = Math.abs((y / gridSpacing) % 5) < 1e-9;
+      lines.push(
+        `<line x1="0" y1="${y}" x2="${scene.widthMeters}" y2="${y}" stroke="${major ? "#0f172a" : "#475569"}" stroke-width="${major ? 2 : 1.5}" vector-effect="non-scaling-stroke"/>`,
+      );
+    }
+  }
+  const solids = scene.solidRegions
+    .map(
+      (region) =>
+        `<rect x="${region.bounds.minX}" y="${region.bounds.minY}" width="${region.bounds.maxX - region.bounds.minX}" height="${region.bounds.maxY - region.bounds.minY}" fill="#7b818c"/>`,
+    )
+    .join("");
+  const walls = scene.walls
+    .map(
+      (wall) =>
+        `<line x1="${wall.x1}" y1="${wall.y1}" x2="${wall.x2}" y2="${wall.y2}" stroke="#171a21" stroke-width="${wall.width}" stroke-linecap="square"/>`,
+    )
+    .join("");
+  const chambers = scene.chambers
+    .map((chamber) =>
+      options.chambers === false
+        ? ""
+        : `<polygon points="${chamber.points.map((point) => `${point.x},${point.y}`).join(" ")}" fill="#e2ecff"/>`,
+    )
+    .join("");
+  const highlightedDoorTypes = new Set(options.highlightedDoorTypes ?? []);
+  const portals = scene.portals
+    .map(
+      (portal) =>
+        `<circle cx="${portal.position.x}" cy="${portal.position.y}" r="${(Math.min(scene.widthMeters, scene.depthMeters) / 80) * (highlightedDoorTypes.has(portal.type) ? 2 : 1)}" fill="#7b3fa0"><title>${portal.type} door</title></circle>`,
+    )
+    .join("");
+  const objectives = (options.objectives ?? [])
+    .map(
+      (objective) =>
+        `<circle cx="${objective.position.x}" cy="${objective.position.y}" r="${Math.min(scene.widthMeters, scene.depthMeters) / 80}" fill="#c62828"><title>${objective.id}</title></circle>`,
+    )
+    .join("");
+  const designatedWall = options.designatedWall
+    ? `<line x1="${options.designatedWall.start.x}" y1="${options.designatedWall.start.y}" x2="${options.designatedWall.end.x}" y2="${options.designatedWall.end.y}" stroke="#b10e1e" stroke-width="${options.designatedWall.thicknessMeters}" stroke-linecap="square"/>`
+    : "";
+  const route =
+    (options.completionRoute ?? []).length > 1
+      ? `<polyline points="${(options.completionRoute ?? []).map((point) => `${point.x},${point.y}`).join(" ")}" fill="none" stroke="#005ea8" stroke-width="${Math.min(scene.widthMeters, scene.depthMeters) / 40}" vector-effect="non-scaling-stroke"/>`
+      : "";
+  const candidateScene = options.candidateGeometry
+    ? buildSvgScene(options.candidateGeometry)
+    : null;
+  const addedWalls = candidateScene
+    ? candidateScene.walls
+        .filter((wall) => !scene.walls.some((base) => base.id === wall.id))
+        .map(
+          (wall) =>
+            `<line x1="${wall.x1}" y1="${wall.y1}" x2="${wall.x2}" y2="${wall.y2}" stroke="#b10e1e" stroke-width="${wall.width}" stroke-dasharray="${wall.width * 2} ${wall.width}" vector-effect="non-scaling-stroke"><title>Added wall</title></line>`,
+        )
+        .join("")
+    : "";
+  const removedWalls = candidateScene
+    ? scene.walls
+        .filter(
+          (wall) =>
+            !candidateScene.walls.some((modified) => modified.id === wall.id),
+        )
+        .map(
+          (wall) =>
+            `<line x1="${wall.x1}" y1="${wall.y1}" x2="${wall.x2}" y2="${wall.y2}" stroke="#7f1d1d" stroke-width="${wall.width}" stroke-dasharray="${wall.width} ${wall.width * 2}" opacity="0.75" vector-effect="non-scaling-stroke"><title>Removed wall</title></line>`,
+        )
+        .join("")
+    : "";
+  const addedSolids = candidateScene
+    ? candidateScene.solidRegions
+        .filter(
+          (region) =>
+            !scene.solidRegions.some(
+              (base) =>
+                base.id === region.id &&
+                JSON.stringify(base) === JSON.stringify(region),
+            ),
+        )
+        .map(
+          (region) =>
+            `<rect x="${region.bounds.minX}" y="${region.bounds.minY}" width="${region.bounds.maxX - region.bounds.minX}" height="${region.bounds.maxY - region.bounds.minY}" fill="#b10e1e" fill-opacity="0.35"><title>Added solid region: ${region.id}</title></rect>`,
+        )
+        .join("")
+    : "";
+  const removedSolids = candidateScene
+    ? scene.solidRegions
+        .filter(
+          (region) =>
+            !candidateScene.solidRegions.some(
+              (modified) =>
+                modified.id === region.id &&
+                JSON.stringify(modified) === JSON.stringify(region),
+            ),
+        )
+        .map(
+          (region) =>
+            `<rect x="${region.bounds.minX}" y="${region.bounds.minY}" width="${region.bounds.maxX - region.bounds.minX}" height="${region.bounds.maxY - region.bounds.minY}" fill="#7f1d1d" fill-opacity="0.35"><title>Removed solid region: ${region.id}</title></rect>`,
+        )
+        .join("")
+    : "";
+  const changedPortals = candidateScene
+    ? candidateScene.portals
+        .filter((portal) => {
+          const original = scene.portals.find(({ id }) => id === portal.id);
+          const modified = candidateScene.portals.find(
+            ({ id }) => id === portal.id,
+          );
+          return JSON.stringify(original) !== JSON.stringify(modified);
+        })
+        .map(
+          (portal) =>
+            `<circle cx="${portal.position.x}" cy="${portal.position.y}" r="${Math.min(scene.widthMeters, scene.depthMeters) / 40}" fill="#b10e1e"><title>Candidate ${portal.type} door: ${portal.id}</title></circle>`,
+        )
+        .join("")
+    : "";
+  const dimensionLabels = options.dimensions
+    ? (() => {
+        const displayUnit = options.displayUnit ?? "m";
+        const widthLabel = `${metersToLength(scene.widthMeters, displayUnit).toPrecision(7)} ${unitLabel(displayUnit)}`;
+        const depthLabel = `${metersToLength(scene.depthMeters, displayUnit).toPrecision(7)} ${unitLabel(displayUnit)}`;
+        const fontSize = Math.max(scene.widthMeters, scene.depthMeters) / 60;
+        return `<line x1="0" y1="${scene.depthMeters + padding * 0.55}" x2="${scene.widthMeters}" y2="${scene.depthMeters + padding * 0.55}" stroke="#171a21" stroke-width="1" vector-effect="non-scaling-stroke"/><text x="${scene.widthMeters / 2}" y="${scene.depthMeters + padding * 0.75}" text-anchor="middle" fill="#171a21" font-size="${fontSize}">${widthLabel}</text><line x1="${scene.widthMeters + padding * 0.55}" y1="0" x2="${scene.widthMeters + padding * 0.55}" y2="${scene.depthMeters}" stroke="#171a21" stroke-width="1" vector-effect="non-scaling-stroke"/><text x="${scene.widthMeters + padding * 0.75}" y="${scene.depthMeters / 2}" text-anchor="middle" fill="#171a21" font-size="${fontSize}" transform="rotate(-90 ${scene.widthMeters + padding * 0.75} ${scene.depthMeters / 2})">${depthLabel}</text>`;
+      })()
+    : "";
+  const scaleIndicator = options.scale
+    ? (() => {
+        const displayUnit = options.displayUnit ?? "m";
+        const scaleMeters = METERS_PER_UNIT[displayUnit];
+        const label = `1 ${unitLabel(displayUnit)}`;
+        return `<line x1="${left + padding * 0.2}" y1="${top + padding * 0.2}" x2="${left + padding * 0.2 + scaleMeters}" y2="${top + padding * 0.2}" stroke="#171a21" stroke-width="2" vector-effect="non-scaling-stroke"/><text x="${left + padding * 0.2}" y="${top + padding * 0.35}" fill="#171a21" font-size="${Math.max(scene.widthMeters, scene.depthMeters) / 80}">${label}</text>`;
+      })()
+    : "";
+  const entranceExit =
+    options.entranceExit === false
+      ? ""
+      : `<circle cx="${scene.entrance.position.x}" cy="${scene.entrance.position.y}" r="${Math.min(scene.widthMeters, scene.depthMeters) / 80}" fill="#137333"/><circle cx="${scene.exit.position.x}" cy="${scene.exit.position.y}" r="${Math.min(scene.widthMeters, scene.depthMeters) / 80}" fill="#b26a00"/>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${left} ${top} ${width} ${height}" width="${width}" height="${height}" style="background:#ffffff"><rect x="${left}" y="${top}" width="${width}" height="${height}" fill="#ffffff"/>${chambers}${solids}${options.grid ? lines.join("") : ""}${walls}${scaleIndicator}${portals}${entranceExit}${objectives}${route}${designatedWall}${removedWalls}${addedWalls}${removedSolids}${addedSolids}${changedPortals}${dimensionLabels}</svg>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n${svg}`;
+}
+
 export function serializeSvgElement(svg: SVGSVGElement): string {
   const clone = svg.cloneNode(true) as SVGSVGElement;
   clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
@@ -5,10 +194,11 @@ export function serializeSvgElement(svg: SVGSVGElement): string {
 }
 
 export async function exportSvgFile(
-  svg: SVGSVGElement,
+  geometry: MazeGeometry,
   fileName: string,
+  options: ExportSceneOptions = {},
 ): Promise<void> {
-  const text = serializeSvgElement(svg);
+  const text = buildExportSvg(geometry, options);
   const blob = new Blob([text], { type: "image/svg+xml;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -21,11 +211,21 @@ export async function exportSvgFile(
 }
 
 export async function exportPngFile(
-  svg: SVGSVGElement,
+  geometry: MazeGeometry,
   fileName: string,
-  resolution: number,
+  pixelsPerMeter: number = DEFAULT_PNG_PIXELS_PER_METER,
+  options: ExportSceneOptions = {},
 ): Promise<void> {
-  const text = serializeSvgElement(svg);
+  if (
+    !Number.isFinite(pixelsPerMeter) ||
+    pixelsPerMeter <= 0 ||
+    pixelsPerMeter > 1000
+  ) {
+    throw new Error(
+      "PNG resolution must be a finite value from 1 to 1000 pixels per meter.",
+    );
+  }
+  const text = buildExportSvg(geometry, options);
   const svgBlob = new Blob([text], { type: "image/svg+xml;charset=utf-8" });
   const url = URL.createObjectURL(svgBlob);
   try {
@@ -36,9 +236,25 @@ export async function exportPngFile(
         reject(new Error("Unable to render the SVG export."));
       element.src = url;
     });
-    const viewBox = svg.viewBox.baseVal;
-    const width = Math.max(1, Math.round(viewBox.width * resolution));
-    const height = Math.max(1, Math.round(viewBox.height * resolution));
+    const scene = buildSvgScene(geometry);
+    const padding = Math.max(scene.widthMeters, scene.depthMeters) * 0.05;
+    const width = Math.max(
+      1,
+      Math.round((scene.widthMeters + padding * 2) * pixelsPerMeter),
+    );
+    const height = Math.max(
+      1,
+      Math.round((scene.depthMeters + padding * 2) * pixelsPerMeter),
+    );
+    if (
+      width > MAX_PNG_CANVAS_EDGE ||
+      height > MAX_PNG_CANVAS_EDGE ||
+      width * height > MAX_PNG_CANVAS_PIXELS
+    ) {
+      throw new Error(
+        `PNG canvas resource limit exceeded (${width} x ${height}). Reduce PNG resolution.`,
+      );
+    }
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;

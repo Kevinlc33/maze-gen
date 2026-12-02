@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MazeGeometry } from "./models";
 import { buildSvgScene } from "./svgScene";
+import { buildExportSvg } from "../persistence/svgExport";
 
 describe("physical SVG scene", () => {
   it("preserves physical dimensions and straight-wall thickness", () => {
@@ -117,5 +118,98 @@ describe("physical SVG scene", () => {
     scene.portals[0].dependencies.push("other");
     scene.portals[0].position.x = 9;
     expect(geometry).toEqual(before);
+  });
+
+  it("builds an independent opaque export scene with every grid interval", () => {
+    const geometry: MazeGeometry = {
+      schemaVersion: "2",
+      levelId: "export",
+      boundsWidthMeters: 10,
+      boundsDepthMeters: 5,
+      walls: [
+        {
+          id: "wall",
+          kind: "straight",
+          start: { x: 2, y: 0 },
+          end: { x: 2, y: 5 },
+          thicknessMeters: 0.5,
+        },
+      ],
+      solidRegions: [],
+      chambers: [],
+      portals: [],
+      entrance: {
+        id: "in",
+        kind: "entrance",
+        position: { x: 0, y: 2.5 },
+        connectedRegionId: "a",
+      },
+      exit: {
+        id: "out",
+        kind: "exit",
+        position: { x: 10, y: 2.5 },
+        connectedRegionId: "b",
+      },
+    };
+    const svg = buildExportSvg(geometry, {
+      grid: true,
+      constructionIncrementMeters: 0.5,
+    });
+    expect(svg).toContain('fill="#ffffff"');
+    expect(svg).toContain('viewBox="-0.5');
+    expect(svg).toContain('x1="0.5"');
+    expect(svg).toContain('x1="10"');
+    expect(svg).toContain('stroke="#171a21"');
+  });
+
+  it("renders selected dimensions, route, designated-wall and candidate overlays", () => {
+    const geometry: MazeGeometry = {
+      schemaVersion: "2",
+      levelId: "overlays",
+      boundsWidthMeters: 10,
+      boundsDepthMeters: 10,
+      walls: [],
+      solidRegions: [],
+      chambers: [],
+      portals: [],
+      entrance: {
+        id: "in",
+        kind: "entrance",
+        position: { x: 0, y: 5 },
+        connectedRegionId: "a",
+      },
+      exit: {
+        id: "out",
+        kind: "exit",
+        position: { x: 10, y: 5 },
+        connectedRegionId: "b",
+      },
+    };
+    const designatedWall = {
+      id: "toggle",
+      kind: "straight" as const,
+      start: { x: 5, y: 2 },
+      end: { x: 5, y: 8 },
+      thicknessMeters: 0.5,
+    };
+    const candidateGeometry: MazeGeometry = {
+      ...geometry,
+      walls: [designatedWall],
+    };
+    const svg = buildExportSvg(geometry, {
+      dimensions: true,
+      designatedWall,
+      completionRoute: [
+        { x: 0, y: 5 },
+        { x: 5, y: 5 },
+        { x: 10, y: 5 },
+      ],
+      candidateGeometry,
+    });
+    expect(svg).toContain("<text");
+    expect(svg).toContain("10.00000 m");
+    expect(svg).toContain("<polyline");
+    expect(svg).toContain('stroke="#b10e1e"');
+    expect(svg).toContain("stroke-dasharray");
   });
 });

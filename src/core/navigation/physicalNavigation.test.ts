@@ -1765,5 +1765,4 @@ describe("physical navigation reconstruction", () => {
     expect(validation.eligibleForVerification).toBe(false);
     expect(validation.connectivityMismatches).toEqual([]);
   });
-
 });

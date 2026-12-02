@@ -131,5 +131,4 @@ describe("intended orthogonal topology", () => {
     expect(tree.edges).toHaveLength(tree.nodes.length - 1);
     expect(loopy.edges.length).toBeGreaterThan(tree.edges.length);
   });
-
 });

@@ -30,6 +30,7 @@ const candidate = {
   metadata: {
     id: "candidate-1",
     algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+    candidateIndex: 0,
     seed: "fixed-seed",
     verificationStatus: "navigation-reachable",
     verificationScope: "navigation-reachability",
@@ -64,12 +65,44 @@ const candidate = {
 describe("project JSON and share payload persistence", () => {
   it("round-trips project JSON and a compact share payload", () => {
     const project = serializeProjectJson(candidate, snapshot);
-    expect(parseProjectJson(project).candidate.metadata.id).toBe("candidate-1");
+    const restored = parseProjectJson(project).candidate;
+    expect(restored?.metadata.id).toBe("candidate-1");
 
     const encoded = encodeSharePayload(candidate, snapshot);
-    expect(decodeSharePayload(encoded).candidate.metadata.id).toBe(
-      "candidate-1",
+    const reconstructed = decodeSharePayload(encoded);
+    expect(reconstructed.candidate).toBeNull();
+    expect(reconstructed.candidateIndex).toBe(0);
+    expect(reconstructed.candidateId).toBe("candidate-1");
+  });
+
+  it("rejects links generated with the prior topology-sizing algorithm", () => {
+    const previousGeneratorVersion =
+      CANDIDATE_GENERATOR_ALGORITHM_VERSION.replace(
+        "topology-sizing-v10",
+        "topology-sizing-v9",
+      );
+    const payload = btoa(
+      JSON.stringify({
+        schemaVersion: 2,
+        generatorAlgorithmVersion: previousGeneratorVersion,
+        snapshot,
+        candidateIndex: 0,
+        candidateId: "candidate-1",
+      }),
+    )
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/g, "");
+
+    expect(() => decodeSharePayload(payload)).toThrow(
+      "incompatible generator version",
     );
+    expect(
+      decodeSharePayload(encodeSharePayload(candidate, snapshot)),
+    ).toMatchObject({
+      candidateIndex: 0,
+      candidateId: "candidate-1",
+    });
   });
 
   it("rejects malformed, unsupported, and incompatible payloads", () => {
@@ -96,5 +129,35 @@ describe("project JSON and share payload persistence", () => {
     expect(text).toContain("40");
     expect(text).toContain("1 topology nodes");
     expect(text).toContain("navigation-reachable");
+  });
+
+  it("rejects incompatible versions and curved project geometry", () => {
+    const unsupported = JSON.stringify({
+      schemaVersion: 999,
+      generatorAlgorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+      snapshot,
+    });
+    const encoded = btoa(unsupported)
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/g, "");
+    expect(() => decodeSharePayload(encoded)).toThrow(
+      "Unsupported share schema",
+    );
+
+    const curved = structuredClone(candidate) as unknown as {
+      geometry: { walls: { kind: string }[] };
+    };
+    curved.geometry.walls = [{ kind: "circular-arc" }];
+    expect(() =>
+      parseProjectJson(
+        JSON.stringify({
+          schemaVersion: 1,
+          generatorAlgorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+          snapshot,
+          candidate: curved,
+        }),
+      ),
+    ).toThrow("unsupported curved");
   });
 });

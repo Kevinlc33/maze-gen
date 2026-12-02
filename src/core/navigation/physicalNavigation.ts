@@ -613,10 +613,7 @@ function passageJoinsMappedComponents(
   cells: GridCell[][],
   offset: number,
 ): boolean {
-  if (
-    !fromComponentId ||
-    !toComponentId
-  ) {
+  if (!fromComponentId || !toComponentId) {
     return false;
   }
   const before =
@@ -664,23 +661,23 @@ function topologyGridAxes(topology: IntendedTopology, geometry: MazeGeometry) {
     ) + 1;
   if (rows < 1 || columns < 1) return null;
   const axes = geometry.gridAllocation ?? {
-        columnCenters: Array.from(
-          { length: columns },
-          (_, index) => ((index + 0.5) * geometry.boundsWidthMeters) / columns,
-        ),
-        rowCenters: Array.from(
-          { length: rows },
-          (_, index) => ((index + 0.5) * geometry.boundsDepthMeters) / rows,
-        ),
-        columnBoundaries: Array.from(
-          { length: columns + 1 },
-          (_, index) => (index * geometry.boundsWidthMeters) / columns,
-        ),
-        rowBoundaries: Array.from(
-          { length: rows + 1 },
-          (_, index) => (index * geometry.boundsDepthMeters) / rows,
-        ),
-      };
+    columnCenters: Array.from(
+      { length: columns },
+      (_, index) => ((index + 0.5) * geometry.boundsWidthMeters) / columns,
+    ),
+    rowCenters: Array.from(
+      { length: rows },
+      (_, index) => ((index + 0.5) * geometry.boundsDepthMeters) / rows,
+    ),
+    columnBoundaries: Array.from(
+      { length: columns + 1 },
+      (_, index) => (index * geometry.boundsWidthMeters) / columns,
+    ),
+    rowBoundaries: Array.from(
+      { length: rows + 1 },
+      (_, index) => (index * geometry.boundsDepthMeters) / rows,
+    ),
+  };
   const validAxis = (
     centers: number[],
     boundaries: number[],
@@ -2726,9 +2723,7 @@ function shortestVisibilityDistances(
   for (const x of xCoordinates) {
     for (const y of yCoordinates) {
       const point = { x, y };
-      if (
-        !relevantObstacles.some((obstacle) => contains(obstacle, point))
-      ) {
+      if (!relevantObstacles.some((obstacle) => contains(obstacle, point))) {
         points.push(point);
       }
     }
@@ -2928,10 +2923,10 @@ function buildRouteMetricData(
       : fromNode.column === toNode.column;
     const interfaceIsAdjacent = interfaceCells
       ? Math.abs(interfaceCells.first.row - interfaceCells.second.row) +
-            Math.abs(
-              interfaceCells.first.column - interfaceCells.second.column,
-            ) ===
-            1 && (connection.witness.axis === "vertical" ? sameRow : sameColumn)
+          Math.abs(
+            interfaceCells.first.column - interfaceCells.second.column,
+          ) ===
+          1 && (connection.witness.axis === "vertical" ? sameRow : sameColumn)
       : connection.witness.axis === "vertical"
         ? sameRow && columnDifference === 1
         : sameColumn && rowDifference === 1;

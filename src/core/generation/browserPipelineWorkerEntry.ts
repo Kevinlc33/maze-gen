@@ -35,7 +35,7 @@ workerScope.addEventListener("message", (event) => {
   currentRunId = event.data.runId;
   failureReported = false;
   void pipeline
-    .generate(event.data.configuration)
+    .generate(event.data.configuration, event.data.reconstructionCandidateIndex)
     .catch((error: unknown) => {
       if (!failureReported) {
         send({

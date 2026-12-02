@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { encloseFixture } from "../geometry/enclosedFixture.test-utils";
-import type {
-  MazeGeometry,
-  StraightWall,
-  Wall,
-} from "../geometry/models";
+import type { MazeGeometry, StraightWall, Wall } from "../geometry/models";
 import type { IntendedTopology } from "../topology/generator";
 import { analyzePhysicalModificationImpact } from "./modificationImpact";
 

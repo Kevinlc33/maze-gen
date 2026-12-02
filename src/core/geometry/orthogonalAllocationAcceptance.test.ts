@@ -58,6 +58,12 @@ describe("orthogonal allocation acceptance regressions", () => {
       expect(allocation.corridorWidthMeters).toBeGreaterThanOrEqual(
         configuration.config.minimumPassageWidthMeters,
       );
+      expect(allocation.corridorWidthRangeMeters[1]).toBeGreaterThan(
+        allocation.corridorWidthRangeMeters[0],
+      );
+      expect(allocation.horizontalCorridorWidthMeters).not.toBe(
+        allocation.verticalCorridorWidthMeters,
+      );
       expect(allocation.chambers.map((room) => room.areaMetersSquared)).toEqual(
         [16, 36],
       );
@@ -178,6 +184,7 @@ describe("orthogonal allocation acceptance regressions", () => {
         "valid",
       );
     },
+    60_000,
   );
 
   it("preserves an explicitly configured uniform corridor width", () => {

@@ -152,6 +152,7 @@ export interface Door extends StableEntity {
 
 export interface CandidateMetadata extends StableEntity {
   algorithmVersion: string;
+  candidateIndex: number;
   seed: string;
   verificationStatus: VerificationStatus;
   verificationScope: VerificationScope;

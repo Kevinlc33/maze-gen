@@ -21,6 +21,38 @@ beforeEach(() => {
 });
 
 describe("configuration snapshots", () => {
+  it("updates pending and chamber values immutably while incrementing the revision", () => {
+    const initialPending = useConfigurationStore.getState().pending;
+    const initialChamber = useConfigurationStore.getState().chambers[0];
+
+    useConfigurationStore.getState().setPending({ widthMeters: 60 });
+    useConfigurationStore.getState().setChamber("chamber-1", {
+      areaMetersSquared: 25,
+    });
+
+    const state = useConfigurationStore.getState();
+    expect(state.pending).toMatchObject({ widthMeters: 60 });
+    expect(state.pending).not.toBe(initialPending);
+    expect(state.chambers[0]).toMatchObject({ areaMetersSquared: 25 });
+    expect(state.chambers[0]).not.toBe(initialChamber);
+    expect(state.editRevision).toBe(2);
+  });
+
+  it("rejects chamber edits and removal for unknown identities", () => {
+    const store = useConfigurationStore.getState();
+
+    expect(() => store.setChamber("missing", { enabled: false })).toThrow(
+      "Unknown chamber configuration: missing",
+    );
+    expect(() => store.removeChamber("missing")).toThrow(
+      "Unknown chamber configuration: missing",
+    );
+    expect(useConfigurationStore.getState().editRevision).toBe(0);
+    expect(useConfigurationStore.getState().chambers).toEqual(
+      DEFAULT_CHAMBERS,
+    );
+  });
+
   it("adds and removes chambers with stable IDs and never exceeds three", () => {
     const store = useConfigurationStore.getState();
     store.removeChamber("chamber-1");
@@ -45,6 +77,30 @@ describe("configuration snapshots", () => {
     expect(
       useConfigurationStore.getState().chambers.map(({ id }) => id),
     ).toEqual(["chamber-5", "chamber-7"]);
+  });
+
+  it("skips chamber identities already allocated when adding a chamber", () => {
+    useConfigurationStore.setState({ nextChamberId: 2 });
+
+    useConfigurationStore.getState().removeChamber("chamber-1");
+    useConfigurationStore.getState().addChamber();
+
+    expect(
+      useConfigurationStore.getState().chambers.map(({ id }) => id),
+    ).toEqual(["chamber-2", "chamber-3", "chamber-4"]);
+    expect(useConfigurationStore.getState().nextChamberId).toBe(5);
+  });
+
+  it("stores an independently copied rendered configuration", () => {
+    const snapshot = useConfigurationStore.getState().snapshotPending("resolved");
+
+    useConfigurationStore.getState().setRenderedSnapshot(snapshot);
+
+    const state = useConfigurationStore.getState();
+    expect(state.rendered).toEqual(snapshot.config);
+    expect(state.rendered).not.toBe(snapshot.config);
+    expect(state.renderedSnapshot).toBe(snapshot);
+    expect(state.rendered?.seed).toBe("resolved");
   });
 
   it("freezes submitted difficulty weights independently of later edits", () => {

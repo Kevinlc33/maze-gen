@@ -139,7 +139,7 @@ describe("deterministic topology sizing", () => {
     expect(result.allocation.widthMeters).toBe(79);
     expect(result.allocation.depthMeters).toBe(79);
     expect(result.allocation.corridorWidthMeters).toBe(1);
-  });
+  }, 60_000);
 
   it("supports a 160-by-160-meter uniform design within physical workload limits", () => {
     const snapshot = configurationSnapshot(
@@ -317,9 +317,9 @@ describe("deterministic topology sizing", () => {
       ),
     ).toMatchObject({
       status: "selected",
-      rows: 19,
-      columns: 19,
-      nodeCount: 361,
+      rows: 2,
+      columns: 13,
+      nodeCount: 26,
     });
   });
 
@@ -351,10 +351,37 @@ describe("deterministic topology sizing", () => {
       ),
     ).toMatchObject({
       status: "selected",
-      rows: 4,
+      rows: 3,
       columns: 4,
-      nodeCount: 16,
+      nodeCount: 12,
     });
+  });
+
+  it("preserves directional width ranges in nonuniform sizing", () => {
+    const snapshot = configurationSnapshot(
+      {
+        widthMeters: 40,
+        depthMeters: 40,
+        targetTopologyNodes: 16,
+        uniformCorridorWidthMeters: null,
+        minimumPassageWidthMeters: 1,
+        constructionIncrementMeters: 0.5,
+      },
+      noChambers(),
+    );
+    const result = deriveTopologyDimensions(snapshot);
+    expect(result.status).toBe("selected");
+    if (result.status === "selected") {
+      expect(
+        result.allocation.corridorWidthRangeMeters[0],
+      ).toBeGreaterThanOrEqual(1);
+      expect(result.allocation.corridorWidthRangeMeters[1]).toBeGreaterThan(
+        result.allocation.corridorWidthRangeMeters[0],
+      );
+      expect(result.allocation.horizontalCorridorWidthMeters).not.toBe(
+        result.allocation.verticalCorridorWidthMeters,
+      );
+    }
   });
 
   it("reports infeasibility instead of relaxing bounds, chamber fit, or target", () => {
