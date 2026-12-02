@@ -4,7 +4,7 @@
 
 See `proposal.md` for the audit findings and scope. The current orthogonal physical-navigation code flood-fills free-space cells but compares topology using direct center segments; the verifier accepts a caller-built graph with a `geometryValid` boolean; wall-toggle and route-classification helpers accept abstract inputs; and the UI does not run a generation pipeline. Existing finite-state search behavior is correct for a trustworthy graph and should be retained.
 
-The controlling behavior contracts are in the four capability specs. This design deliberately does not implement curved/mixed physical geometry or persistence; those remain in their existing future tasks.
+The controlling behavior contracts are in the four capability specs. This design deliberately does not implement circular/mixed physical geometry or persistence. Circular and mixed geometry are deferred to V4.
 
 ## Goals / Non-Goals
 
@@ -18,7 +18,7 @@ The controlling behavior contracts are in the four capability specs. This design
 **Non-Goals:**
 
 - Reimplement the finite-state search without evidence of a defect in its graph-search behavior.
-- Add curved or mixed free-space reconstruction, persistence/schema migration, or task 6 optimization.
+- Add circular or mixed free-space reconstruction, persistence/schema migration, or task 6 optimization.
 - Relax mandatory geometry, progression, or worker constraints to obtain a successful candidate.
 
 ## Decisions

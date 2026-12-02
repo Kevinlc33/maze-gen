@@ -12,7 +12,7 @@ The read-only audit against Labyrinth Software PRD v0.7 confirmed that physical 
 - Stage C: mutate real geometry for wall toggles and independently reconstruct and verify both states. Derive legal completion routes from verified progression states, use physical travel distances, account for all tied shortest routes and wall bypasses, condense zero-cost state cycles without losing encounter outcomes, and return Incomplete if exact bounded analysis cannot finish.
 - Stage D: provide one React-independent production candidate-pipeline entry point used by both the UI and integration tests. Preserve pending-versus-rendered configuration: pending edits do not invalidate a submitted job; a newer generation request or explicit cancellation does. Test production-path cancellation, stale-result rejection, and worker completion-order independence.
 - Preserve compatible existing seeds and behavior. Explicitly document any reproducibility change caused by enforcing a configured construction increment.
-- Keep task 6 blocked until remediation acceptance criteria pass and a fresh audit is complete. Curved/mixed geometry implementation and persistence/schema validation remain deferred to their existing future tasks.
+- Keep task 6 blocked until remediation acceptance criteria pass and a fresh audit is complete. Circular and mixed geometry remain deferred to V4; persistence/schema validation remains outside this remediation.
 
 ## Capabilities
 

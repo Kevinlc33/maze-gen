@@ -6,13 +6,11 @@ import type {
   OrthogonalPortalAssignment,
 } from "../geometry/orthogonalConstruction";
 import { constructAllocatedGeometry } from "../geometry/allocatedConstruction";
-import { constructPolarGeometry } from "../geometry/polarConstruction";
 import {
   allocatePhysicalGrid,
   type PhysicalAllocation,
 } from "../geometry/physicalAllocation";
 import type { MazeGeometry } from "../geometry/models";
-import type { PolarGridLayout } from "../geometry/models";
 import {
   generateIntendedTopology,
   type IntendedTopology,
@@ -31,7 +29,6 @@ export interface CandidateBuildPayload {
   columns: number;
   totalCandidates: number;
   allocation?: PhysicalAllocation;
-  polarLayout?: PolarGridLayout;
 }
 
 export interface CandidateBuildResult {
@@ -206,138 +203,6 @@ export function buildCandidate(
         anchorId: null,
         reason: "invalid-progression-input",
       },
-    };
-  }
-  if (payload.polarLayout) {
-    const polarLayout = payload.polarLayout;
-    const topologyRequest = {
-      rows: payload.rows,
-      columns: payload.columns,
-      mode: config.topology,
-      seed: config.seed,
-      candidateIndex: payload.candidateIndex,
-      gridNodeIds: polarLayout.gridNodeIds,
-      nodeCentersById: polarLayout.nodeCentersById,
-      polarLayout,
-      wrapColumns: true,
-      chamberNodeIds: payload.configuration.chambers
-        .filter((chamber) => chamber.enabled)
-        .map((_, index) =>
-          polarLayout.gridNodeIds[1]?.[
-            (index * 2) %
-              (polarLayout.gridNodeIds[1]?.length ?? 1)
-          ],
-        )
-        .filter((nodeId): nodeId is string => Boolean(nodeId)),
-    } as const;
-    const initialTopology = generateIntendedTopology({
-      ...topologyRequest,
-      mode: "maze",
-    });
-    const initialConstruction = constructPolarGeometry(
-      initialTopology,
-      config,
-      payload.polarLayout,
-      payload.candidateIndex,
-      payload.configuration.chambers,
-    );
-    if (!initialConstruction.geometry) {
-      return {
-        candidateIndex: payload.candidateIndex,
-        seed,
-        algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
-        topology: initialTopology,
-        geometry: null,
-        issues: [...initialConstruction.issues],
-        anchorMappings,
-        anchorResolutionFailure: null,
-      };
-    }
-    const topology = generateIntendedTopology({
-      ...topologyRequest,
-      entranceNodeId:
-        initialConstruction.geometry.entrance.connectedRegionId,
-      exitNodeId: initialConstruction.geometry.exit.connectedRegionId,
-    });
-    if (topology.generationIssue) {
-      return {
-        candidateIndex: payload.candidateIndex,
-        seed,
-        algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
-        topology,
-        geometry: null,
-        issues: [topology.generationIssue],
-        anchorMappings,
-        anchorResolutionFailure: null,
-      };
-    }
-    let portalAssignments: OrthogonalPortalAssignment[] = [];
-    if (payload.configuration.progressionInput.status === "configured") {
-      const plan = planCandidateAnchorMappings(
-        payload.configuration.progressionInput.configuration,
-        topology,
-        seed,
-      );
-      if (plan.status === "unresolved") {
-        return {
-          candidateIndex: payload.candidateIndex,
-          seed,
-          algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
-          topology,
-          geometry: null,
-          issues: [
-            `Anchor ${plan.anchorId} could not be resolved: ${plan.reason}.`,
-          ],
-          anchorMappings,
-          anchorResolutionFailure: {
-            anchorId: plan.anchorId,
-            reason: plan.reason,
-          },
-        };
-      }
-      if (plan.portalAssignments.length > 0) {
-        portalAssignments = plan.portalAssignments.map((assignment) => ({
-          ...assignment,
-          dependencies: [...assignment.dependencies],
-        }));
-      }
-      anchorMappings = plan.mappings;
-    }
-    reportProgress({
-      stage: "physical-construction",
-      completedCandidates: 0,
-      totalCandidates: payload.totalCandidates,
-      completedWork: null,
-      totalWork: null,
-    });
-    const construction = constructPolarGeometry(
-      topology,
-      config,
-      payload.polarLayout,
-      payload.candidateIndex,
-      payload.configuration.chambers,
-      portalAssignments,
-    );
-    const candidateId = deriveCandidateId(
-      payload.configuration,
-      payload.candidateIndex,
-      CANDIDATE_GENERATOR_ALGORITHM_VERSION,
-      anchorMappings,
-      construction.geometry?.solidRegions,
-      construction.geometry?.endpointPlacement,
-    );
-    const geometry = construction.geometry
-      ? { ...construction.geometry, levelId: candidateId }
-      : null;
-    return {
-      candidateIndex: payload.candidateIndex,
-      seed,
-      algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
-      topology,
-      geometry,
-      issues: [...construction.issues],
-      anchorMappings,
-      anchorResolutionFailure: null,
     };
   }
   if (!allocation) {

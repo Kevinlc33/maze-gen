@@ -134,7 +134,7 @@ describe("browser coordinator worker", () => {
           runId: 8,
           configuration: {
             ...request.configuration,
-            config: { ...request.configuration.config, geometry: "mixed" },
+            config: { ...request.configuration.config, widthMeters: 0 },
           },
         },
       }),
@@ -145,7 +145,7 @@ describe("browser coordinator worker", () => {
         runId: 8,
         message: expect.objectContaining({
           type: "failure",
-          message: expect.stringContaining("not implemented"),
+          message: expect.stringContaining("Width"),
         }),
       }),
     );

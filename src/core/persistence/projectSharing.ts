@@ -256,9 +256,8 @@ export function createShareText(
         ).length
       : 0;
   const topology = snapshot.config.topology;
-  const geometry = snapshot.config.geometry;
   const verified = candidate.metadata.verificationStatus;
-  return `Maze and Labyrinth Studio - ${width.toPrecision(7)} ${unitLabel(unit)} x ${depth.toPrecision(7)} ${unitLabel(unit)}; ${topology} / ${geometry}; ${objectives} required subgoals; ${candidate.topology.nodes.length} topology nodes; verification: ${verified}. ${shareUrl}`;
+  return `Maze and Labyrinth Studio - ${width.toPrecision(7)} ${unitLabel(unit)} x ${depth.toPrecision(7)} ${unitLabel(unit)}; ${topology} / orthogonal; ${objectives} required subgoals; ${candidate.topology.nodes.length} topology nodes; verification: ${verified}. ${shareUrl}`;
 }
 
 export function downloadTextFile(

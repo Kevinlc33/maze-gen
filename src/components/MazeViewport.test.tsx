@@ -174,22 +174,11 @@ describe("read-only maze viewport", () => {
     expect(geometry).toEqual(before);
   });
 
-  it("renders an arc, chamber, and physical portal at their actual coordinates", () => {
+  it("renders a chamber and physical portal at their actual coordinates", () => {
     render(
       <MazeViewport
         geometry={{
           ...geometry,
-          walls: [
-            {
-              id: "arc",
-              kind: "circular",
-              center: { x: 10, y: 5 },
-              radiusMeters: 2,
-              startAngleRadians: 0,
-              endAngleRadians: Math.PI / 2,
-              thicknessMeters: 0.5,
-            },
-          ],
           chambers: [
             {
               id: "room",
@@ -215,10 +204,6 @@ describe("read-only maze viewport", () => {
           ],
         }}
       />,
-    );
-    expect(screen.getByTestId("wall-arc")).toHaveAttribute(
-      "d",
-      "M 12 5 A 2 2 0 0 1 10 7",
     );
     expect(screen.getByText("secret door").parentElement).toHaveAttribute(
       "cx",

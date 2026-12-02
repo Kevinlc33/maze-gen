@@ -50,7 +50,7 @@ Applicable viewport, sidebar, and export controls SHALL target WCAG 2.2 AA behav
 - **THEN** the interface SHALL communicate the state through text or status semantics in addition to color
 
 ### Requirement: Viewport displays physical geometry
-The SVG viewport SHALL display wall thickness, straight and curved walls, authoritative solid regions, chambers, objectives, entrance, exit, and verification status at physical scale.
+The SVG viewport SHALL display wall thickness, straight orthogonal walls, authoritative solid regions, chambers, objectives, entrance, exit, and verification status at physical scale.
 
 #### Scenario: Selected design renders
 - **WHEN** a selected candidate is rendered

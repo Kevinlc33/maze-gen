@@ -14,7 +14,6 @@ describe("MazeConfig domain type", () => {
       depthMeters: 80,
       units: "m",
       topology: "maze",
-      geometry: "orthogonal",
       solvabilityMode: "standard-solvable",
       wallThicknessMeters: 1,
       minimumPassageWidthMeters: 1,

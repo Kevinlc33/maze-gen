@@ -1,9 +1,7 @@
 import type { MazeGeometry, Wall } from "./models";
 
 export function cloneWall(wall: Wall): Wall {
-  return wall.kind === "straight"
-    ? { ...wall, start: { ...wall.start }, end: { ...wall.end } }
-    : { ...wall, center: { ...wall.center } };
+  return { ...wall, start: { ...wall.start }, end: { ...wall.end } };
 }
 
 export function cloneGeometry(geometry: MazeGeometry): MazeGeometry {
@@ -53,48 +51,6 @@ export function cloneGeometry(geometry: MazeGeometry): MazeGeometry {
           },
         }
       : {}),
-    ...(geometry.polarGrid
-      ? {
-          polarGrid: {
-            center: { ...geometry.polarGrid.center },
-            radialBoundariesMeters: [
-              ...geometry.polarGrid.radialBoundariesMeters,
-            ],
-            angularBoundariesRadians: [
-              ...geometry.polarGrid.angularBoundariesRadians,
-            ],
-            ...(geometry.polarGrid.ringAngularBoundariesRadians
-              ? {
-                  ringAngularBoundariesRadians:
-                    geometry.polarGrid.ringAngularBoundariesRadians.map(
-                      (boundaries) => [...boundaries],
-                    ),
-                }
-              : {}),
-            ...(geometry.polarGrid.ringSectorCounts
-              ? {
-                  ringSectorCounts: [
-                    ...geometry.polarGrid.ringSectorCounts,
-                  ],
-                }
-              : {}),
-            ...(geometry.polarGrid.corridorWidthRangeMeters
-              ? {
-                  corridorWidthRangeMeters: [
-                    geometry.polarGrid.corridorWidthRangeMeters[0],
-                    geometry.polarGrid.corridorWidthRangeMeters[1],
-                  ] as [number, number],
-                }
-              : {}),
-            gridNodeIds: geometry.polarGrid.gridNodeIds.map((row) => [...row]),
-            nodeCentersById: Object.fromEntries(
-              Object.entries(geometry.polarGrid.nodeCentersById).map(
-                ([id, point]) => [id, { ...point }],
-              ),
-            ),
-          },
-        }
-      : {}),
     walls: geometry.walls.map(cloneWall),
     solidRegions: geometry.solidRegions.map((region) => ({
       ...region,
@@ -104,17 +60,6 @@ export function cloneGeometry(geometry: MazeGeometry): MazeGeometry {
       ...chamber,
       points: chamber.points.map((point) => ({ ...point })),
     })),
-    ...(geometry.mixedTransition
-      ? {
-          mixedTransition: {
-            ...geometry.mixedTransition,
-            position: { ...geometry.mixedTransition.position },
-            normal: { ...geometry.mixedTransition.normal },
-            tangent: { ...geometry.mixedTransition.tangent },
-            sourceWallIds: [...geometry.mixedTransition.sourceWallIds],
-          },
-        }
-      : {}),
     portals: geometry.portals.map((portal) => ({
       ...portal,
       position: { ...portal.position },

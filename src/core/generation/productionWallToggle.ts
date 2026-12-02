@@ -1,15 +1,8 @@
 import type { MazeConfig, WallPlacementPreference } from "../domain/types";
 import { cloneGeometry, cloneWall } from "../geometry/clone";
-import { pointOnArc } from "../geometry/curvedGeometry";
-import type {
-  CircularWall,
-  MazeGeometry,
-  StraightWall,
-  Wall,
-} from "../geometry/models";
+import type { MazeGeometry, StraightWall, Wall } from "../geometry/models";
 import {
   validatePhysicalCandidate,
-  isOrthogonalPassageWitness,
   type ValidatedNavigationArtifact,
 } from "../navigation/physicalNavigation";
 import type { IntendedTopology } from "../topology/generator";
@@ -60,104 +53,6 @@ export function wallForProductionConnection(
   );
   const to = topology.nodes.find((node) => node.id === connection.toRegionId);
   if (!from || !to) return null;
-  if (!isOrthogonalPassageWitness(connection.witness)) {
-    const witness = connection.witness;
-    const spanLengthMeters =
-      witness.span.kind === "segment"
-        ? Math.hypot(
-            witness.span.end.x - witness.span.start.x,
-            witness.span.end.y - witness.span.start.y,
-          )
-        : witness.span.radiusMeters *
-          Math.abs(
-            witness.span.endAngleRadians - witness.span.startAngleRadians,
-          );
-    const designatedLengthMeters =
-      witness.clearWidthMeters + config.wallThicknessMeters;
-    if (
-      geometry.walls.some(({ id }) => id === `designated-${connection.id}`) ||
-      designatedLengthMeters > spanLengthMeters + 1e-9 ||
-      !isOnIncrement(
-        config.wallThicknessMeters,
-        config.constructionIncrementMeters,
-      )
-    ) {
-      return null;
-    }
-    if (witness.span.kind === "segment") {
-      const halfLength = designatedLengthMeters / 2;
-      const spanDx = witness.span.end.x - witness.span.start.x;
-      const spanDy = witness.span.end.y - witness.span.start.y;
-      const spanLength = Math.hypot(spanDx, spanDy);
-      const station =
-        ((witness.position.x - witness.span.start.x) * spanDx +
-          (witness.position.y - witness.span.start.y) * spanDy) /
-        spanLength;
-      if (
-        station - halfLength < -1e-9 ||
-        station + halfLength > spanLength + 1e-9 ||
-        (witness.interfaceKind === "transition" &&
-          !isOnIncrement(
-            designatedLengthMeters,
-            config.constructionIncrementMeters,
-          ))
-      ) {
-        return null;
-      }
-      const wall: StraightWall = {
-        id: `designated-${connection.id}`,
-        kind: "straight",
-        start: {
-          x: witness.position.x - witness.tangent.x * halfLength,
-          y: witness.position.y - witness.tangent.y * halfLength,
-        },
-        end: {
-          x: witness.position.x + witness.tangent.x * halfLength,
-          y: witness.position.y + witness.tangent.y * halfLength,
-        },
-        thicknessMeters: config.wallThicknessMeters,
-      };
-      return wall;
-    }
-    const direction = Math.sign(
-      witness.span.endAngleRadians - witness.span.startAngleRadians,
-    );
-    const centerAngle = Math.atan2(
-      witness.position.y - witness.span.center.y,
-      witness.position.x - witness.span.center.x,
-    );
-    const halfSweep = designatedLengthMeters / (2 * witness.span.radiusMeters);
-    const wall: CircularWall = {
-      id: `designated-${connection.id}`,
-      kind: "circular",
-      center: { ...witness.span.center },
-      radiusMeters: witness.span.radiusMeters,
-      startAngleRadians: centerAngle - direction * halfSweep,
-      endAngleRadians: centerAngle + direction * halfSweep,
-      thicknessMeters: config.wallThicknessMeters,
-    };
-    if (
-      !isOnIncrement(wall.radiusMeters, config.constructionIncrementMeters) ||
-      !isOnIncrement(wall.center.x, config.constructionIncrementMeters) ||
-      !isOnIncrement(wall.center.y, config.constructionIncrementMeters) ||
-      !isOnIncrement(designatedLengthMeters, config.constructionIncrementMeters)
-    ) {
-      return null;
-    }
-    const spanWall: CircularWall = {
-      id: "passage-span",
-      kind: "circular",
-      center: { ...witness.span.center },
-      radiusMeters: witness.span.radiusMeters,
-      startAngleRadians: witness.span.startAngleRadians,
-      endAngleRadians: witness.span.endAngleRadians,
-      thicknessMeters: 0,
-    };
-    return pointOnArc(spanWall, wall.startAngleRadians) &&
-      pointOnArc(spanWall, wall.endAngleRadians)
-      ? wall
-      : null;
-  }
   const rows =
     topology.nodes.reduce((max, node) => Math.max(max, node.row), -1) + 1;
   const columns =

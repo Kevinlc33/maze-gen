@@ -55,12 +55,11 @@ The application SHALL allow a user seed or generate a seed and SHALL derive cand
 - **THEN** the actual resolved base seed SHALL be displayed and copyable independently of later pending seed edits
 
 ### Requirement: Configuration includes the complete V1 parameter set
-The sidebar SHALL expose design area and units, topology, geometry mode, wall thickness, minimum passage width, construction increment, corridor width, chambers, objectives, progression, doors, solvability mode, designated-wall placement, structural-complexity target, difficulty weights, optimization strategy, effort, seed, display, export, and sharing options.
+The sidebar SHALL expose design area and units, topology, orthogonal wall geometry, wall thickness, minimum passage width, construction increment, corridor width, chambers, objectives, progression, doors, solvability mode, designated-wall placement, structural-complexity target, difficulty weights, optimization strategy, effort, seed, display, export, and sharing options. It SHALL NOT expose a geometry-mode selector or circular-diameter control.
 
-#### Scenario: Circular design area is edited
-- **WHEN** circular geometry is selected
-- **THEN** the sidebar SHALL expose one diameter input rather than separate width and depth inputs
-- **AND** pending internal width and depth SHALL remain equal to that diameter
+#### Scenario: Orthogonal design area is edited
+- **WHEN** the user edits design dimensions
+- **THEN** the sidebar SHALL expose independent width and depth inputs
 
 #### Scenario: A parameter is changed
 - **WHEN** a user adjusts a supported V1 parameter

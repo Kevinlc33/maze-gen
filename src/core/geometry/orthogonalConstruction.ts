@@ -641,22 +641,13 @@ export function constructOrthogonalGeometry(
       config.wallThicknessMeters,
       passageClearWidthMeters,
     ];
-    const wallMeasurements = geometry.walls.flatMap((wall) =>
-      wall.kind === "straight"
-        ? [
-            Math.min(wall.start.x, wall.end.x) - wall.thicknessMeters / 2,
-            Math.min(wall.start.y, wall.end.y) - wall.thicknessMeters / 2,
-            Math.max(wall.start.x, wall.end.x) + wall.thicknessMeters / 2,
-            Math.max(wall.start.y, wall.end.y) + wall.thicknessMeters / 2,
-            wall.thicknessMeters,
-          ]
-        : [
-            wall.center.x,
-            wall.center.y,
-            wall.radiusMeters,
-            wall.thicknessMeters,
-          ],
-    );
+    const wallMeasurements = geometry.walls.flatMap((wall) => [
+      Math.min(wall.start.x, wall.end.x) - wall.thicknessMeters / 2,
+      Math.min(wall.start.y, wall.end.y) - wall.thicknessMeters / 2,
+      Math.max(wall.start.x, wall.end.x) + wall.thicknessMeters / 2,
+      Math.max(wall.start.y, wall.end.y) + wall.thicknessMeters / 2,
+      wall.thicknessMeters,
+    ]);
     const chamberCoordinates = geometry.chambers.flatMap((chamber) =>
       chamber.points.flatMap((point) => [point.x, point.y]),
     );

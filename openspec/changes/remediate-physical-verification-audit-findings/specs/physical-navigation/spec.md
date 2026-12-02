@@ -54,13 +54,6 @@ A candidate SHALL proceed only when intended traversable connections and reconst
 - **WHEN** a reference fixture has known physical connectivity independent of the generator
 - **THEN** reconstructed regions and connections SHALL match the fixture's expected result
 
-### Requirement: Unsupported geometry cannot produce validated navigation
-Geometry not supported by the active physical reconstruction SHALL fail closed and SHALL NOT be represented as traversable or eligible for formal verification.
-
-#### Scenario: Curved geometry is not implemented
-- **WHEN** curved geometry is supplied to an orthogonal-only reconstruction
-- **THEN** the candidate SHALL receive an explicit unsupported-geometry outcome and SHALL not receive a validated navigation artifact
-
 ### Requirement: Validated navigation is an explicit result
 The application SHALL expose a validated navigation result only after physical and intended connectivity checks complete successfully; invalid or resource-limited analysis SHALL remain non-conclusive.
 

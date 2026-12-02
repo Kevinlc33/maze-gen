@@ -218,26 +218,15 @@ function deriveVariantId(
 }
 
 function canonicalWall(wall: Wall): readonly unknown[] {
-  return wall.kind === "straight"
-    ? [
-        wall.id,
-        wall.kind,
-        wall.start.x,
-        wall.start.y,
-        wall.end.x,
-        wall.end.y,
-        wall.thicknessMeters,
-      ]
-    : [
-        wall.id,
-        wall.kind,
-        wall.center.x,
-        wall.center.y,
-        wall.radiusMeters,
-        wall.startAngleRadians,
-        wall.endAngleRadians,
-        wall.thicknessMeters,
-      ];
+  return [
+    wall.id,
+    wall.kind,
+    wall.start.x,
+    wall.start.y,
+    wall.end.x,
+    wall.end.y,
+    wall.thicknessMeters,
+  ];
 }
 
 function validateDependencies(

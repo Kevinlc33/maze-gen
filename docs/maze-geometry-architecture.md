@@ -22,6 +22,15 @@ The implementation techniques described here are recommendations unless explicit
 
 Labyrinth Software is a physically dimensioned maze and labyrinth design application, not merely a decorative maze-image generator.
 
+The approved product roadmap is:
+
+- V1: orthogonal, single-level maze and labyrinth generation.
+- V2: multi-level mazes.
+- V3: hidden message mazes.
+- V4: circular and mixed geometry.
+
+Circular and mixed geometry are not V1 requirements. Do not retain V1 controls, configuration, implementation branches, verification accommodations, or acceptance criteria for those modes.
+
 The application must combine:
 
 - Recognizable, conventional maze geometry.
@@ -989,8 +998,6 @@ It must not independently construct:
 
 Render physical dimensions and wall extents consistently with the geometry model.
 
-Preserve the approved signed circular-wall sweep convention for future curved geometry.
-
 Overlays must accurately distinguish:
 
 - Entrance and exit.
@@ -1010,11 +1017,15 @@ Unavailable route geometry must not invalidate an otherwise conclusive solvabili
 
 Report unavailable or incomplete evidence truthfully.
 
-## 18. Extensibility to circular and mixed geometry
+## 18. Future geometry roadmap and extension boundaries
 
-The architecture must not unnecessarily couple logical topology to rectangular cell geometry.
+V1 supports orthogonal physical geometry only. Circular and mixed geometry are deferred to V4; multi-level mazes are deferred to V2; hidden message mazes are planned for V3.
 
-Where practical, represent the conceptual relationships between:
+Keep logical topology, physical construction, independent navigation, progression, analysis, persistence, and presentation separate. This separation is the architectural extension point; V1 does not require placeholder curved geometry types, geometry-mode configuration, generalized witness variants, or a curved-geometry kernel.
+
+Future geometry work must define and independently validate its own physical construction, clearance, navigation, deterministic identity, persistence, and export contracts before implementation. Do not infer traversability from intended topology or add curved/mixed verification exceptions to the orthogonal reconstruction.
+
+Where useful to orthogonal V1 implementation, retain the conceptual relationships between:
 
 - Cell footprints.
 - Shared interfaces.
@@ -1022,33 +1033,7 @@ Where practical, represent the conceptual relationships between:
 - Physical boundary construction.
 - Independent physical navigation.
 
-Circular geometry may use concentric rings, angular cells, radial interfaces and curved boundaries.
-
-Mixed geometry may require different footprint and boundary types within one design.
-
-Do not assume that circular corridors can be constructed by directly transforming rectangular coordinates without reconsidering physical clearance.
-
-Angular widths, radial widths and curved-wall thickness must be evaluated in physical units.
-
-The existing signed arc convention must remain consistent across construction, validation and rendering.
-
-### V1 circular and mixed construction
-
-Circular geometry uses a concentric polar ring-sector topology with true circular arcs, radial walls, angular wraparound, and a circular physical perimeter. Sector counts vary with radius to permit a compact central hub and meaningful interior subdivisions while meeting minimum node targets and physical clearances. Reconstruct inter-ring adjacency independently from physical surfaces, including where sector boundaries differ. Circular mode exposes one diameter input and retains equal internal dimensions; rendered metrics report the actual occupied diameter and physical corridor-width range from authoritative geometry. Entrance and exit preferences resolve to cardinal angular sectors and relative positions within those sectors, with independent deterministic randomization and distinct openings.
-
-Mixed geometry combines one polar region and one Cartesian region inside a rectangular perimeter. V1 uses one clearance-valid physical transition passage in the unmodified topology; multiple regions and transition passages are deferred. The regions share one topology with globally unique identities. Transitions must be physically constructed and validated rather than rendered as a coordinate transform.
-
-Configured rectangular chambers retain their exact usable areas and minimum clearances. A candidate that cannot preserve a chamber, endpoint, increment, clearance, or transition constraint must be explicitly rejected; generation must not omit or reinterpret configuration.
-
-Validate the narrowest angular-sector cross-section, radial clearance, construction increments, wall intersections, and polar/Cartesian transitions from authoritative wall surfaces. Independent navigation, progression, difficulty, determinism, identity, and export contracts apply unchanged.
-
-Construction quantization is geometry-specific. Orthogonal construction preserves Cartesian increment alignment. Polar construction quantizes center coordinates, radii, radial dimensions, and wall thickness; Cartesian arc endpoints are derived deterministically from angular positions and need not lie on the Cartesian increment. Mixed construction applies the corresponding policy within each region and independently validates transition interfaces. These rules do not relax corridor-width, chamber, footprint, bounds, node-target, or physical-clearance constraints.
-
-Validated passage witnesses are geometry-specific and versioned. Preserve the existing orthogonal axis-aligned witness behavior. Curved and mixed witnesses must retain their exact interface span, crossing position, oriented normal and tangent, independently measured clear width, and stable source-wall IDs. Route, progression, difficulty, wall-toggle, persistence, and provenance consumers must preserve and validate that evidence; curved interfaces must not be approximated as straight witnesses. Keep the application and persisted geometry contracts independent of the geometry-kernel library's types.
-
-`@flatten-js/core` is the approved curved-kernel dependency for planar point, segment, arc, polygon, intersection, containment, and distance operations. Encapsulate it in the curved geometry module. Use explicit centralized tolerances, verify stable ordering and deterministic outputs, and do not let fuzzy predicates relax construction, bounds, or minimum-clearance constraints.
-
-Avoid premature generalized geometry abstractions that are not justified by current requirements.
+Keep V1 geometry contracts orthogonal and concrete. Avoid speculative abstractions until a later roadmap version is approved.
 
 ## 19. Future multi-level compatibility
 
@@ -1429,7 +1414,7 @@ This section describes the current remediation effort. It is an implementation w
 - Construct physical chamber boundaries.
 - Construct explicit perimeter enclosure.
 - Preserve construction increments and physical constraints.
-- Represent current orthogonal residual solids as tagged rectangular regions, extensible to future curved and mixed boundaries without implementing those modes in this work package.
+- Represent current orthogonal residual solids as tagged rectangular regions; do not introduce placeholder curved or mixed shapes.
 
 The physical geometry envelope advances to schema version 2 because `solidRegions` is now required authoritative geometry. Version-1 geometry has no declared solid volume and must not be interpreted as version 2 by silently supplying an empty solid list. Any future persistence loader must explicitly migrate and revalidate such geometry or reject it; this remediation does not implement that loader.
 

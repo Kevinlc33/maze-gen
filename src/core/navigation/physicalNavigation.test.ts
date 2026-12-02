@@ -11,7 +11,6 @@ import { verifySolvability } from "../verification/finiteStateVerifier";
 import { buildVerifiedCompletionRoute } from "../verification/verifiedCompletionRoute";
 import {
   compareIntendedTopologyToPhysicalGeometry,
-  passageWitnessKey,
   reconstructPhysicalNavigation,
   validatePhysicalCandidate,
 } from "./physicalNavigation";
@@ -1691,52 +1690,6 @@ describe("physical navigation reconstruction", () => {
     ).toBe(true);
   });
 
-  it("rejects tangent circular walls until curved physical validation is available", () => {
-    const topology = generateIntendedTopology({
-      rows: 1,
-      columns: 1,
-      mode: "maze",
-      seed: "curved-adversarial",
-    });
-    const geometry = referenceGeometry([
-      {
-        id: "arc-a",
-        kind: "circular",
-        center: { x: 3, y: 5 },
-        radiusMeters: 1,
-        startAngleRadians: 0,
-        endAngleRadians: Math.PI,
-        thicknessMeters: 0.5,
-      },
-      {
-        id: "arc-b",
-        kind: "circular",
-        center: { x: 5, y: 5 },
-        radiusMeters: 1,
-        startAngleRadians: Math.PI,
-        endAngleRadians: 2 * Math.PI,
-        thicknessMeters: 0.5,
-      },
-      {
-        id: "arc-pinch",
-        kind: "circular",
-        center: { x: 7.5, y: 5 },
-        radiusMeters: 0.8,
-        startAngleRadians: 0,
-        endAngleRadians: Math.PI,
-        thicknessMeters: 0.5,
-      },
-    ]);
-    const validation = validatePhysicalCandidate(topology, geometry, 1);
-
-    expect(validation.eligibleForVerification).toBe(false);
-    expect(
-      validation.navigation.issues.some(
-        (issue) => issue.code === "invalid-wall",
-      ),
-    ).toBe(true);
-  });
-
   it("finds two regions separated by a continuous physical wall independent of intended IDs", () => {
     const geometry = referenceGeometry([
       {
@@ -1813,40 +1766,4 @@ describe("physical navigation reconstruction", () => {
     expect(validation.connectivityMismatches).toEqual([]);
   });
 
-  it("binds curved interface geometry and source surfaces into witness identity", () => {
-    const witness = {
-      geometry: "curved" as const,
-      interfaceKind: "radial" as const,
-      span: {
-        kind: "segment" as const,
-        start: { x: 2, y: 1 },
-        end: { x: 2, y: 5 },
-      },
-      position: { x: 2, y: 3 },
-      normal: { x: 1, y: 0 },
-      tangent: { x: 0, y: 1 },
-      clearWidthMeters: 1.5,
-      sourceWallIds: ["wall-b", "wall-a"],
-    };
-    const identity = passageWitnessKey(witness);
-
-    expect(
-      passageWitnessKey({ ...witness, sourceWallIds: ["wall-a", "wall-b"] }),
-    ).toBe(identity);
-    expect(passageWitnessKey({ ...witness, clearWidthMeters: 1.6 })).not.toBe(
-      identity,
-    );
-    expect(
-      passageWitnessKey({
-        ...witness,
-        span: {
-          ...witness.span,
-          end: { x: 2, y: 5.1 },
-        },
-      }),
-    ).not.toBe(identity);
-    expect(passageWitnessKey({ ...witness, normal: { x: -1, y: 0 } })).not.toBe(
-      identity,
-    );
-  });
 });

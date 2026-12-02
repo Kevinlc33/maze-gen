@@ -2,8 +2,6 @@ export type UnitSystem = "mm" | "cm" | "m" | "km" | "in" | "ft" | "yd" | "mi";
 
 export type TopologyMode = "maze" | "labyrinth" | "hybrid";
 
-export type GeometryMode = "orthogonal" | "circular" | "mixed";
-
 export type GenerationStrategy = "generate-once" | "optimize-preferences";
 
 export type OptimizationEffort = "fast" | "balanced" | "thorough";
@@ -166,7 +164,6 @@ export interface MazeConfig {
   depthMeters: number;
   units: UnitSystem;
   topology: TopologyMode;
-  geometry: GeometryMode;
   solvabilityMode: SolvabilityMode;
   wallThicknessMeters: number;
   minimumPassageWidthMeters: number;

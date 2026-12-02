@@ -375,30 +375,19 @@ export function MazeViewport({
             <title>Non-traversable solid region: {region.id}</title>
           </rect>
         ))}
-        {scene.walls.map((wall) =>
-          wall.kind === "line" ? (
-            <line
-              key={wall.id}
-              data-testid={`wall-${wall.id}`}
-              x1={wall.x1}
-              y1={wall.y1}
-              x2={wall.x2}
-              y2={wall.y2}
-              stroke="#171a21"
-              strokeWidth={wall.width}
-              strokeLinecap="square"
-            />
-          ) : (
-            <path
-              key={wall.id}
-              data-testid={`wall-${wall.id}`}
-              d={wall.d}
-              fill="none"
-              stroke="#171a21"
-              strokeWidth={wall.width}
-            />
-          ),
-        )}
+        {scene.walls.map((wall) => (
+          <line
+            key={wall.id}
+            data-testid={`wall-${wall.id}`}
+            x1={wall.x1}
+            y1={wall.y1}
+            x2={wall.x2}
+            y2={wall.y2}
+            stroke="#171a21"
+            strokeWidth={wall.width}
+            strokeLinecap="square"
+          />
+        ))}
         {scene.portals.map((portal) => (
           <circle
             key={portal.id}
@@ -455,7 +444,6 @@ export function MazeViewport({
           ))}
         {showDesignatedWall && designatedScene && (
           <g role="group" aria-label="Designated wall overlay">
-            {designatedScene.kind === "line" ? (
               <line
                 x1={designatedScene.x1}
                 y1={designatedScene.y1}
@@ -465,14 +453,6 @@ export function MazeViewport({
                 strokeWidth={designatedScene.width}
                 strokeLinecap="square"
               />
-            ) : (
-              <path
-                d={designatedScene.d}
-                fill="none"
-                stroke="#b10e1e"
-                strokeWidth={designatedScene.width}
-              />
-            )}
           </g>
         )}
         {showRoute && completionRoute?.status === "complete" && (
@@ -504,60 +484,35 @@ export function MazeViewport({
         )}
         {showCandidates && candidateScene && (
           <g role="group" aria-label="Difficulty candidate overlay">
-            {addedWalls.map((wall) =>
-              wall.kind === "line" ? (
-                <line
-                  key={wall.id}
-                  x1={wall.x1}
-                  y1={wall.y1}
-                  x2={wall.x2}
-                  y2={wall.y2}
-                  stroke="#b10e1e"
-                  strokeWidth={wall.width}
-                  strokeLinecap="square"
-                >
-                  <title>Added wall: {wall.id}</title>
-                </line>
-              ) : (
-                <path
-                  key={wall.id}
-                  d={wall.d}
-                  fill="none"
-                  stroke="#b10e1e"
-                  strokeWidth={wall.width}
-                >
-                  <title>Added wall: {wall.id}</title>
-                </path>
-              ),
-            )}
-            {removedWalls.map((wall) =>
-              wall.kind === "line" ? (
-                <line
-                  key={wall.id}
-                  x1={wall.x1}
-                  y1={wall.y1}
-                  x2={wall.x2}
-                  y2={wall.y2}
-                  stroke="#b10e1e"
-                  strokeWidth={wall.width}
-                  strokeLinecap="square"
-                  strokeDasharray={`${wall.width * 2} ${wall.width}`}
-                >
-                  <title>Removed wall: {wall.id}</title>
-                </line>
-              ) : (
-                <path
-                  key={wall.id}
-                  d={wall.d}
-                  fill="none"
-                  stroke="#b10e1e"
-                  strokeWidth={wall.width}
-                  strokeDasharray={`${wall.width * 2} ${wall.width}`}
-                >
-                  <title>Removed wall: {wall.id}</title>
-                </path>
-              ),
-            )}
+            {addedWalls.map((wall) => (
+              <line
+                key={wall.id}
+                x1={wall.x1}
+                y1={wall.y1}
+                x2={wall.x2}
+                y2={wall.y2}
+                stroke="#b10e1e"
+                strokeWidth={wall.width}
+                strokeLinecap="square"
+              >
+                <title>Added wall: {wall.id}</title>
+              </line>
+            ))}
+            {removedWalls.map((wall) => (
+              <line
+                key={wall.id}
+                x1={wall.x1}
+                y1={wall.y1}
+                x2={wall.x2}
+                y2={wall.y2}
+                stroke="#b10e1e"
+                strokeWidth={wall.width}
+                strokeLinecap="square"
+                strokeDasharray={`${wall.width * 2} ${wall.width}`}
+              >
+                <title>Removed wall: {wall.id}</title>
+              </line>
+            ))}
             {addedSolids.map((region) => (
               <rect
                 key={region.id}

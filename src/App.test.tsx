@@ -286,67 +286,6 @@ describe("Maze application shell", () => {
     expect(useConfigurationStore.getState().pending.widthMeters).toBe(50);
   });
 
-  it("uses a single diameter for circular pending configuration", () => {
-    render(<App />);
-    fireEvent.change(screen.getByLabelText("Design width"), {
-      target: { value: "60" },
-    });
-    fireEvent.change(screen.getByLabelText("Geometry mode"), {
-      target: { value: "circular" },
-    });
-
-    expect(screen.queryByLabelText("Design width")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Design depth")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Design diameter")).toHaveValue(40);
-    expect(useConfigurationStore.getState().pending).toMatchObject({
-      widthMeters: 40,
-      depthMeters: 40,
-    });
-    fireEvent.change(screen.getByLabelText("Display units"), {
-      target: { value: "km" },
-    });
-    fireEvent.change(screen.getByLabelText("Design diameter"), {
-      target: { value: "0.05" },
-    });
-    expect(
-      useConfigurationStore.getState().snapshotPending().config,
-    ).toMatchObject({
-      widthMeters: 50,
-      depthMeters: 50,
-    });
-    fireEvent.change(screen.getByLabelText("Geometry mode"), {
-      target: { value: "orthogonal" },
-    });
-    expect(screen.getByLabelText("Design width")).toHaveValue(0.05);
-    expect(screen.getByLabelText("Design depth")).toHaveValue(0.05);
-  });
-
-  it("reports circular occupied diameter from constructed walls", async () => {
-    useConfigurationStore.setState({
-      pending: {
-        ...DEFAULT_MAZE_CONFIG,
-        geometry: "circular",
-        widthMeters: 40.2,
-        depthMeters: 40.2,
-        targetTopologyNodes: 16,
-        seedMode: "fixed",
-      },
-      chambers: DEFAULT_CHAMBERS.map((chamber) => ({
-        ...chamber,
-        enabled: false,
-      })),
-    });
-    render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: /^Generate$/ }));
-    await waitFor(
-      () => expect(useApplicationStore.getState().jobStatus).toBe("complete"),
-      { timeout: 180_000 },
-    );
-    expect(
-      screen.getByText("Actual occupied diameter").nextElementSibling,
-    ).toHaveTextContent("40 m");
-  });
-
   it("submits the selected optimization effort and preserves submitted score details after weight edits", async () => {
     render(<App />);
     fireEvent.change(screen.getByLabelText("Minimum topology nodes"), {

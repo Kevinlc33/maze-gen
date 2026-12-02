@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { encloseFixture } from "../geometry/enclosedFixture.test-utils";
 import type {
-  CircularWall,
   MazeGeometry,
   StraightWall,
   Wall,
@@ -50,11 +49,11 @@ function geometry(
     levelId: "modification-impact-reference",
     boundsWidthMeters: 20,
     boundsDepthMeters: 10,
-    walls: walls.map((wall) =>
-      wall.kind === "straight"
-        ? { ...wall, start: { ...wall.start }, end: { ...wall.end } }
-        : { ...wall, center: { ...wall.center } },
-    ),
+    walls: walls.map((wall) => ({
+      ...wall,
+      start: { ...wall.start },
+      end: { ...wall.end },
+    })),
     solidRegions: [],
     chambers: [],
     portals: structuredClone(portals),
@@ -101,16 +100,6 @@ function progression() {
 }
 
 const connectionId = "edge-node-0-0-node-0-1-passage-1";
-const curvedWall: CircularWall = {
-  id: "curved-wall",
-  kind: "circular",
-  center: { x: 2, y: 2 },
-  radiusMeters: 1,
-  startAngleRadians: 0,
-  endAngleRadians: Math.PI,
-  thicknessMeters: 1,
-};
-
 describe("physical modification impact analysis", () => {
   it("rejects objective dependencies when making an existing door permanently inaccessible", () => {
     const door: MazeGeometry["portals"][number] = {
@@ -878,8 +867,8 @@ describe("physical modification impact analysis", () => {
     });
   });
 
-  it("covers circular walls and chamber cloning without mutating source geometry", () => {
-    const geometryWithExtraEntities = geometry([curvedWall]);
+  it("covers straight walls and chamber cloning without mutating source geometry", () => {
+    const geometryWithExtraEntities = geometry([divider]);
     geometryWithExtraEntities.chambers.push({
       id: "cloned-chamber",
       kind: "irregular",
@@ -899,7 +888,7 @@ describe("physical modification impact analysis", () => {
       modification: {
         kind: "wall",
         action: "add",
-        wall: { ...curvedWall, id: "another-curved-wall" },
+        wall: { ...divider, id: "another-divider" },
         affectedConnectionId: connectionId,
         modifiedTopology: topology(false),
       },
@@ -915,7 +904,7 @@ describe("physical modification impact analysis", () => {
     if (result.status === "complete") {
       expect(result.modifiedGeometry.walls).toEqual([
         ...originalGeometry.walls,
-        { ...curvedWall, id: "another-curved-wall" },
+        { ...divider, id: "another-divider" },
       ]);
     }
   });

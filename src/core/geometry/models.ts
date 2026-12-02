@@ -14,19 +14,10 @@ export interface StraightWall extends StableEntity {
   thicknessMeters: number;
 }
 
-export interface CircularWall extends StableEntity {
-  kind: "circular";
-  center: Point2D;
-  radiusMeters: number;
-  startAngleRadians: number;
-  endAngleRadians: number;
-  thicknessMeters: number;
-}
-
-export type Wall = StraightWall | CircularWall;
+export type Wall = StraightWall;
 
 export interface ChamberRegion extends StableEntity {
-  kind: "rectangle" | "circle" | "irregular";
+  kind: "rectangle" | "irregular";
   areaMetersSquared: number;
   points: Point2D[];
 }
@@ -68,18 +59,6 @@ export interface EndpointPlacementMetadata {
   };
 }
 
-export interface PolarGridLayout {
-  center: Point2D;
-  radialBoundariesMeters: number[];
-  angularBoundariesRadians: number[];
-  ringAngularBoundariesRadians?: number[][];
-  ringSectorCounts?: number[];
-  corridorWidthRangeMeters?: [number, number];
-  minimumAngularClearanceMeters?: number;
-  gridNodeIds: Array<Array<string | null>>;
-  nodeCentersById: Record<string, Point2D>;
-}
-
 export interface MazeGeometry {
   schemaVersion: "2" | "3";
   levelId: string;
@@ -92,17 +71,6 @@ export interface MazeGeometry {
   entrance: EntranceExit;
   exit: EntranceExit;
   endpointPlacement?: EndpointPlacementMetadata;
-  polarGrid?: PolarGridLayout;
-  mixedTransition?: {
-    id: string;
-    polarRegionId: string;
-    cartesianRegionId: string;
-    position: Point2D;
-    normal: Point2D;
-    tangent: Point2D;
-    clearWidthMeters: number;
-    sourceWallIds: string[];
-  };
   gridAllocation?: {
     corridorWidthMeters?: number;
     corridorWidthRangeMeters?: [number, number];

@@ -1,5 +1,7 @@
 # Tasks
 
+> Product scope decision: V1 is orthogonal-only. Roadmap: V1 orthogonal, V2 multi-level, V3 hidden message mazes, V4 circular/mixed geometry. Section 9 tasks 9.1–9.3 remain unchecked and are deferred to V4; their task text and F-44–F-50 acceptance findings are preserved as historical records, not completed work.
+
 ## 1. Foundation and Tooling
 
 - [x] 1.1 Add strict core TypeScript structure under `src/core/`, typed UI state, and a feature-oriented `src/components/` layout; verify `npm run build` succeeds.
@@ -79,23 +81,22 @@
 - [x] 8.5 Implement Copy Share Link and Copy Share Text feedback; verify both controls include accurate, completed-design-only information.
 - [x] 8.6 Preserve project and viewport state across export, save/load, share, and reconstruction operations; verify integration tests prove each operation is non-destructive.
 
-## 9. Circular and Mixed Geometry
+## 9. Deferred to V4: Circular and Mixed Geometry
 
-- [ ] 9.1 Implement circular-arc defining geometry and construction-increment constraints; verify arc unit and edge-case tests pass.
-  - Reopened after live acceptance of commit `52bef2d` failed. F-44: fixed sector counts across rings produce an excessively large hub. Implement radius-dependent sectors, a compact hub and meaningful interior subdivision, preserving minimum clearance, determinism and minimum node targets. Validate all inter-ring adjacencies independently from physical surfaces. Complete configured circular chambers and portals without omitting or relaxing constraints.
-  - F-45: circular mode uses one diameter input with equal internal dimensions; report actual occupied diameter and the physical corridor-width range from authoritative geometry, not requested bounds.
-  - Partial remediation: the diameter control and occupied-diameter readout are implemented. Circular uniform-width requests are explicitly rejected until the construction and independent validation can guarantee them. Variable sectors, chamber and portal support, and physical corridor-width reporting remain outstanding.
-- [ ] 9.2 Implement V1 mixed geometry with one unified polar/Cartesian topology and one physically validated transition; verify wall intersections, tangent, overlap, and pinch-point tests.
-- [ ] 9.3 Extend physical navigation and export rendering to curved geometry; verify independent curved-connectivity and SVG arc tests pass.
-  - Reopened after the failed live acceptance; validate variable inter-ring adjacency, configured chambers and portals, and the mixed transition through the production pipeline. Stop for product-owner Section 9 review and live acceptance before Section 10. Coverage shortfalls alone do not block this review; retain the existing release thresholds.
-  - F-46: Remove verification bypasses, including unconditional polar-node clearance, skipped wall-intersection checks, wall-ID-derived traversability, and forced-complete physical route evidence. Reconstruct traversal and route evidence independently from actual physical wall surfaces; unsupported or inconclusive evidence must fail closed.
-  - F-47: Mixed generation produced no successful candidates in live testing. Build actual Cartesian and polar regions in one globally identified topology, construct their physical interface, and independently validate exactly one clearance-valid transition. Transition metadata alone is not mixed geometry.
-  - F-48: Reserve genuine rectangular chambers before topology generation. Preserve exact usable area and construction increments, enforce nonoverlap and compact proportions, exclude endpoint nodes, and validate every intended chamber access against constructed walls and floor surfaces.
-  - F-49: Measure passage clearance from actual wall surfaces and validate portal interfaces against those same surfaces. Do not substitute configured minimums, node midpoints, or declared portal widths for physical measurements.
-  - F-50: Correct circular construction defects: pinch points, inaccessible enclosed pockets, obstructed passages, malformed junctions, and irregular wall protrusions, especially at inter-ring interfaces. Produce continuous buildable corridors and verify their clearance from wall surfaces.
+- [ ] 9.1 (Deferred to V4) Implement circular-arc defining geometry and construction-increment constraints; verify arc unit and edge-case tests pass.
+  - Deferred to V4. Historical finding F-44: fixed sector counts across rings produce an excessively large hub. Implement radius-dependent sectors, a compact hub and meaningful interior subdivision, preserving minimum clearance, determinism and minimum node targets. Validate all inter-ring adjacencies independently from physical surfaces. Complete configured circular chambers and portals without omitting or relaxing constraints.
+  - Deferred to V4. Historical finding F-45: circular mode uses one diameter input with equal internal dimensions; report actual occupied diameter and the physical corridor-width range from authoritative geometry, not requested bounds.
+  - Historical partial-remediation record only; the diameter control and occupied-diameter readout were removed from V1. Circular uniform-width requests, variable sectors, chamber and portal support, and physical corridor-width reporting remain deferred to V4.
+- [ ] 9.2 (Deferred to V4) Implement mixed geometry with one unified polar/Cartesian topology and one physically validated transition; verify wall intersections, tangent, overlap, and pinch-point tests.
+- [ ] 9.3 (Deferred to V4) Extend physical navigation and export rendering to curved geometry; verify independent curved-connectivity and SVG arc tests pass.
+  - Deferred to V4. Historical finding F-46: remove verification bypasses, including unconditional polar-node clearance, skipped wall-intersection checks, wall-ID-derived traversability, and forced-complete physical route evidence. Reconstruct traversal and route evidence independently from actual physical wall surfaces; unsupported or inconclusive evidence must fail closed.
+  - Deferred to V4. Historical finding F-47: mixed generation produced no successful candidates in live testing. Build actual Cartesian and polar regions in one globally identified topology, construct their physical interface, and independently validate exactly one clearance-valid transition. Transition metadata alone is not mixed geometry.
+  - Deferred to V4. Historical finding F-48: reserve genuine rectangular chambers before topology generation. Preserve exact usable area and construction increments, enforce nonoverlap and compact proportions, exclude endpoint nodes, and validate every intended chamber access against constructed walls and floor surfaces.
+  - Deferred to V4. Historical finding F-49: measure passage clearance from actual wall surfaces and validate portal interfaces against those same surfaces. Do not substitute configured minimums, node midpoints, or declared portal widths for physical measurements.
+  - Deferred to V4. Historical finding F-50: correct circular construction defects: pinch points, inaccessible enclosed pockets, obstructed passages, malformed junctions, and irregular wall protrusions, especially at inter-ring interfaces. Produce continuous buildable corridors and verify their clearance from wall surfaces.
   - Add independently specified adversarial fixtures and browser acceptance tests that generate real circular and mixed candidates through the production pipeline. Assert physical routes, measured clearance, chamber area and access, portal interfaces, wall integrity, and the mixed transition; metadata-only assertions do not satisfy acceptance.
   - Evaluate conventional polar allocation using aligned parent-child sector subdivisions; arbitrary overlapping sector boundaries are not an accepted construction strategy.
-  - Preserve validated circular diameter controls and accepted orthogonal behavior. Defer F-42/F-43 and exhaustive coverage remediation to Section 10. Stop for review and live acceptance after Section 9; do not begin Section 10.
+  - Preserve orthogonal behavior. Defer F-42/F-43 and exhaustive coverage remediation to Section 10. Section 9 is deferred to V4; stop this scope after orthogonal removal and regression validation for review before Section 10.
 
 ## 10. Integration, Accessibility, and Release
 
@@ -108,6 +109,7 @@
   - F-42 — Share URLs currently serialize the entire rendered candidate under the 12000-character encoded limit. Replace this with compact seeded reconstruction during Section 10, preserving selected-candidate identity and explicit generator-version compatibility. Full project JSON may retain authoritative geometry.
 - [ ] 10.7 Add the complete unit, property, adversarial, independent-reference, sharing, integration, and end-to-end test matrix; verify every PRD test category has executable coverage or an explicit V1 limitation.
 - [ ] 10.8 F-43 — Replace viewport-SVG cloning with a self-contained export scene built from authoritative rendered geometry, the entire maze with padding, and selected overlays. Preserve all construction-increment grid lines (or one display-unit interval without increments), full SVG vector detail, physical proportions, scale, dimensions, markers, and curved geometry. Default to an opaque white background, high-contrast walls, distinguishable major/minor grid lines, and embedded styles. Support configurable PNG output at a default 50 px/m equivalent with explicit canvas resource limits and actionable failures. Add decoded-PNG and SVG regressions for resolution, background/colors, grid spacing, zoom/pan independence, overlays, and export fidelity. F-42 and F-43 remain deferred until Section 10; task 8.2 remains a historical completion record and does not complete this remediation.
+  - F-43 remains V1 orthogonal export-fidelity remediation; its historical curved-geometry clause applies only when V4 geometry exists.
 
 ## 11. Orthogonal Geometry Remediation (Architecture Section 25)
 
@@ -154,7 +156,7 @@
 - Tasks 8.1 and 8.3 depend on 6.11 so persisted and shared payloads preserve the approved progression schema. Task 10.2 is the production-path integration gate: isolated unit tests do not satisfy progression-scope, anchor provenance, scheduler, or result-publication acceptance criteria.
 - Remediation 11.2 follows 11.1; 11.3 follows 11.2; 11.4 follows 11.3; 11.5 follows 11.4; 11.6 and 11.7 follow 11.5; 11.8 covers all changed algorithms before production evidence is accepted; 11.9 requires the applicable production integrations and versioning; 11.10 follows 11.9 and is a product-owner live acceptance gate. Earlier checked tasks retain their historical completion status but do not substitute for these revised acceptance criteria.
 - Remediation 11.9.1 and 11.9.2 follow the accepted physical construction and navigation work in 11.3–11.8; 11.9.3 follows 11.9.1 and 11.9.2 so the complete sidebar and rendered readout use the final configuration contract. Remediation 11.9.4–11.9.8 MUST be complete before 11.10; they do not reopen or alter historical task IDs 1.3, 1.6, 2.3–2.6, or 3.1.
-- The orthogonal live acceptance gate was reviewed and accepted; Section 9 remains subject to its own live acceptance gate.
+- Section 9 is deferred to V4, not completed. The current authorized scope ends after orthogonal removal and regression validation for review before Section 10.
 
 ## Workflow follow-up
 

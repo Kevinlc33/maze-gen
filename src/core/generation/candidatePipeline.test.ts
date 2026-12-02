@@ -730,71 +730,6 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     expect(harness.published).toHaveLength(1);
   });
 
-  it("does not ignore a circular uniform corridor-width requirement", async () => {
-    const harness = makeHarness(1);
-    const snapshot = useConfigurationStore.getState().snapshotPending();
-    const outcome = await harness.pipeline.generate({
-      ...snapshot,
-      config: {
-        ...snapshot.config,
-        geometry: "circular",
-        uniformCorridorWidthMeters: 2,
-      },
-    });
-
-    expect(outcome).toMatchObject({
-      status: "failed",
-      message: expect.stringContaining("uniform corridor width"),
-    });
-    expect(harness.published).toHaveLength(0);
-    expect(
-      harness.workers.every((worker) => worker.requests.length === 0),
-    ).toBe(true);
-  });
-
-  it("uses independently validated circular navigation for progression and difficulty", async () => {
-    const harness = makeHarness(1);
-    const snapshot = optimizationSnapshot(
-      useConfigurationStore.getState().snapshotPending(),
-    );
-    const job = harness.pipeline.generate({
-      ...snapshot,
-      chambers: snapshot.chambers.map((chamber) => ({
-        ...chamber,
-        enabled: false,
-      })),
-      config: {
-        ...snapshot.config,
-        geometry: "circular",
-        widthMeters: 40,
-        depthMeters: 40,
-        targetTopologyNodes: 16,
-      },
-    });
-    const request = harness.workers[0].requests[0];
-    if (!request)
-      throw new Error(
-        `Expected circular generation request: ${JSON.stringify(await job)}`,
-      );
-    completeRequest(harness.workers[0]);
-    const outcome = await job;
-
-    expect(
-      outcome,
-      outcome.status === "failed" ? outcome.message : "",
-    ).toMatchObject({
-      status: "complete",
-      candidate: {
-        metadata: { verificationStatus: "solvable", fullyVerified: true },
-        geometry: { polarGrid: expect.any(Object) },
-        difficulty: {
-          scope: "selected",
-          score: { status: "scored" },
-        },
-      },
-    });
-  });
-
   it("generates a 400-node candidate with both default chambers", async () => {
     const harness = makeHarness(1);
     const snapshot = optimizationSnapshot(
@@ -1855,7 +1790,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     const oldWorkers = harness.workers.slice(0, 2);
     const oldRequests = oldWorkers.map((worker) => worker.requests[0]);
 
-    useConfigurationStore.getState().setPending({ geometry: "mixed" });
+    useConfigurationStore.getState().setPending({ widthMeters: 0 });
     const invalidJob = harness.pipeline.generate(
       optimizationSnapshot(useConfigurationStore.getState().snapshotPending()),
     );

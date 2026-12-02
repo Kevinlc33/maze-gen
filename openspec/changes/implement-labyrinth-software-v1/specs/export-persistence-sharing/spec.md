@@ -14,15 +14,11 @@ The application SHALL export rendered designs as PNG at a configurable resolutio
 - **THEN** PNG export SHALL remain available without changing project state
 
 ### Requirement: SVG export
-The application SHALL export rendered designs as SVG and SHALL preserve physical proportions, circular arcs, and authoritative solid-region geometry.
+The application SHALL export rendered designs as SVG and SHALL preserve physical proportions, orthogonal walls, and authoritative solid-region geometry.
 
 #### Scenario: Export annotations are selected
 - **WHEN** the user enables optional grid, dimensions, objectives, doors, or candidate overlays
 - **THEN** the export SHALL include the selected presentation without altering the stored geometry
-
-#### Scenario: Curved geometry is exported
-- **WHEN** circular or mixed geometry is exported
-- **THEN** SVG output SHALL preserve the authoritative signed arc sweeps, wall thicknesses, and actual physical dimensions without substituting a transformed orthogonal drawing
 
 ### Requirement: Versioned project JSON
 The application SHALL save and load a versioned native project containing parameters, walls, solid regions, chambers, metadata, and algorithm versions.
@@ -108,7 +104,7 @@ Project JSON SHALL preserve schema version, generator and algorithm versions, se
 - **THEN** the application SHALL restore configuration and geometry and SHALL revalidate loaded geometry
 
 ### Requirement: Complete share payload
-The URL payload SHALL include share schema version, generator algorithm version, seed, dimensions and units, topology and geometry mode, physical constraints, corridor, chamber, objective, progression, door, solvability, designated-wall, difficulty, strategy, effort, candidate metadata, and all additional deterministic reconstruction values.
+The URL payload SHALL include share schema version, generator algorithm version, seed, dimensions and units, topology, physical constraints, corridor, chamber, objective, progression, door, solvability, designated-wall, difficulty, strategy, effort, candidate metadata, and all additional deterministic reconstruction values.
 
 #### Scenario: Payload has mutable defaults
 - **WHEN** encoding a share URL
@@ -166,7 +162,7 @@ Project and share payloads SHALL preserve progression schema version, typed IDs,
 - **THEN** it MAY be loaded as absent progression and SHALL retain navigation-only scope without claiming full-progression verification
 
 ### Requirement: Share text accuracy
-Copy Share Text SHALL generate concise text naming the product, dimensions, topology, geometry mode, required subgoal count, selected difficulty or optimization information, challenge summary, and share URL when accurate.
+Copy Share Text SHALL generate concise text naming the product, dimensions, topology, required subgoal count, selected difficulty or optimization information, challenge summary, and share URL when accurate.
 
 #### Scenario: Text is copied
 - **WHEN** share text is requested
@@ -218,7 +214,7 @@ Exported grid lines SHALL preserve every configured construction-increment inter
 
 ### Requirement: Export resolution and resource limits
 
-PNG export SHALL support configurable resolution, defaulting to an equivalent of 50 pixels per physical meter, and SHALL enforce explicit canvas resource limits. Exports SHALL preserve physical proportions, scale, dimensions, markers, and authoritative curved geometry. SVG export SHALL retain full vector detail.
+PNG export SHALL support configurable resolution, defaulting to an equivalent of 50 pixels per physical meter, and SHALL enforce explicit canvas resource limits. Exports SHALL preserve physical proportions, scale, dimensions, markers, and authoritative orthogonal geometry. SVG export SHALL retain full vector detail.
 
 #### Scenario: PNG resolution is selected
 - **WHEN** a PNG is exported without changing the resolution setting
@@ -230,4 +226,4 @@ PNG export SHALL support configurable resolution, defaulting to an equivalent of
 
 #### Scenario: Export fidelity is verified
 - **WHEN** decoded PNG and exported SVG regression tests inspect an export
-- **THEN** they SHALL verify resolution, opaque background and colors, grid interval spacing, independence from viewport zoom and pan, selected overlays, physical proportions, dimensions, markers, and curved geometry fidelity
+- **THEN** they SHALL verify resolution, opaque background and colors, grid interval spacing, independence from viewport zoom and pan, selected overlays, physical proportions, dimensions, markers, and physical geometry fidelity

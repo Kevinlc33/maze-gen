@@ -30,7 +30,7 @@ No direct geometry editing is supported.
 |---|---|
 | PO-001 | Generate physically scaled mazes and labyrinths |
 | PO-002 | Support maze, unicursal labyrinth, and hybrid topology |
-| PO-003 | Support orthogonal, circular-arc, and mixed geometry |
+| PO-003 | Support orthogonal geometry in V1; plan circular and mixed geometry for V4 |
 | PO-004 | Enforce configurable physical construction constraints |
 | PO-005 | Generate chambers, goals, and subgoals |
 | PO-006 | Support ordered and unordered objective progression |
@@ -47,6 +47,8 @@ No direct geometry editing is supported.
 | PO-017 | Preserve extensibility for future multi-level generation |
 
 ## 1.3 Version 1 Scope
+
+The approved roadmap is V1 orthogonal, V2 multi-level, V3 hidden message mazes, and V4 circular/mixed geometry. Any circular or mixed requirements retained elsewhere in this draft are historical planning material for V4, not V1 implementation or acceptance criteria.
 
 Version 1 includes:
 
@@ -65,11 +67,13 @@ Version 1 includes:
 - Versioned, shareable maze links.
 - Automatic reconstruction of compatible shared designs.
 - Static deployment without a backend.
+- Orthogonal geometry only.
 
 ## 1.4 Explicit Exclusions
 
 Version 1 excludes:
 
+- Circular and mixed geometry (deferred to V4).
 - Manual wall, chamber, objective, or door placement.
 - Drag-and-drop geometry editing.
 - Interactive snapping and construction handles.

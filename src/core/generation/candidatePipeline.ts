@@ -13,10 +13,7 @@ import {
   type ValidatedNavigationArtifact,
 } from "../navigation/physicalNavigation";
 import type { IntendedTopology } from "../topology/generator";
-import {
-  derivePolarTopologyDimensions,
-  deriveTopologyDimensions,
-} from "../topology/topologySizing";
+import { deriveTopologyDimensions } from "../topology/topologySizing";
 import { resolveCandidateAnchorMappings } from "./progressionAnchors";
 import {
   isFullProgressionRankingEligible,
@@ -265,27 +262,6 @@ function invalidConfigurationMessage(
     });
   }
   if (
-    snapshot.config.geometry !== "orthogonal" &&
-    snapshot.config.geometry !== "circular" &&
-    snapshot.config.geometry !== "mixed"
-  ) {
-    issues.push({
-      field: "geometry",
-      message: `The ${snapshot.config.geometry} geometry generator is not implemented.`,
-    });
-  }
-  if (
-    (snapshot.config.geometry === "circular" ||
-      snapshot.config.geometry === "mixed") &&
-    snapshot.config.uniformCorridorWidthMeters !== null
-  ) {
-    issues.push({
-      field: "uniform-corridor",
-      message:
-        "Circular construction cannot guarantee an exact uniform corridor width across radial and angular sectors.",
-    });
-  }
-  if (
     ![
       "standard-solvable",
       "single-wall-addition",
@@ -447,11 +423,7 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
         },
         run.revision,
       );
-      const dimensions =
-        configuration.config.geometry === "circular" ||
-        configuration.config.geometry === "mixed"
-          ? derivePolarTopologyDimensions(configuration)
-          : deriveTopologyDimensions(configuration);
+      const dimensions = deriveTopologyDimensions(configuration);
       if (dimensions.status === "resource-limit") {
         return resourceExhausted(run, dimensions.message);
       }
@@ -833,9 +805,7 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
             candidateIndex: index,
             rows: dimensions.rows,
             columns: dimensions.columns,
-            ...("polarLayout" in dimensions
-              ? { polarLayout: dimensions.polarLayout }
-              : { allocation: dimensions.allocation }),
+            allocation: dimensions.allocation,
             totalCandidates,
           };
           const outcome = await scheduler.submit(payload, (progress) => {

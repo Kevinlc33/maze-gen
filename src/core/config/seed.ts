@@ -106,7 +106,6 @@ export function deriveCandidateId(
       config.widthMeters,
       config.depthMeters,
       config.topology,
-      config.geometry,
       config.solvabilityMode,
       config.wallThicknessMeters,
       config.minimumPassageWidthMeters,

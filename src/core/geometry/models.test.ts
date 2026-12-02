@@ -124,20 +124,6 @@ describe("maze geometry serialization", () => {
           bounds: { minX: 4, maxX: 6, minY: 4, maxY: 6 },
         },
       ],
-      polarGrid: {
-        center: { x: 5, y: 5 },
-        radialBoundariesMeters: [0, 5, 10],
-        angularBoundariesRadians: [0, Math.PI, 2 * Math.PI],
-        gridNodeIds: [
-          ["hub", "hub"],
-          ["node-1", "node-2"],
-        ],
-        nodeCentersById: {
-          hub: { x: 5, y: 5 },
-          "node-1": { x: 7, y: 2 },
-          "node-2": { x: 3, y: 8 },
-        },
-      },
       chambers: [],
       portals: [],
       entrance: {
@@ -163,16 +149,5 @@ describe("maze geometry serialization", () => {
     );
     cloned.solidRegions[0].bounds.minX = 5;
     expect(geometry.solidRegions[0].bounds.minX).toBe(4);
-    expect(cloned.polarGrid).toEqual(geometry.polarGrid);
-    expect(cloned.polarGrid).not.toBe(geometry.polarGrid);
-    expect(cloned.polarGrid?.radialBoundariesMeters).not.toBe(
-      geometry.polarGrid?.radialBoundariesMeters,
-    );
-    expect(cloned.polarGrid?.gridNodeIds[0]).not.toBe(
-      geometry.polarGrid?.gridNodeIds[0],
-    );
-    expect(cloned.polarGrid?.nodeCentersById.hub).not.toBe(
-      geometry.polarGrid?.nodeCentersById.hub,
-    );
   });
 });

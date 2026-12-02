@@ -2,7 +2,6 @@ export * from "./domain/types";
 export { CANDIDATE_GENERATOR_ALGORITHM_VERSION } from "./algorithmVersions";
 export * from "./geometry/units";
 export * from "./geometry/precision";
-export * from "./geometry/curvedGeometry";
 export * from "./geometry/models";
 export * from "./config/defaults";
 export * from "./config/validation";

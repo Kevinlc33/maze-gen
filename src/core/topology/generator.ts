@@ -20,7 +20,6 @@ export interface TopologyCell {
 export interface TopologyCellInterface {
   first: TopologyCell;
   second: TopologyCell;
-  wrapColumns?: boolean;
 }
 
 export interface TopologyEdge {
@@ -37,7 +36,6 @@ export interface IntendedTopology {
   nodes: TopologyNode[];
   edges: TopologyEdge[];
   gridNodeIds?: Array<Array<string | null>>;
-  wrapColumns?: boolean;
   generationIssue?: string;
 }
 
@@ -58,8 +56,6 @@ export interface TopologyRequest {
   corridorWidthMeters?: number;
   entranceNodeId?: string;
   exitNodeId?: string;
-  wrapColumns?: boolean;
-  polarLayout?: import("../geometry/models").PolarGridLayout;
 }
 
 function hashSeed(seed: string): number {
@@ -126,81 +122,13 @@ function gridAdjacency(
   };
   const rows = gridNodeIds.length;
   for (let row = 0; row < rows; row += 1) {
-    const rowLength = gridNodeIds[row]?.length ?? 0;
-    for (let column = 0; column < rowLength; column += 1) {
+    const currentRowLength = gridNodeIds[row]?.length ?? 0;
+    for (let column = 0; column < currentRowLength; column += 1) {
       const from = gridNodeIds[row]?.[column];
       if (!from) continue;
-      const rowLength = gridNodeIds[row]?.length ?? 0;
-      const neighbors: Array<TopologyCell & { wrapColumns?: boolean }> = [
-        { row, column: column + 1, wrapColumns: false },
-        ...(request.wrapColumns && column === rowLength - 1
-          ? [{ row, column: 0, wrapColumns: true }]
-          : []),
-      ];
+      const neighbors: TopologyCell[] = [{ row, column: column + 1 }];
       if (row + 1 < rows) {
-        const polar = request.polarLayout;
-        if (polar?.ringAngularBoundariesRadians) {
-          if (row === 0) {
-            const outerRow = gridNodeIds[row + 1];
-            if (outerRow) {
-              for (
-                let outerColumn = 0;
-                outerColumn < outerRow.length;
-                outerColumn += 1
-              ) {
-                neighbors.push({
-                  row: row + 1,
-                  column: outerColumn,
-                  wrapColumns: false,
-                });
-              }
-            }
-          } else {
-            const innerBoundaries =
-              polar.ringAngularBoundariesRadians[row - 1];
-            const outerBoundaries =
-              polar.ringAngularBoundariesRadians[row];
-            const outerRow = gridNodeIds[row + 1];
-            if (innerBoundaries && outerBoundaries && outerRow) {
-              const innerMid =
-                ((innerBoundaries[column] ?? -Math.PI) +
-                  (innerBoundaries[column + 1] ??
-                    innerBoundaries[column] ??
-                    Math.PI)) /
-                2;
-              for (
-                let outerColumn = 0;
-                outerColumn < outerRow.length;
-                outerColumn += 1
-              ) {
-                const outerStart = outerBoundaries[outerColumn];
-                const outerEnd = outerBoundaries[outerColumn + 1];
-                if (outerStart === undefined || outerEnd === undefined)
-                  continue;
-                const outerMid = (outerStart + outerEnd) / 2;
-                if (
-                  Math.abs(
-                    Math.atan2(
-                      Math.sin(innerMid - outerMid),
-                      Math.cos(innerMid - outerMid),
-                    ),
-                  ) <=
-                  (innerBoundaries[column + 1] - innerBoundaries[column]) /
-                    2 +
-                    (outerEnd - outerStart) / 2
-                ) {
-                  neighbors.push({
-                    row: row + 1,
-                    column: outerColumn,
-                    wrapColumns: false,
-                  });
-                }
-              }
-            }
-          }
-        } else {
-          neighbors.push({ row: row + 1, column });
-        }
+        neighbors.push({ row: row + 1, column });
       }
       for (const neighbor of neighbors) {
         const to = gridNodeIds[neighbor.row]?.[neighbor.column];
@@ -214,12 +142,10 @@ function gridAdjacency(
           pair.set(to, {
             first,
             second,
-            ...(neighbor.wrapColumns ? { wrapColumns: true } : {}),
           });
           reverse.set(from, {
             first,
             second,
-            ...(neighbor.wrapColumns ? { wrapColumns: true } : {}),
           });
           adjacency.set(to, reverse);
         }
@@ -386,9 +312,7 @@ export function generateIntendedTopology(
       );
   if (
     gridNodeIds.length !== rows ||
-    (!request.polarLayout &&
-      !request.wrapColumns &&
-      gridNodeIds.some((row) => row.length !== columns))
+    gridNodeIds.some((row) => row.length !== columns)
   ) {
     return {
       mode: request.mode,
@@ -638,6 +562,5 @@ export function generateIntendedTopology(
     nodes,
     edges,
     gridNodeIds,
-    ...(request.wrapColumns ? { wrapColumns: true } : {}),
   };
 }

@@ -7,7 +7,7 @@ The existing project is a Vite/React starter and has no implementation of the ma
 ## What Changes
 
 - Replace the starter screen with a parameter-driven maze and labyrinth application.
-- Add orthogonal, circular-arc, and mixed geometry generation with topology modes for mazes, unicursal labyrinths, and hybrids.
+- Add orthogonal geometry generation with topology modes for mazes, unicursal labyrinths, and hybrids. Circular and mixed geometry are deferred to V4.
 - Add chambers, objectives, doors, progression dependencies, and formal finite-state solvability verification.
 - Model objective completion as explicit actions at objective locations, and distinguish navigation-only results from full-progression verification.
 - Add independent physical-geometry validation and navigable-connectivity reconstruction.
@@ -23,7 +23,7 @@ The existing project is a Vite/React starter and has no implementation of the ma
 ### New Capabilities
 
 - `maze-configuration`: Parameter editing, units, pending-versus-rendered configuration, validation, and reproducible seeds.
-- `geometry-generation`: Physical design areas, walls, corridors, chambers, topology modes, and orthogonal/circular/mixed geometry.
+- `geometry-generation`: Orthogonal physical design areas, walls, corridors, chambers, and topology modes.
 - `physical-navigation`: Clearance validation, independent free-space reconstruction, door portals, and intended-versus-actual connectivity checks.
 - `progression-verification`: Objectives, ordered/unordered progression, door dependencies, designated-wall toggles, and finite-state solvability.
 - `candidate-optimization`: Structural complexity, difficulty metrics, weighted ranking, tiered candidate evaluation, caching, and effort budgets.
@@ -45,3 +45,4 @@ None.
 - Requires Web Workers and static-hosting-compatible browser APIs.
 - The PRD in `docs/storyDetails.md` and the approved `docs/maze-geometry-architecture.md` provide product intent; reconciled OpenSpec requirements govern implementation and acceptance. The approved geometry architecture supersedes conflicting prior perimeter and topology-sizing assumptions.
 - PRD FR-025 and FR-030–031 govern explicit objective actions, required progression data, and full-progression verification.
+- Product roadmap: V1 orthogonal; V2 multi-level; V3 hidden message mazes; V4 circular and mixed geometry.

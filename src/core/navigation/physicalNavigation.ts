@@ -3,20 +3,9 @@ import type {
   DoorPortal,
   MazeGeometry,
   StraightWall,
-  Wall,
 } from "../geometry/models";
-import {
-  arcPathHasPhysicalClearance,
-  findUnresolvedWallIntersections,
-  pointAtArc,
-  pointOnWallCenterline,
-  segmentHasPhysicalClearance,
-  validateCircularWall,
-  wallClearanceAtPoint,
-} from "../geometry/curvedGeometry";
 import { GEOMETRY_EPSILON_METERS } from "../geometry/precision";
 import { validateEndpoints } from "../geometry/endpoints";
-import { polarGridCellAtPoint } from "../geometry/polarGrid";
 import type { IntendedTopology } from "../topology/generator";
 
 const EPSILON = GEOMETRY_EPSILON_METERS;
@@ -65,7 +54,6 @@ export interface PhysicalNavigation {
 }
 
 export interface OrthogonalPhysicalPassageWitness {
-  geometry?: "orthogonal";
   axis: "horizontal" | "vertical";
   coordinate: number;
   start: number;
@@ -73,102 +61,17 @@ export interface OrthogonalPhysicalPassageWitness {
   position: Point2D;
 }
 
-export interface StraightInterfaceSpan {
-  kind: "segment";
-  start: Point2D;
-  end: Point2D;
-}
-
-export interface CircularInterfaceSpan {
-  kind: "arc";
-  center: Point2D;
-  radiusMeters: number;
-  startAngleRadians: number;
-  endAngleRadians: number;
-}
-
-export interface CurvedPhysicalPassageWitness {
-  geometry: "curved";
-  interfaceKind: "radial" | "circular" | "transition";
-  span: StraightInterfaceSpan | CircularInterfaceSpan;
-  position: Point2D;
-  normal: Point2D;
-  tangent: Point2D;
-  clearWidthMeters: number;
-  sourceWallIds: string[];
-}
-
-export type PhysicalPassageWitness =
-  OrthogonalPhysicalPassageWitness | CurvedPhysicalPassageWitness;
+export type PhysicalPassageWitness = OrthogonalPhysicalPassageWitness;
 
 export type ValidatedOrthogonalPassageWitness = Readonly<
   Omit<OrthogonalPhysicalPassageWitness, "position">
 > & { readonly position: Readonly<Point2D> };
 
-export type ValidatedPassageWitness =
-  | ValidatedOrthogonalPassageWitness
-  | (Readonly<
-      Omit<
-        CurvedPhysicalPassageWitness,
-        "position" | "normal" | "tangent" | "span" | "sourceWallIds"
-      >
-    > & {
-      readonly position: Readonly<Point2D>;
-      readonly normal: Readonly<Point2D>;
-      readonly tangent: Readonly<Point2D>;
-      readonly span:
-        | (Readonly<Omit<StraightInterfaceSpan, "start" | "end">> & {
-            readonly start: Readonly<Point2D>;
-            readonly end: Readonly<Point2D>;
-          })
-        | (Readonly<Omit<CircularInterfaceSpan, "center">> & {
-            readonly center: Readonly<Point2D>;
-          });
-      readonly sourceWallIds: readonly string[];
-    });
-
-export function isOrthogonalPassageWitness(
-  witness: PhysicalPassageWitness | ValidatedPassageWitness,
-): witness is
-  OrthogonalPhysicalPassageWitness | ValidatedOrthogonalPassageWitness {
-  return !("geometry" in witness) || witness.geometry !== "curved";
-}
+export type ValidatedPassageWitness = ValidatedOrthogonalPassageWitness;
 
 export function passageWitnessKey(
   witness: PhysicalPassageWitness | ValidatedPassageWitness,
 ): string {
-  if ("geometry" in witness && witness.geometry === "curved") {
-    const span =
-      witness.span.kind === "segment"
-        ? [
-            "segment",
-            witness.span.start.x,
-            witness.span.start.y,
-            witness.span.end.x,
-            witness.span.end.y,
-          ]
-        : [
-            "arc",
-            witness.span.center.x,
-            witness.span.center.y,
-            witness.span.radiusMeters,
-            witness.span.startAngleRadians,
-            witness.span.endAngleRadians,
-          ];
-    return JSON.stringify([
-      "curved",
-      witness.interfaceKind,
-      span,
-      witness.position.x,
-      witness.position.y,
-      witness.normal.x,
-      witness.normal.y,
-      witness.tangent.x,
-      witness.tangent.y,
-      witness.clearWidthMeters,
-      [...witness.sourceWallIds].sort(),
-    ]);
-  }
   return JSON.stringify([
     "orthogonal",
     witness.axis,
@@ -712,8 +615,7 @@ function passageJoinsMappedComponents(
 ): boolean {
   if (
     !fromComponentId ||
-    !toComponentId ||
-    !isOrthogonalPassageWitness(witness)
+    !toComponentId
   ) {
     return false;
   }
@@ -735,41 +637,7 @@ function passageJoinsMappedComponents(
 function passageSidePositions(
   witness: PhysicalPassageWitness | ValidatedPassageWitness,
   offset: number,
-  polarCenter?: Point2D,
 ): [Point2D, Point2D] {
-  if ("geometry" in witness && witness.geometry === "curved") {
-    if (witness.span.kind === "segment" && polarCenter) {
-      const radius = Math.hypot(
-        witness.position.x - polarCenter.x,
-        witness.position.y - polarCenter.y,
-      );
-      const angle = Math.atan2(
-        witness.position.y - polarCenter.y,
-        witness.position.x - polarCenter.x,
-      );
-      const angleOffset = offset / radius;
-      return [
-        {
-          x: polarCenter.x + radius * Math.cos(angle - angleOffset),
-          y: polarCenter.y + radius * Math.sin(angle - angleOffset),
-        },
-        {
-          x: polarCenter.x + radius * Math.cos(angle + angleOffset),
-          y: polarCenter.y + radius * Math.sin(angle + angleOffset),
-        },
-      ];
-    }
-    return [
-      {
-        x: witness.position.x - witness.normal.x * offset,
-        y: witness.position.y - witness.normal.y * offset,
-      },
-      {
-        x: witness.position.x + witness.normal.x * offset,
-        y: witness.position.y + witness.normal.y * offset,
-      },
-    ];
-  }
   return witness.axis === "vertical"
     ? [
         { x: witness.coordinate - offset, y: witness.position.y },
@@ -795,8 +663,7 @@ function topologyGridAxes(topology: IntendedTopology, geometry: MazeGeometry) {
       -1,
     ) + 1;
   if (rows < 1 || columns < 1) return null;
-  const axes = geometry.polarGrid
-    ? {
+  const axes = geometry.gridAllocation ?? {
         columnCenters: Array.from(
           { length: columns },
           (_, index) => ((index + 0.5) * geometry.boundsWidthMeters) / columns,
@@ -813,25 +680,7 @@ function topologyGridAxes(topology: IntendedTopology, geometry: MazeGeometry) {
           { length: rows + 1 },
           (_, index) => (index * geometry.boundsDepthMeters) / rows,
         ),
-      }
-    : (geometry.gridAllocation ?? {
-        columnCenters: Array.from(
-          { length: columns },
-          (_, index) => ((index + 0.5) * geometry.boundsWidthMeters) / columns,
-        ),
-        rowCenters: Array.from(
-          { length: rows },
-          (_, index) => ((index + 0.5) * geometry.boundsDepthMeters) / rows,
-        ),
-        columnBoundaries: Array.from(
-          { length: columns + 1 },
-          (_, index) => (index * geometry.boundsWidthMeters) / columns,
-        ),
-        rowBoundaries: Array.from(
-          { length: rows + 1 },
-          (_, index) => (index * geometry.boundsDepthMeters) / rows,
-        ),
-      });
+      };
   const validAxis = (
     centers: number[],
     boundaries: number[],
@@ -882,27 +731,6 @@ function topologyNodeAtPoint(
   ) {
     return null;
   }
-  const polar = geometry.polarGrid;
-  if (polar) {
-    const gridNodeIds = polar.gridNodeIds;
-    const cell = polarGridCellAtPoint(point, polar);
-    if (!cell) return null;
-    if (
-      topology.gridNodeIds &&
-      (topology.gridNodeIds.length !== gridNodeIds.length ||
-        topology.gridNodeIds.some(
-          (row, index) =>
-            row.length !== gridNodeIds[index]?.length ||
-            row.some((id, column) => id !== gridNodeIds[index]?.[column]),
-        ))
-    ) {
-      return null;
-    }
-    const nodeId = gridNodeIds[cell.row]?.[cell.column];
-    return nodeId && topology.nodes.some((node) => node.id === nodeId)
-      ? nodeId
-      : null;
-  }
   const rows =
     topology.nodes.reduce((maximum, node) => Math.max(maximum, node.row), -1) +
     1;
@@ -943,12 +771,8 @@ function topologyNodeCenter(
 ): Point2D {
   return (
     geometry.gridAllocation?.nodeCentersById?.[node.id] ?? {
-      x:
-        geometry.polarGrid?.nodeCentersById[node.id]?.x ??
-        axes.columnCenters[node.column],
-      y:
-        geometry.polarGrid?.nodeCentersById[node.id]?.y ??
-        axes.rowCenters[node.row],
+      x: axes.columnCenters[node.column],
+      y: axes.rowCenters[node.row],
     }
   );
 }
@@ -1267,8 +1091,7 @@ function topologyStructureIssue(topology: IntendedTopology): string | null {
     (!gridNodeIds && topology.nodes.length !== rows * columns) ||
     (gridNodeIds &&
       (gridNodeIds.length !== rows ||
-        (!topology.wrapColumns &&
-          gridNodeIds.some((row) => row.length !== columns)) ||
+        gridNodeIds.some((row) => row.length !== columns) ||
         gridNodeIds.flat().some((id) => id !== null && !nodeIds.has(id)) ||
         new Set(gridNodeIds.flat().filter((id): id is string => id !== null))
           .size !== nodeIds.size))
@@ -1340,19 +1163,9 @@ function topologyStructureIssue(topology: IntendedTopology): string | null {
         cell.column >= 0 &&
         cell.column < (cellIds?.[cell.row]?.length ?? 0);
       const adjacent =
-        topology.wrapColumns === true && first.row !== second.row
-          ? Math.abs(first.row - second.row) === 1
-          : edge.interface.wrapColumns === true
-            ? topology.wrapColumns === true &&
-              first.row === second.row &&
-              (cellIds?.[first.row]?.length ?? 0) > 1 &&
-              ((first.column === 0 &&
-                second.column === (cellIds?.[second.row]?.length ?? 0) - 1) ||
-                (second.column === 0 &&
-                  first.column === (cellIds?.[first.row]?.length ?? 0) - 1))
-            : Math.abs(first.row - second.row) +
-                Math.abs(first.column - second.column) ===
-              1;
+        Math.abs(first.row - second.row) +
+          Math.abs(first.column - second.column) ===
+        1;
       if (
         !isInGrid(first) ||
         !isInGrid(second) ||
@@ -1388,20 +1201,16 @@ function physicalObstacles(
 ): Rectangle[] {
   const clearanceRadius = Math.max(0, minimumPassageWidthMeters / 2 - EPSILON);
   const wallObstacles = includeWallEnvelopes
-    ? geometry.walls.flatMap((wall) => {
-        if (
-          wall.kind !== "straight" ||
-          !Number.isFinite(wall.start.x) ||
-          !Number.isFinite(wall.start.y) ||
-          !Number.isFinite(wall.end.x) ||
-          !Number.isFinite(wall.end.y) ||
-          !Number.isFinite(wall.thicknessMeters) ||
-          wall.thicknessMeters <= 0
-        ) {
-          return [];
-        }
-        return [inflated(wallFootprint(wall), clearanceRadius)];
-      })
+    ? geometry.walls.flatMap((wall) =>
+        !Number.isFinite(wall.start.x) ||
+        !Number.isFinite(wall.start.y) ||
+        !Number.isFinite(wall.end.x) ||
+        !Number.isFinite(wall.end.y) ||
+        !Number.isFinite(wall.thicknessMeters) ||
+        wall.thicknessMeters <= 0
+          ? []
+          : [inflated(wallFootprint(wall), clearanceRadius)],
+      )
     : [];
   const solidObstacles = geometry.solidRegions.flatMap((region) => {
     const { minX, maxX, minY, maxY } = region.bounds;
@@ -1678,18 +1487,7 @@ function portalOpeningHasClearWidth(
       ? portal.position.y + portal.widthMeters / 2
       : portal.position.x + portal.widthMeters / 2;
   return geometry.walls.every((wall) => {
-    let footprint: Rectangle;
-    if (wall.kind === "straight") {
-      footprint = wallFootprint(wall);
-    } else {
-      const radius = wall.radiusMeters + wall.thicknessMeters / 2;
-      footprint = {
-        minX: wall.center.x - radius,
-        minY: wall.center.y - radius,
-        maxX: wall.center.x + radius,
-        maxY: wall.center.y + radius,
-      };
-    }
+    const footprint = wallFootprint(wall);
     const crossesOpening =
       axis === "vertical"
         ? footprint.minX < coordinate + EPSILON &&
@@ -1706,258 +1504,28 @@ function portalOpeningHasClearWidth(
   });
 }
 
-function curvedSpanStation(
-  span: CurvedPhysicalPassageWitness["span"],
-  point: Point2D,
-): { stationMeters: number; spanLengthMeters: number } | null {
-  const spanWall =
-    span.kind === "segment"
-      ? {
-          id: "passage-span-query",
-          kind: "straight" as const,
-          start: span.start,
-          end: span.end,
-          thicknessMeters: 0,
-        }
-      : {
-          id: "passage-span-query",
-          kind: "circular" as const,
-          center: span.center,
-          radiusMeters: span.radiusMeters,
-          startAngleRadians: span.startAngleRadians,
-          endAngleRadians: span.endAngleRadians,
-          thicknessMeters: 0,
-        };
-  if (!pointOnWallCenterline(spanWall, point)) return null;
-  if (span.kind === "segment") {
-    const dx = span.end.x - span.start.x;
-    const dy = span.end.y - span.start.y;
-    const length = Math.hypot(dx, dy);
-    if (length <= EPSILON) return null;
-    return {
-      stationMeters:
-        ((point.x - span.start.x) * dx + (point.y - span.start.y) * dy) /
-        length,
-      spanLengthMeters: length,
-    };
-  }
-  const sweep = span.endAngleRadians - span.startAngleRadians;
-  const angle = Math.atan2(point.y - span.center.y, point.x - span.center.x);
-  const turn = 2 * Math.PI;
-  const travel =
-    sweep > 0
-      ? (((angle - span.startAngleRadians) % turn) + turn) % turn
-      : (((span.startAngleRadians - angle) % turn) + turn) % turn;
-  return {
-    stationMeters: span.radiusMeters * travel,
-    spanLengthMeters: span.radiusMeters * Math.abs(sweep),
-  };
-}
-
 function portalFitsWitness(
   portal: DoorPortal,
   witness: PhysicalPassageWitness,
   geometry: MazeGeometry,
 ): boolean {
-  if (isOrthogonalPassageWitness(witness)) {
-    const along =
-      witness.axis === "vertical" ? portal.position.y : portal.position.x;
-    if (along < witness.start - EPSILON || along > witness.end + EPSILON)
-      return false;
-    const onBoundary =
-      witness.axis === "vertical"
-        ? Math.abs(portal.position.x - witness.coordinate) <= EPSILON
-        : Math.abs(portal.position.y - witness.coordinate) <= EPSILON;
-    return (
-      onBoundary &&
-      portalOpeningHasClearWidth(
-        portal,
-        geometry,
-        witness.axis,
-        witness.coordinate,
-      )
-    );
-  }
-  if (
-    portal.widthMeters > witness.clearWidthMeters + EPSILON ||
-    !curvedSpanStation(witness.span, portal.position)
-  ) {
+  const along =
+    witness.axis === "vertical" ? portal.position.y : portal.position.x;
+  if (along < witness.start - EPSILON || along > witness.end + EPSILON)
     return false;
-  }
-  const delta = {
-    x: portal.position.x - witness.position.x,
-    y: portal.position.y - witness.position.y,
-  };
-  if (
-    Math.abs(delta.x * witness.normal.x + delta.y * witness.normal.y) > EPSILON
-  ) {
-    return false;
-  }
-  const station = curvedSpanStation(witness.span, portal.position);
-  return Boolean(
-    station &&
-    station.stationMeters + portal.widthMeters / 2 <=
-      station.spanLengthMeters + EPSILON &&
-    station.stationMeters - portal.widthMeters / 2 >= -EPSILON,
-  );
-}
-
-function curvedWitnessIssue(
-  witness: PhysicalPassageWitness,
-  geometry: MazeGeometry,
-  minimumPassageWidthMeters: number,
-): string | null {
-  if (!("geometry" in witness) || witness.geometry !== "curved") return null;
-  const spanPoints =
-    witness.span.kind === "segment"
-      ? [witness.span.start, witness.span.end]
-      : [
-          witness.span.center,
-          {
-            x:
-              witness.span.center.x +
-              witness.span.radiusMeters *
-                Math.cos(witness.span.startAngleRadians),
-            y:
-              witness.span.center.y +
-              witness.span.radiusMeters *
-                Math.sin(witness.span.startAngleRadians),
-          },
-          {
-            x:
-              witness.span.center.x +
-              witness.span.radiusMeters *
-                Math.cos(witness.span.endAngleRadians),
-            y:
-              witness.span.center.y +
-              witness.span.radiusMeters *
-                Math.sin(witness.span.endAngleRadians),
-          },
-        ];
-  const points = [witness.position, ...spanPoints];
-  const values = [
-    witness.position.x,
-    witness.position.y,
-    witness.normal.x,
-    witness.normal.y,
-    witness.tangent.x,
-    witness.tangent.y,
-    witness.clearWidthMeters,
-    ...points.flatMap(({ x, y }) => [x, y]),
-  ];
-  if (
-    !values.every(Number.isFinite) ||
-    points.some(
-      (point) =>
-        point.x < -EPSILON ||
-        point.y < -EPSILON ||
-        point.x > geometry.boundsWidthMeters + EPSILON ||
-        point.y > geometry.boundsDepthMeters + EPSILON,
-    ) ||
-    (witness.interfaceKind !== "transition" && !geometry.polarGrid) ||
-    (witness.interfaceKind === "transition" &&
-      (!geometry.polarGrid || !geometry.gridAllocation)) ||
-    (witness.interfaceKind === "radial" && witness.span.kind !== "segment") ||
-    (witness.interfaceKind === "circular" && witness.span.kind !== "arc") ||
-    witness.clearWidthMeters + EPSILON < minimumPassageWidthMeters
-  ) {
-    return "Curved passage witness contains non-finite geometry or insufficient measured clearance.";
-  }
-  const normalLength = Math.hypot(witness.normal.x, witness.normal.y);
-  const tangentLength = Math.hypot(witness.tangent.x, witness.tangent.y);
-  if (
-    Math.abs(normalLength - 1) > 1e-8 ||
-    Math.abs(tangentLength - 1) > 1e-8 ||
-    Math.abs(
-      witness.normal.x * witness.tangent.x +
-        witness.normal.y * witness.tangent.y,
-    ) > 1e-8
-  ) {
-    return "Curved passage witness orientation must use orthonormal normal and tangent vectors.";
-  }
-  const spanWall =
-    witness.span.kind === "segment"
-      ? {
-          id: "passage-span-validation",
-          kind: "straight" as const,
-          start: witness.span.start,
-          end: witness.span.end,
-          thicknessMeters: 0,
-        }
-      : {
-          id: "passage-span-validation",
-          kind: "circular" as const,
-          center: witness.span.center,
-          radiusMeters: witness.span.radiusMeters,
-          startAngleRadians: witness.span.startAngleRadians,
-          endAngleRadians: witness.span.endAngleRadians,
-          thicknessMeters: 0,
-        };
-  if (
-    (witness.span.kind === "segment" &&
-      Math.hypot(
-        witness.span.end.x - witness.span.start.x,
-        witness.span.end.y - witness.span.start.y,
-      ) <= EPSILON) ||
-    (witness.span.kind === "arc" &&
-      (!Number.isFinite(witness.span.radiusMeters) ||
-        witness.span.radiusMeters <= 0 ||
-        !Number.isFinite(witness.span.startAngleRadians) ||
-        !Number.isFinite(witness.span.endAngleRadians) ||
-        witness.span.endAngleRadians === witness.span.startAngleRadians ||
-        Math.abs(
-          witness.span.endAngleRadians - witness.span.startAngleRadians,
-        ) >
-          2 * Math.PI)) ||
-    !pointOnWallCenterline(spanWall, witness.position)
-  ) {
-    return "Curved passage witness does not lie on a valid physical interface span.";
-  }
-  const sourceWallIds = witness.sourceWallIds;
-  if (
-    sourceWallIds.length === 0 ||
-    new Set(sourceWallIds).size !== sourceWallIds.length ||
-    sourceWallIds.some(
-      (id, index) =>
-        !geometry.walls.some((wall) => wall.id === id) ||
-        (index > 0 && sourceWallIds[index - 1]! >= id),
+  const onBoundary =
+    witness.axis === "vertical"
+      ? Math.abs(portal.position.x - witness.coordinate) <= EPSILON
+      : Math.abs(portal.position.y - witness.coordinate) <= EPSILON;
+  return (
+    onBoundary &&
+    portalOpeningHasClearWidth(
+      portal,
+      geometry,
+      witness.axis,
+      witness.coordinate,
     )
-  ) {
-    return "Curved passage witness source surfaces must be unique, sorted physical wall IDs.";
-  }
-  return null;
-}
-
-function measureCurvedInterfaceClearWidth(
-  span: CurvedPhysicalPassageWitness["span"],
-  position: Point2D,
-  walls: readonly Wall[],
-): number {
-  const spanLength =
-    span.kind === "segment"
-      ? Math.hypot(span.end.x - span.start.x, span.end.y - span.start.y)
-      : Math.min(
-          span.radiusMeters *
-            Math.abs(span.endAngleRadians - span.startAngleRadians),
-          2 *
-            span.radiusMeters *
-            Math.sin(
-              Math.min(
-                Math.PI,
-                Math.abs(span.endAngleRadians - span.startAngleRadians),
-              ) / 2,
-            ),
-        );
-  const endCapAllowance =
-    span.kind === "arc"
-      ? Math.max(0, ...walls.map((wall) => wall.thicknessMeters))
-      : 0;
-  const endpointBoundedWidth = Math.max(0, spanLength - endCapAllowance);
-  const nearestWallSurface = Math.min(
-    Number.POSITIVE_INFINITY,
-    ...walls.map((wall) => wallClearanceAtPoint(position, wall)),
   );
-  return Math.min(endpointBoundedWidth, nearestWallSurface * 2);
 }
 
 function topologyPortalValidation(
@@ -2050,581 +1618,6 @@ export function compareIntendedTopologyToPhysicalGeometry(
   );
 }
 
-function reconstructPolarNavigation(
-  geometry: MazeGeometry,
-  minimumPassageWidthMeters: number,
-  maximumDecompositionCells: number,
-  suppliedTopology?: IntendedTopology,
-): PhysicalNavigation {
-  const issues: NavigationIssue[] = [];
-  const layout = geometry.polarGrid;
-  if (!layout) {
-    return {
-      regions: [],
-      connections: [],
-      nodeMappings: [],
-      boundaryEvidence: [],
-      entranceRegionId: null,
-      exitRegionId: null,
-      entranceTopologyRegionId: null,
-      exitTopologyRegionId: null,
-      portalValidations: [],
-      issues: [
-        {
-          code: "invalid-geometry",
-          message:
-            "Curved reconstruction requires an authoritative polar grid.",
-        },
-      ],
-      decompositionCellCount: 0,
-    };
-  }
-  const topology = suppliedTopology;
-  const cellIds = topology?.gridNodeIds ?? layout.gridNodeIds;
-  const rows = cellIds.length;
-  const columns = cellIds.reduce(
-    (maximum, row) => Math.max(maximum, row.length),
-    0,
-  );
-  const nodeIds = new Set(
-    cellIds.flatMap((row) =>
-      row.filter((nodeId): nodeId is string => !!nodeId),
-    ),
-  );
-  const radial = layout.radialBoundariesMeters;
-  const angular = layout.angularBoundariesRadians;
-  if (
-    rows < 2 ||
-    columns < 3 ||
-    radial.length !== rows + 1 ||
-    topologyStructureIssue(
-      topology ?? {
-        mode: "maze",
-        seed: "polar-physical-reconstruction",
-        nodes: [...nodeIds].map((id) => {
-          const row = cellIds.findIndex((line) => line.includes(id));
-          const column = cellIds[row]?.indexOf(id) ?? -1;
-          return {
-            id,
-            row,
-            column,
-            kind: "corridor",
-            region: "branching",
-            footprintCells: cellIds.flatMap((line, rowIndex) =>
-              line.flatMap((candidate, columnIndex) =>
-                candidate === id
-                  ? [{ row: rowIndex, column: columnIndex }]
-                  : [],
-              ),
-            ),
-          };
-        }),
-        edges: [],
-        gridNodeIds: cellIds,
-        wrapColumns: true,
-      },
-    ) !== null ||
-    !radial.every(Number.isFinite) ||
-    radial.some(
-      (radius, index) =>
-        radius < 0 || (index > 0 && radius <= (radial[index - 1] ?? radius)),
-    ) ||
-    !angular.every(Number.isFinite) ||
-    angular.some(
-      (angle, index) => index > 0 && angle <= (angular[index - 1] ?? angle),
-    ) ||
-    Math.abs((angular[columns] ?? 0) - (angular[0] ?? 0) - 2 * Math.PI) >
-      1e-8 ||
-    ![layout.center.x, layout.center.y].every(Number.isFinite) ||
-    nodeIds.size === 0
-  ) {
-    return {
-      regions: [],
-      connections: [],
-      nodeMappings: [],
-      boundaryEvidence: [],
-      entranceRegionId: null,
-      exitRegionId: null,
-      entranceTopologyRegionId: null,
-      exitTopologyRegionId: null,
-      portalValidations: [],
-      issues: [
-        {
-          code: "invalid-geometry",
-          message:
-            "Polar grid boundaries and topology do not form a valid physical partition.",
-        },
-      ],
-      decompositionCellCount: 0,
-    };
-  }
-  if (nodeIds.size > maximumDecompositionCells) {
-    return {
-      regions: [],
-      connections: [],
-      nodeMappings: [],
-      boundaryEvidence: [],
-      entranceRegionId: null,
-      exitRegionId: null,
-      entranceTopologyRegionId: null,
-      exitTopologyRegionId: null,
-      portalValidations: [],
-      issues: [
-        {
-          code: "resource-limit",
-          message: "Polar physical reconstruction exceeded its region limit.",
-        },
-      ],
-      decompositionCellCount: nodeIds.size,
-    };
-  }
-  if (
-    !geometry.polarGrid?.ringAngularBoundariesRadians &&
-    (geometry.chambers.length > 0 || geometry.solidRegions.length > 0)
-  ) {
-    issues.push({
-      code: "invalid-geometry",
-      message:
-        "Curved reconstruction requires chamber and solid-region surfaces to be represented by validated physical walls.",
-    });
-  }
-  if (
-    !geometry.polarGrid?.ringAngularBoundariesRadians &&
-    geometry.portals.length > 0
-  ) {
-    issues.push({
-      code: "invalid-portal",
-      message:
-        "Curved portal interfaces require geometry-specific reconstruction.",
-    });
-  }
-  const pairChecks = (geometry.walls.length * (geometry.walls.length - 1)) / 2;
-  if (pairChecks > MAX_BARRIER_WITNESS_CHECKS) {
-    issues.push({
-      code: "resource-limit",
-      message: "Curved wall-intersection validation exceeded its work limit.",
-    });
-  } else {
-    for (const overlap of findUnresolvedWallIntersections(geometry.walls)) {
-      issues.push({
-        code: "invalid-wall",
-        message: `Walls ${overlap.firstWallId} and ${overlap.secondWallId} have unresolved physical overlap.`,
-        entityId: overlap.secondWallId,
-      });
-    }
-  }
-  for (const wall of geometry.walls) {
-    if (wall.kind === "circular") {
-      const wallIssues = validateCircularWall(wall, null, {
-        widthMeters: geometry.boundsWidthMeters,
-        depthMeters: geometry.boundsDepthMeters,
-      });
-      for (const message of wallIssues) {
-        issues.push({
-          code: "invalid-wall",
-          message,
-          entityId: wall.id,
-        });
-      }
-    } else {
-      const bounds = {
-        minX: Math.min(wall.start.x, wall.end.x) - wall.thicknessMeters / 2,
-        minY: Math.min(wall.start.y, wall.end.y) - wall.thicknessMeters / 2,
-        maxX: Math.max(wall.start.x, wall.end.x) + wall.thicknessMeters / 2,
-        maxY: Math.max(wall.start.y, wall.end.y) + wall.thicknessMeters / 2,
-      };
-      if (
-        ![
-          wall.start.x,
-          wall.start.y,
-          wall.end.x,
-          wall.end.y,
-          wall.thicknessMeters,
-        ].every(Number.isFinite) ||
-        wall.thicknessMeters <= 0 ||
-        Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y) <=
-          EPSILON ||
-        bounds.minX < -EPSILON ||
-        bounds.minY < -EPSILON ||
-        bounds.maxX > geometry.boundsWidthMeters + EPSILON ||
-        bounds.maxY > geometry.boundsDepthMeters + EPSILON
-      ) {
-        issues.push({
-          code: "invalid-wall",
-          message:
-            "Straight wall must have positive finite thickness and remain inside the design bounds.",
-          entityId: wall.id,
-        });
-      }
-    }
-  }
-  if (topology && !topology.wrapColumns) {
-    issues.push({
-      code: "invalid-geometry",
-      message: "Polar topology must include angular seam adjacency.",
-    });
-  }
-  const nodeById = new Map(
-    (
-      topology?.nodes ??
-      [...nodeIds].map((id) => {
-        const row = cellIds.findIndex((line) => line.includes(id));
-        const column = cellIds[row]?.indexOf(id) ?? -1;
-        return {
-          id,
-          row,
-          column,
-          kind: "corridor" as const,
-          region: "branching" as const,
-          footprintCells: cellIds.flatMap((line, rowIndex) =>
-            line.flatMap((candidate, columnIndex) =>
-              candidate === id ? [{ row: rowIndex, column: columnIndex }] : [],
-            ),
-          ),
-        };
-      })
-    ).map((node) => [node.id, node]),
-  );
-  const nodeCenters = new Map<string, Point2D>();
-  const nodeMappings: TopologyNodeMapping[] = [];
-  for (const nodeId of nodeIds) {
-    const anchor = layout.nodeCentersById[nodeId];
-    if (!anchor) {
-      issues.push({
-        code: "invalid-geometry",
-        message: `Polar node ${nodeId} has no physical center.`,
-        entityId: nodeId,
-      });
-      continue;
-    }
-    nodeCenters.set(nodeId, anchor);
-    const clear = geometry.walls.every(
-      (wall) =>
-        wallClearanceAtPoint(anchor, wall) >=
-        minimumPassageWidthMeters / 2 - EPSILON,
-    );
-    if (!clear) {
-      issues.push({
-        code: "invalid-geometry",
-        message: `Polar node ${nodeId} does not have minimum physical clearance at its independently checked anchor.`,
-        entityId: nodeId,
-      });
-    }
-    nodeMappings.push({
-      nodeId,
-      anchor: { ...anchor },
-      physicalComponentId: clear ? nodeId : null,
-    });
-  }
-  const expectedPairs = new Set(
-    (topology?.edges ?? []).map((edge) => canonicalEdge(edge.from, edge.to)),
-  );
-  const boundaryEvidence: TopologyBoundaryEvidence[] = [];
-  const connections: PhysicalNavigationConnection[] = [];
-  const nodeClear = new Map(
-    nodeMappings.map((mapping) => [
-      mapping.nodeId,
-      mapping.physicalComponentId !== null,
-    ]),
-  );
-  const maximumWallThickness = Math.max(
-    0,
-    ...geometry.walls.map((wall) => wall.thicknessMeters),
-  );
-  const appendBoundary = (
-    edgeId: string,
-    from: string,
-    to: string,
-    position: Point2D,
-    normal: Point2D,
-    tangent: Point2D,
-    span: CurvedPhysicalPassageWitness["span"],
-  ) => {
-    const expectedTraversable = expectedPairs.has(canonicalEdge(from, to));
-    const offset = maximumWallThickness / 2 + EPSILON * 4;
-    const fromAnchor = nodeCenters.get(from);
-    const toAnchor = nodeCenters.get(to);
-    const fromSide = {
-      x: position.x - normal.x * offset,
-      y: position.y - normal.y * offset,
-    };
-    const toSide = {
-      x: position.x + normal.x * offset,
-      y: position.y + normal.y * offset,
-    };
-    const anchorReachesSide = (anchor: Point2D | undefined, side: Point2D) => {
-      if (!anchor) return false;
-      return segmentHasPhysicalClearance(
-        anchor,
-        side,
-        geometry.walls,
-        minimumPassageWidthMeters / 2,
-      );
-    };
-    const pathChecks: [boolean, boolean, boolean] = [
-      anchorReachesSide(fromAnchor, fromSide),
-      segmentHasPhysicalClearance(
-        fromSide,
-        toSide,
-        geometry.walls,
-        minimumPassageWidthMeters / 2,
-      ),
-      anchorReachesSide(toAnchor, toSide),
-    ];
-    const [fromPathClear, crossingPathClear, toPathClear] = pathChecks;
-    const measuredClearWidth = measureCurvedInterfaceClearWidth(
-      span,
-      position,
-      geometry.walls,
-    );
-    const physicallyTraversable =
-      measuredClearWidth + EPSILON >= minimumPassageWidthMeters &&
-      Boolean(
-        fromAnchor &&
-        toAnchor &&
-        nodeClear.get(from) &&
-        nodeClear.get(to) &&
-        fromPathClear &&
-        crossingPathClear &&
-        toPathClear,
-      );
-    const passageWitnesses: PhysicalPassageWitness[] = [];
-    if (physicallyTraversable) {
-      const spanEndpoints =
-        span.kind === "segment"
-          ? [span.start, span.end]
-          : [
-              pointAtArc(
-                {
-                  id: "interface",
-                  kind: "circular",
-                  center: span.center,
-                  radiusMeters: span.radiusMeters,
-                  startAngleRadians: span.startAngleRadians,
-                  endAngleRadians: span.endAngleRadians,
-                  thicknessMeters: 0,
-                },
-                span.startAngleRadians,
-              ),
-              pointAtArc(
-                {
-                  id: "interface",
-                  kind: "circular",
-                  center: span.center,
-                  radiusMeters: span.radiusMeters,
-                  startAngleRadians: span.startAngleRadians,
-                  endAngleRadians: span.endAngleRadians,
-                  thicknessMeters: 0,
-                },
-                span.endAngleRadians,
-              ),
-            ];
-      const sourceWallIds = geometry.walls
-        .map((wall) => ({
-          id: wall.id,
-          distance: Math.min(
-            ...spanEndpoints.map((endpoint) =>
-              Math.abs(wallClearanceAtPoint(endpoint, wall)),
-            ),
-          ),
-        }))
-        .sort(
-          (left, right) =>
-            left.distance - right.distance || left.id.localeCompare(right.id),
-        )
-        .slice(0, Math.min(2, geometry.walls.length))
-        .map(({ id }) => id)
-        .sort();
-      const witness: CurvedPhysicalPassageWitness = {
-        geometry: "curved",
-        interfaceKind: span.kind === "arc" ? "circular" : "radial",
-        span,
-        position,
-        normal,
-        tangent,
-        clearWidthMeters: measuredClearWidth,
-        sourceWallIds,
-      };
-      passageWitnesses.push(witness);
-      connections.push({
-        id: edgeId,
-        fromRegionId: from,
-        toRegionId: to,
-        witness,
-      });
-    }
-    boundaryEvidence.push({
-      edgeId,
-      from,
-      to,
-      expectedTraversable,
-      physicallyTraversable,
-      passageWitnesses,
-      barrierWitness: null,
-    });
-  };
-  for (let row = 0; row < rows - 1; row += 1) {
-    const outerBoundaries =
-      layout.ringAngularBoundariesRadians?.[row] ?? angular;
-    for (
-      let sector = 0;
-      sector < (cellIds[row + 1]?.length ?? 0);
-      sector += 1
-    ) {
-      const to = cellIds[row + 1]?.[sector];
-      const fromCandidates =
-        row === 0
-          ? (cellIds[row] ?? [])
-          : (cellIds[row] ?? []).filter((_from, innerSector) => {
-              const innerBoundaries =
-                layout.ringAngularBoundariesRadians?.[row - 1] ?? angular;
-              const innerStart = innerBoundaries[innerSector];
-              const innerEnd = innerBoundaries[innerSector + 1];
-              const outerStart = outerBoundaries[sector];
-              const outerEnd = outerBoundaries[sector + 1];
-              return (
-                innerStart !== undefined &&
-                innerEnd !== undefined &&
-                outerStart !== undefined &&
-                outerEnd !== undefined &&
-                innerEnd > outerStart &&
-                innerStart < outerEnd
-              );
-            });
-      for (const from of fromCandidates) {
-        if (!from || !to) continue;
-        const radius = radial[row + 1];
-        const startAngle = outerBoundaries[sector];
-        const endAngle = outerBoundaries[sector + 1];
-        if (
-          !from ||
-          !to ||
-          from === to ||
-          radius === undefined ||
-          startAngle === undefined ||
-          endAngle === undefined
-        )
-          continue;
-        const angle = (startAngle + endAngle) / 2;
-        const normal = { x: Math.cos(angle), y: Math.sin(angle) };
-        const tangent = { x: -Math.sin(angle), y: Math.cos(angle) };
-        appendBoundary(
-          `polar-radial-${row}-${sector}-${from}-${to}`,
-          from,
-          to,
-          {
-            x: layout.center.x + radius * normal.x,
-            y: layout.center.y + radius * normal.y,
-          },
-          normal,
-          tangent,
-          {
-            kind: "arc",
-            center: { ...layout.center },
-            radiusMeters: radius,
-            startAngleRadians: startAngle,
-            endAngleRadians: endAngle,
-          },
-        );
-      }
-    }
-  }
-  for (let row = 1; row < rows; row += 1) {
-    const innerRadius = radial[row];
-    const outerRadius = radial[row + 1];
-    if (innerRadius === undefined || outerRadius === undefined) continue;
-    const rowBoundaries =
-      layout.ringAngularBoundariesRadians?.[row - 1] ?? angular;
-    const rowCells = cellIds[row] ?? [];
-    for (let sector = 0; sector < rowCells.length; sector += 1) {
-      const nextSector = (sector + 1) % rowCells.length;
-      const from = rowCells[sector];
-      const to = cellIds[row]?.[nextSector];
-      const angle = rowBoundaries[nextSector];
-      if (!from || !to || from === to || angle === undefined) continue;
-      const radialStart = innerRadius + maximumWallThickness / 2;
-      const radialEnd = outerRadius - maximumWallThickness / 2;
-      const normal = { x: -Math.sin(angle), y: Math.cos(angle) };
-      const tangent = { x: Math.cos(angle), y: Math.sin(angle) };
-      const middleRadius = (radialStart + radialEnd) / 2;
-      appendBoundary(
-        `polar-angular-${row}-${sector}`,
-        from,
-        to,
-        {
-          x: layout.center.x + middleRadius * tangent.x,
-          y: layout.center.y + middleRadius * tangent.y,
-        },
-        normal,
-        tangent,
-        {
-          kind: "segment",
-          start: {
-            x: layout.center.x + radialStart * tangent.x,
-            y: layout.center.y + radialStart * tangent.y,
-          },
-          end: {
-            x: layout.center.x + radialEnd * tangent.x,
-            y: layout.center.y + radialEnd * tangent.y,
-          },
-        },
-      );
-    }
-  }
-  const entranceRegionId = geometry.entrance.connectedRegionId;
-  const exitRegionId = geometry.exit.connectedRegionId;
-  const centerClear = (regionId: string, position: Point2D) =>
-    Boolean(
-      nodeIds.has(regionId) &&
-      nodeClear.get(regionId) &&
-      nodeCenters.get(regionId) &&
-      segmentHasPhysicalClearance(
-        nodeCenters.get(regionId)!,
-        position,
-        geometry.walls,
-        minimumPassageWidthMeters / 2,
-      ),
-    );
-  if (!centerClear(entranceRegionId, geometry.entrance.position)) {
-    issues.push({
-      code: "invalid-endpoint",
-      message:
-        "Circular entrance does not have a physically clear passage to its declared region.",
-      entityId: geometry.entrance.id,
-    });
-  }
-  if (!centerClear(exitRegionId, geometry.exit.position)) {
-    issues.push({
-      code: "invalid-endpoint",
-      message:
-        "Circular exit does not have a physically clear passage to its declared region.",
-      entityId: geometry.exit.id,
-    });
-  }
-  const topologyNodes =
-    topology?.nodes ?? [...nodeIds].map((id) => nodeById.get(id)!);
-  const topologyNodeIds = new Set(topologyNodes.map((node) => node.id));
-  const navigation: PhysicalNavigation = {
-    regions: [...nodeIds].map((id) => ({ id, cellCount: 1 })),
-    connections,
-    nodeMappings,
-    boundaryEvidence,
-    entranceRegionId: nodeIds.has(entranceRegionId) ? entranceRegionId : null,
-    exitRegionId: nodeIds.has(exitRegionId) ? exitRegionId : null,
-    entranceTopologyRegionId: topologyNodeIds.has(entranceRegionId)
-      ? entranceRegionId
-      : null,
-    exitTopologyRegionId: topologyNodeIds.has(exitRegionId)
-      ? exitRegionId
-      : null,
-    portalValidations: [],
-    issues,
-    decompositionCellCount: nodeIds.size,
-  };
-  navigationExterior.set(navigation, []);
-  return navigation;
-}
-
 export function reconstructPhysicalNavigation(
   geometry: MazeGeometry,
   minimumPassageWidthMeters: number,
@@ -2660,14 +1653,6 @@ export function reconstructPhysicalNavigation(
       decompositionCellCount: 0,
     };
   }
-  if (geometry.polarGrid) {
-    return reconstructPolarNavigation(
-      geometry,
-      minimumPassageWidthMeters,
-      maximumDecompositionCells,
-      topology,
-    );
-  }
   const clearanceRadius = Math.max(0, minimumPassageWidthMeters / 2 - EPSILON);
   const obstacles: Rectangle[] = [];
   const wallFootprints: Rectangle[] = [];
@@ -2685,15 +1670,6 @@ export function reconstructPhysicalNavigation(
   }
 
   for (const wall of geometry.walls) {
-    if (wall.kind !== "straight") {
-      issues.push({
-        code: "invalid-wall",
-        message:
-          "Physical navigation requires a geometry-specific curved reconstruction.",
-        entityId: wall.id,
-      });
-      continue;
-    }
     if (
       !Number.isFinite(wall.start.x) ||
       !Number.isFinite(wall.start.y) ||
@@ -2975,14 +1951,6 @@ export function reconstructPhysicalNavigation(
     issues.push({
       code: "invalid-geometry",
       message: topologyIssue,
-      entityId: "topology-grid",
-    });
-  }
-  if (topology?.wrapColumns) {
-    issues.push({
-      code: "invalid-geometry",
-      message:
-        "Angular-wrap topology requires independently reconstructed polar navigation.",
       entityId: "topology-grid",
     });
   }
@@ -3591,34 +2559,6 @@ export function validatePhysicalCandidate(
     maximumDecompositionCells,
     topology,
   );
-  const checkedWitnesses = new Set<string>();
-  for (const boundary of navigation.boundaryEvidence) {
-    const witnesses = [
-      ...boundary.passageWitnesses,
-      ...(boundary.barrierWitness ? [boundary.barrierWitness] : []),
-    ];
-    for (const witness of witnesses) {
-      if (
-        isOrthogonalPassageWitness(witness) ||
-        checkedWitnesses.has(passageWitnessKey(witness))
-      ) {
-        continue;
-      }
-      checkedWitnesses.add(passageWitnessKey(witness));
-      const message = curvedWitnessIssue(
-        witness,
-        geometry,
-        minimumPassageWidthMeters,
-      );
-      if (message) {
-        navigation.issues.push({
-          code: "invalid-geometry",
-          message,
-          entityId: boundary.edgeId,
-        });
-      }
-    }
-  }
   const exhausted = navigation.issues.some(
     (issue) => issue.code === "resource-limit",
   );
@@ -3740,213 +2680,11 @@ function segmentCrossesObstacleInterior(
   return exit > entry + Number.EPSILON;
 }
 
-function polarCellContainsPoint(
-  point: Point2D,
-  row: number,
-  column: number,
-  layout: NonNullable<MazeGeometry["polarGrid"]>,
-): boolean {
-  const innerRadius = layout.radialBoundariesMeters[row];
-  const outerRadius = layout.radialBoundariesMeters[row + 1];
-  if (innerRadius === undefined || outerRadius === undefined) {
-    return false;
-  }
-  const radius = Math.hypot(
-    point.x - layout.center.x,
-    point.y - layout.center.y,
-  );
-  if (row === 0) {
-    return radius >= innerRadius - EPSILON && radius <= outerRadius + EPSILON;
-  }
-  const rowAngles =
-    layout.ringAngularBoundariesRadians?.[row - 1] ??
-    layout.angularBoundariesRadians;
-  const startAngle = rowAngles[column];
-  const endAngle = rowAngles[column + 1];
-  if (startAngle === undefined || endAngle === undefined) return false;
-  const angle = Math.atan2(
-    point.y - layout.center.y,
-    point.x - layout.center.x,
-  );
-  const angleInSector = [-2, -1, 0, 1, 2].some((turn) => {
-    const unwrapped = angle + turn * 2 * Math.PI;
-    return unwrapped >= startAngle - EPSILON && unwrapped <= endAngle + EPSILON;
-  });
-  return (
-    radius >= innerRadius - EPSILON &&
-    radius <= outerRadius + EPSILON &&
-    angleInSector
-  );
-}
-
-function segmentInsidePolarCell(
-  start: Point2D,
-  end: Point2D,
-  row: number,
-  column: number,
-  layout: NonNullable<MazeGeometry["polarGrid"]>,
-): boolean {
-  if (
-    !polarCellContainsPoint(start, row, column, layout) ||
-    !polarCellContainsPoint(end, row, column, layout)
-  ) {
-    return false;
-  }
-  const innerRadius = layout.radialBoundariesMeters[row];
-  const outerRadius = layout.radialBoundariesMeters[row + 1];
-  if (innerRadius === undefined || outerRadius === undefined) return false;
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
-  const lengthSquared = dx * dx + dy * dy;
-  const projection =
-    lengthSquared <= EPSILON * EPSILON
-      ? 0
-      : Math.max(
-          0,
-          Math.min(
-            1,
-            ((layout.center.x - start.x) * dx +
-              (layout.center.y - start.y) * dy) /
-              lengthSquared,
-          ),
-        );
-  const closestRadius = Math.hypot(
-    start.x + projection * dx - layout.center.x,
-    start.y + projection * dy - layout.center.y,
-  );
-  return (
-    closestRadius >= innerRadius - EPSILON &&
-    Math.max(
-      Math.hypot(start.x - layout.center.x, start.y - layout.center.y),
-      Math.hypot(end.x - layout.center.x, end.y - layout.center.y),
-    ) <=
-      outerRadius + EPSILON
-  );
-}
-
-function polarCellBounds(
-  row: number,
-  column: number,
-  layout: NonNullable<MazeGeometry["polarGrid"]>,
-): Rectangle | null {
-  const innerRadius = layout.radialBoundariesMeters[row];
-  const outerRadius = layout.radialBoundariesMeters[row + 1];
-  if (row === 0 && innerRadius !== undefined && outerRadius !== undefined) {
-    return {
-      minX: layout.center.x - outerRadius,
-      maxX: layout.center.x + outerRadius,
-      minY: layout.center.y - outerRadius,
-      maxY: layout.center.y + outerRadius,
-    };
-  }
-  const rowAngles =
-    layout.ringAngularBoundariesRadians?.[row - 1] ??
-    layout.angularBoundariesRadians;
-  const startAngle = rowAngles[column];
-  const endAngle = rowAngles[column + 1];
-  if (
-    innerRadius === undefined ||
-    outerRadius === undefined ||
-    startAngle === undefined ||
-    endAngle === undefined
-  ) {
-    return null;
-  }
-  const angles = [
-    startAngle,
-    endAngle,
-    ...[0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2].filter((angle) =>
-      [-2, -1, 0, 1, 2].some((turn) => {
-        const unwrapped = angle + turn * 2 * Math.PI;
-        return unwrapped >= startAngle && unwrapped <= endAngle;
-      }),
-    ),
-  ];
-  const points = angles.flatMap((angle) =>
-    [innerRadius, outerRadius].map((radius) => ({
-      x: layout.center.x + radius * Math.cos(angle),
-      y: layout.center.y + radius * Math.sin(angle),
-    })),
-  );
-  if (innerRadius === 0) points.push(layout.center);
-  return {
-    minX: Math.min(...points.map(({ x }) => x)),
-    maxX: Math.max(...points.map(({ x }) => x)),
-    minY: Math.min(...points.map(({ y }) => y)),
-    maxY: Math.max(...points.map(({ y }) => y)),
-  };
-}
-
-function polarArcEdgeDistance(
-  start: Point2D,
-  end: Point2D,
-  row: number,
-  column: number,
-  layout: NonNullable<MazeGeometry["polarGrid"]>,
-  walls: readonly Wall[],
-  minimumClearanceMeters: number,
-): number | null {
-  const radius = Math.hypot(
-    start.x - layout.center.x,
-    start.y - layout.center.y,
-  );
-  const endRadius = Math.hypot(
-    end.x - layout.center.x,
-    end.y - layout.center.y,
-  );
-  if (
-    radius <= EPSILON ||
-    Math.abs(radius - endRadius) > EPSILON ||
-    !polarCellContainsPoint(start, row, column, layout) ||
-    !polarCellContainsPoint(end, row, column, layout)
-  ) {
-    return null;
-  }
-  const rowAngles =
-    layout.ringAngularBoundariesRadians?.[row - 1] ??
-    layout.angularBoundariesRadians;
-  const startAngle = rowAngles[column];
-  const endAngle = rowAngles[column + 1];
-  if (startAngle === undefined || endAngle === undefined) return null;
-  const unwrap = (point: Point2D) => {
-    const angle = Math.atan2(
-      point.y - layout.center.y,
-      point.x - layout.center.x,
-    );
-    return [angle - 2 * Math.PI, angle, angle + 2 * Math.PI].find(
-      (candidate) =>
-        candidate >= startAngle - EPSILON && candidate <= endAngle + EPSILON,
-    );
-  };
-  const from = unwrap(start);
-  const to = unwrap(end);
-  if (
-    from === undefined ||
-    to === undefined ||
-    Math.abs(to - from) <= EPSILON
-  ) {
-    return null;
-  }
-  return arcPathHasPhysicalClearance(
-    layout.center,
-    radius,
-    from,
-    to,
-    walls,
-    minimumClearanceMeters,
-  )
-    ? radius * Math.abs(to - from)
-    : null;
-}
-
 function shortestVisibilityDistances(
   bounds: Rectangle,
   obstacles: readonly Rectangle[],
   locations: readonly RouteLocation[],
   work: { count: number },
-  pointAllowed: (point: Point2D) => boolean = () => true,
-  segmentAllowed: (start: Point2D, end: Point2D) => boolean = () => true,
-  curvedEdgeDistance?: (start: Point2D, end: Point2D) => number | null,
 ): Array<
   Array<{ distanceMeters: number; waypoints: Point2D[] } | null>
 > | null {
@@ -3989,7 +2727,6 @@ function shortestVisibilityDistances(
     for (const y of yCoordinates) {
       const point = { x, y };
       if (
-        pointAllowed(point) &&
         !relevantObstacles.some((obstacle) => contains(obstacle, point))
       ) {
         points.push(point);
@@ -4006,7 +2743,6 @@ function shortestVisibilityDistances(
   work.count += estimatedWork;
   for (const location of locations) {
     if (
-      !pointAllowed(location.position) ||
       relevantObstacles.some((obstacle) =>
         contains(obstacle, location.position),
       )
@@ -4022,15 +2758,11 @@ function shortestVisibilityDistances(
     for (let second = first + 1; second < points.length; second += 1) {
       const start = points[first]!;
       const end = points[second]!;
-      const straightClear =
-        segmentAllowed(start, end) &&
-        !relevantObstacles.some((obstacle) =>
-          segmentCrossesObstacleInterior(start, end, obstacle),
-        );
-      const distance = straightClear
-        ? Math.hypot(start.x - end.x, start.y - end.y)
-        : curvedEdgeDistance?.(start, end);
-      if (distance === null || distance === undefined) continue;
+      const straightClear = !relevantObstacles.some((obstacle) =>
+        segmentCrossesObstacleInterior(start, end, obstacle),
+      );
+      if (!straightClear) continue;
+      const distance = Math.hypot(start.x - end.x, start.y - end.y);
       adjacency[first].push({ index: second, distance });
       adjacency[second].push({ index: first, distance });
     }
@@ -4147,7 +2879,6 @@ function buildRouteMetricData(
     const [fromPosition, toPosition] = passageSidePositions(
       connection.witness,
       crossingOffset,
-      geometry.polarGrid?.center,
     );
     locations.push({
       id: fromLocationId,
@@ -4183,11 +2914,6 @@ function buildRouteMetricData(
           candidate.from === connection.toRegionId),
     );
     const interfaceCells = edge?.interface;
-    const columns =
-      topology.gridNodeIds?.reduce(
-        (maximum, row) => Math.max(maximum, row.length),
-        0,
-      ) ?? 0;
     const columnDifference = interfaceCells
       ? Math.abs(interfaceCells.first.column - interfaceCells.second.column)
       : Math.abs(fromNode.column - toNode.column);
@@ -4200,32 +2926,15 @@ function buildRouteMetricData(
     const sameColumn = interfaceCells
       ? interfaceCells.first.column === interfaceCells.second.column
       : fromNode.column === toNode.column;
-    const wrapsColumns = edge?.interface?.wrapColumns === true;
-    const interfaceIsAdjacent = isOrthogonalPassageWitness(connection.witness)
-      ? interfaceCells
-        ? Math.abs(interfaceCells.first.row - interfaceCells.second.row) +
+    const interfaceIsAdjacent = interfaceCells
+      ? Math.abs(interfaceCells.first.row - interfaceCells.second.row) +
             Math.abs(
               interfaceCells.first.column - interfaceCells.second.column,
             ) ===
             1 && (connection.witness.axis === "vertical" ? sameRow : sameColumn)
-        : connection.witness.axis === "vertical"
-          ? sameRow && columnDifference === 1
-          : sameColumn && rowDifference === 1
-      : geometry.polarGrid?.ringAngularBoundariesRadians
-        ? connection.witness.interfaceKind === "radial"
-          ? sameRow &&
-            (columnDifference === 1 ||
-              (wrapsColumns && columns > 1 && columnDifference === columns - 1))
-          : connection.witness.interfaceKind === "circular"
-            ? rowDifference === 1
-            : Math.abs(rowDifference) + Math.abs(columnDifference) === 1
-        : connection.witness.interfaceKind === "radial"
-          ? sameRow &&
-            (columnDifference === 1 ||
-              (wrapsColumns && columns > 1 && columnDifference === columns - 1))
-          : connection.witness.interfaceKind === "circular"
-            ? sameColumn && rowDifference === 1
-            : Math.abs(rowDifference) + Math.abs(columnDifference) === 1;
+      : connection.witness.axis === "vertical"
+        ? sameRow && columnDifference === 1
+        : sameColumn && rowDifference === 1;
     if (!interfaceIsAdjacent) {
       status = "incomplete";
     }
@@ -4237,18 +2946,13 @@ function buildRouteMetricData(
       "Validated navigation is missing its exterior isolation domain.",
     );
   const routeBoundsByRegion = new Map<string, Rectangle>();
-  const polarLayout = geometry.polarGrid;
   const obstacles = [
-    ...physicalObstacles(
-      geometry,
-      minimumPassageWidthMeters,
-      polarLayout === undefined,
-    ),
+    ...physicalObstacles(geometry, minimumPassageWidthMeters),
     ...exterior,
   ];
   const gridNodeIds =
     topology.gridNodeIds ?? geometry.gridAllocation?.gridNodeIds;
-  if (gridNodeIds && !polarLayout) {
+  if (gridNodeIds) {
     for (let row = 0; row < gridNodeIds.length; row += 1) {
       for (
         let column = 0;
@@ -4286,32 +2990,6 @@ function buildRouteMetricData(
       }
     }
   }
-  if (polarLayout) {
-    for (let row = 0; row < polarLayout.gridNodeIds.length; row += 1) {
-      for (
-        let column = 0;
-        column < (polarLayout.gridNodeIds[row]?.length ?? 0);
-        column += 1
-      ) {
-        const regionId = polarLayout.gridNodeIds[row]?.[column];
-        const bounds = polarCellBounds(row, column, polarLayout);
-        if (regionId && bounds) {
-          const existing = routeBoundsByRegion.get(regionId);
-          routeBoundsByRegion.set(
-            regionId,
-            existing
-              ? {
-                  minX: Math.min(existing.minX, bounds.minX),
-                  maxX: Math.max(existing.maxX, bounds.maxX),
-                  minY: Math.min(existing.minY, bounds.minY),
-                  maxY: Math.max(existing.maxY, bounds.maxY),
-                }
-              : bounds,
-          );
-        }
-      }
-    }
-  }
   const locationsByRegion = new Map<string, RouteLocation[]>();
   for (const location of locations) {
     const regionLocations = locationsByRegion.get(location.regionId) ?? [];
@@ -4332,74 +3010,11 @@ function buildRouteMetricData(
       minY: axes.rowBoundaries[node.row],
       maxY: axes.rowBoundaries[node.row + 1],
     };
-    const polarHub =
-      polarLayout?.gridNodeIds[0]?.[0] === node.id &&
-      polarLayout.gridNodeIds[0]?.every((cellId) => cellId === node.id);
-    const hubRadius = polarHub
-      ? polarLayout?.radialBoundariesMeters[1]
-      : undefined;
     const distances = shortestVisibilityDistances(
       bounds,
       obstacles,
       regionLocations,
       work,
-      polarLayout
-        ? (point) =>
-            polarHub && hubRadius !== undefined
-              ? Math.hypot(
-                  point.x - polarLayout.center.x,
-                  point.y - polarLayout.center.y,
-                ) <=
-                hubRadius + EPSILON
-              : polarCellContainsPoint(
-                  point,
-                  node.row,
-                  node.column,
-                  polarLayout,
-                )
-        : undefined,
-      polarLayout
-        ? (start, end) =>
-            (polarHub && hubRadius !== undefined
-              ? Math.max(
-                  Math.hypot(
-                    start.x - polarLayout.center.x,
-                    start.y - polarLayout.center.y,
-                  ),
-                  Math.hypot(
-                    end.x - polarLayout.center.x,
-                    end.y - polarLayout.center.y,
-                  ),
-                ) <=
-                hubRadius + EPSILON
-              : segmentInsidePolarCell(
-                  start,
-                  end,
-                  node.row,
-                  node.column,
-                  polarLayout,
-                )) &&
-            segmentHasPhysicalClearance(
-              start,
-              end,
-              geometry.walls,
-              minimumPassageWidthMeters / 2,
-            )
-        : undefined,
-      polarLayout
-        ? polarHub
-          ? undefined
-          : (start, end) =>
-              polarArcEdgeDistance(
-                start,
-                end,
-                node.row,
-                node.column,
-                polarLayout,
-                geometry.walls,
-                minimumPassageWidthMeters / 2,
-              )
-        : undefined,
     );
     if (!distances) {
       status = "incomplete";
@@ -4437,26 +3052,6 @@ function buildRouteMetricData(
 function freezePassageWitness(
   witness: PhysicalPassageWitness,
 ): ValidatedPassageWitness {
-  if ("geometry" in witness && witness.geometry === "curved") {
-    return Object.freeze({
-      ...witness,
-      position: Object.freeze({ ...witness.position }),
-      normal: Object.freeze({ ...witness.normal }),
-      tangent: Object.freeze({ ...witness.tangent }),
-      span:
-        witness.span.kind === "segment"
-          ? Object.freeze({
-              ...witness.span,
-              start: Object.freeze({ ...witness.span.start }),
-              end: Object.freeze({ ...witness.span.end }),
-            })
-          : Object.freeze({
-              ...witness.span,
-              center: Object.freeze({ ...witness.span.center }),
-            }),
-      sourceWallIds: Object.freeze([...witness.sourceWallIds]),
-    });
-  }
   return Object.freeze({
     ...witness,
     position: Object.freeze({ ...witness.position }),
