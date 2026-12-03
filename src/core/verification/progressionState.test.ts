@@ -64,6 +64,52 @@ describe("objective progression state", () => {
     ).toEqual(["first", "optional"]);
   });
 
+  it("matches an independent mandatory-dependency availability oracle", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 4 }),
+        fc.array(fc.boolean(), { minLength: 4, maxLength: 4 }),
+        (count, requiredFlags) => {
+          const objectives: ProgressionObjective[] = Array.from(
+            { length: count },
+            (_, index) => ({
+              id: `o${index}`,
+              required: requiredFlags[index],
+              dependencies:
+                index === 0 ? [] : index === 2 ? ["o0"] : [],
+            }),
+          );
+          const controller = new ProgressionController(
+            "unordered",
+            objectives,
+          );
+          let state = controller.createInitialState();
+          const completed = new Set<string>();
+
+          for (const objective of objectives) {
+            if (!completed.has(objective.id) &&
+                objective.dependencies.every((id) => completed.has(id))) {
+              const available = controller.availableObjectiveIds(state);
+              expect(available).toContain(objective.id);
+              state = controller.completeObjective(state, objective.id);
+              completed.add(objective.id);
+            }
+          }
+
+          for (const objective of objectives) {
+            expect(
+              state.completionFlags[objective.id] >=
+                completed.has(objective.id),
+            ).toBe(true);
+            if (completed.has(objective.id))
+              expect(state.completionFlags[objective.id]).toBe(true);
+          }
+        },
+      ),
+      { seed: 20261202, numRuns: 128 },
+    );
+  });
+
   it("keeps every completed flag set over arbitrary valid completion sequences", () => {
     fc.assert(
       fc.property(

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import fc from "fast-check";
 import type { DoorPortal } from "../geometry/models";
 import { evaluateDoorAccess } from "./doorAccess";
 
@@ -74,5 +75,51 @@ describe("physical and logical door access", () => {
       traversable: false,
       reason: "secret-unavailable",
     });
+  });
+
+  it("matches independent conjunctive and policy availability properties", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.constantFrom("a", "b", "c"), {
+          minLength: 0,
+          maxLength: 3,
+        }),
+        fc.array(fc.constantFrom("a", "b", "c"), {
+          minLength: 0,
+          maxLength: 3,
+        }),
+        fc.constantFrom(
+          "ordinary",
+          "secret",
+          "permanently-inaccessible",
+          "subgoal-dependent",
+        ),
+        fc.constantFrom(
+          "configured-secrets-available",
+          "all-secrets-unavailable",
+        ),
+        (dependencies, completed, type, policy) => {
+          const uniqueDependencies = [...new Set(dependencies)];
+          const completedSet = new Set(completed);
+          const result = evaluateDoorAccess(
+            portal(type, uniqueDependencies),
+            completedSet,
+            1,
+            policy,
+          );
+
+          const independent =
+            type === "permanently-inaccessible"
+              ? false
+              : type === "secret" && policy === "all-secrets-unavailable"
+                ? false
+                : type === "subgoal-dependent"
+                  ? uniqueDependencies.every((id) => completedSet.has(id))
+                  : true;
+          expect(result.traversable).toBe(independent);
+        },
+      ),
+      { seed: 20261202, numRuns: 256 },
+    );
   });
 });

@@ -1,0 +1,38 @@
+[
+  {
+    "id": "authored-cycle-invalid",
+    "input": {
+      "id": "authored-cycle-invalid",
+      "locations": [
+        { "id": "L0" },
+        { "id": "L1" },
+        { "id": "L2" },
+        { "id": "L3" }
+      ],
+      "edges": [
+        { "id": "E0", "a": "L0", "b": "L1", "distance": 10 },
+        { "id": "E1", "a": "L1", "b": "L3", "distance": 10 },
+        { "id": "E2", "a": "L3", "b": "L2", "distance": 10 },
+        { "id": "E3", "a": "L2", "b": "L0", "distance": 10 }
+      ],
+      "objectives": [
+        { "id": "A", "location": "L1", "required": true, "dependencies": ["B"] },
+        { "id": "B", "location": "L2", "required": true, "dependencies": ["A"] }
+      ],
+      "portals": [],
+      "entrance": "L0",
+      "exit": "L3",
+      "progressionMode": "unordered",
+      "orderedRequiredObjectiveIds": [],
+      "exitDependencies": ["A"],
+      "secretAvailabilityPolicy": "configured-secrets-available"
+    },
+    "oracle": {
+      "status": "invalid",
+      "reason": "Authored objective dependency cycle includes A"
+    },
+    "directVerifierStatus": "unsolvable",
+    "authoritativeConfigBoundary": "invalid",
+    "classification": "invalid authored configuration, not spatial unsolvability"
+  }
+]

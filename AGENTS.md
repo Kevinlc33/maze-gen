@@ -32,6 +32,10 @@ Labyrinth Software generates physically dimensioned, deterministic, independentl
 ## Testing and validation
 
 - Use independently derived expected results and meaningful regression tests.
+- Invoke the property-based-testing skill for fast-check invariants and independently derived oracles, not merely randomized coverage.
+- Invoke NetworkX/Z3 skills only in development-only tooling; keep Python outside browser, worker and production execution.
+- Invoke the mathematical-counterexample skill when a small finite witness can falsify a claimed progression or portal invariant.
+- Package-A reference work SHALL use a separate NetworkX solver and distinguish invalid configuration, unsolvable, and verification-incomplete outcomes.
 - Do not weaken assertions to accommodate incorrect implementation.
 - Isolated helper tests do not establish production integration.
 - V1 requires 100% per-file statement, branch, function and line coverage. Never lower thresholds or introduce exclusions to bypass this requirement.

@@ -13,7 +13,8 @@
     "preview": "vite preview",
     "test": "vitest run --coverage.enabled --coverage.thresholds.100 --coverage.thresholds.perFile",
     "test:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "validate:package-a": "node tools/package_a_reference/run_validation.mjs"
   },
   "dependencies": {
     "@vitest/coverage-v8": "^5.1.2",
