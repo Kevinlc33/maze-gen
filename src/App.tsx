@@ -1,5 +1,5 @@
 import "./App.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { GenerationProgress } from "./components/GenerationProgress";
 import {
   DifficultyScorePanel,
@@ -470,18 +470,52 @@ function App() {
     ...validateChambers(chambers),
   ];
   const hasRenderedDesign = renderedDesignId !== null;
-  const candidateOverlays =
-    renderedCandidate?.modificationCandidates.entries.flatMap((entry, index) =>
-      entry.impact.status === "complete" &&
-      entry.impact.modified.physicalValidation.status === "valid"
-        ? [
-            {
-              id: `${index + 1}: ${entry.modification.kind} ${entry.modification.action}`,
-              geometry: entry.impact.candidateOverlay.geometry,
-            },
-          ]
-        : [],
-    ) ?? [];
+  const candidateOverlays = useMemo(
+    () =>
+      renderedCandidate?.modificationCandidates.entries.flatMap(
+        (entry, index) =>
+          entry.impact.status === "complete" &&
+          entry.impact.modified.physicalValidation.status === "valid"
+            ? [
+                {
+                  id: `${index + 1}: ${entry.modification.kind} ${entry.modification.action}`,
+                  geometry: entry.impact.candidateOverlay.geometry,
+                },
+              ]
+            : [],
+      ) ?? [],
+    [renderedCandidate],
+  );
+  const viewportObjectives = useMemo(
+    () =>
+      renderedCandidate?.objectiveLocations.map((objective) => {
+        const configured =
+          renderedSnapshot?.progressionInput.status === "configured"
+            ? renderedSnapshot.progressionInput.configuration.objectives.find(
+                ({ id }) => id === objective.id,
+              )
+            : undefined;
+        const orderedSequence =
+          renderedSnapshot?.progressionInput.status === "configured" &&
+          renderedSnapshot.progressionInput.configuration.mode === "ordered"
+            ? (renderedSnapshot.progressionInput.configuration
+                .orderedRequiredObjectiveIds ??
+              renderedSnapshot.progressionInput.configuration.objectives
+                .filter(({ required }) => required)
+                .map(({ id }) => id))
+            : null;
+        const sequenceIndex = orderedSequence?.indexOf(objective.id) ?? -1;
+        return {
+          ...objective,
+          dependencies: configured?.dependencies ?? [],
+          orderedLabel:
+            sequenceIndex >= 0
+              ? `Ordered step ${sequenceIndex + 1} of ${orderedSequence?.length ?? 0}`
+              : undefined,
+        };
+      }) ?? [],
+    [renderedCandidate, renderedSnapshot],
+  );
 
   useEffect(() => {
     try {
@@ -554,13 +588,16 @@ function App() {
                   : undefined;
               const orderedSequence =
                 renderedSnapshot?.progressionInput.status === "configured" &&
-                renderedSnapshot.progressionInput.configuration.mode === "ordered"
-                  ? renderedSnapshot.progressionInput.configuration.orderedRequiredObjectiveIds ??
+                renderedSnapshot.progressionInput.configuration.mode ===
+                  "ordered"
+                  ? (renderedSnapshot.progressionInput.configuration
+                      .orderedRequiredObjectiveIds ??
                     renderedSnapshot.progressionInput.configuration.objectives
                       .filter(({ required }) => required)
-                      .map(({ id }) => id)
+                      .map(({ id }) => id))
                   : null;
-              const sequenceIndex = orderedSequence?.indexOf(objective.id) ?? -1;
+              const sequenceIndex =
+                orderedSequence?.indexOf(objective.id) ?? -1;
               return {
                 ...objective,
                 dependencies: configured?.dependencies ?? [],
@@ -606,13 +643,16 @@ function App() {
                   : undefined;
               const orderedSequence =
                 renderedSnapshot?.progressionInput.status === "configured" &&
-                renderedSnapshot.progressionInput.configuration.mode === "ordered"
-                  ? renderedSnapshot.progressionInput.configuration.orderedRequiredObjectiveIds ??
+                renderedSnapshot.progressionInput.configuration.mode ===
+                  "ordered"
+                  ? (renderedSnapshot.progressionInput.configuration
+                      .orderedRequiredObjectiveIds ??
                     renderedSnapshot.progressionInput.configuration.objectives
                       .filter(({ required }) => required)
-                      .map(({ id }) => id)
+                      .map(({ id }) => id))
                   : null;
-              const sequenceIndex = orderedSequence?.indexOf(objective.id) ?? -1;
+              const sequenceIndex =
+                orderedSequence?.indexOf(objective.id) ?? -1;
               return {
                 ...objective,
                 dependencies: configured?.dependencies ?? [],
@@ -2016,32 +2056,7 @@ function App() {
                 constructionIncrementMeters={
                   renderedSnapshot?.config.constructionIncrementMeters ?? null
                 }
-                objectives={renderedCandidate.objectiveLocations.map((objective) => {
-                  const configured =
-                    renderedSnapshot?.progressionInput.status === "configured"
-                      ? renderedSnapshot.progressionInput.configuration.objectives.find(
-                          ({ id }) => id === objective.id,
-                        )
-                      : undefined;
-                  const orderedSequence =
-                    renderedSnapshot?.progressionInput.status === "configured" &&
-                    renderedSnapshot.progressionInput.configuration.mode === "ordered"
-                      ? renderedSnapshot.progressionInput.configuration.orderedRequiredObjectiveIds ??
-                        renderedSnapshot.progressionInput.configuration.objectives
-                          .filter(({ required }) => required)
-                          .map(({ id }) => id)
-                      : null;
-                  const sequenceIndex =
-                    orderedSequence?.indexOf(objective.id) ?? -1;
-                  return {
-                    ...objective,
-                    dependencies: configured?.dependencies ?? [],
-                    orderedLabel:
-                      sequenceIndex >= 0
-                        ? `Ordered step ${sequenceIndex + 1} of ${orderedSequence?.length ?? 0}`
-                        : undefined,
-                  };
-                })}
+                objectives={viewportObjectives}
                 designatedWall={renderedCandidate.togglePair?.wall}
                 completionRoute={renderedCandidate.completionRoute}
                 candidateOverlays={candidateOverlays}

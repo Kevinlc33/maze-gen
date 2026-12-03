@@ -44,6 +44,11 @@ import {
   selectProductionWallToggle,
   wallForProductionConnection,
 } from "./productionWallToggle";
+import {
+  parseProjectJson,
+  revalidateProjectCandidate,
+  serializeProjectJson,
+} from "../persistence/projectSharing";
 
 class FakeCandidateWorker implements WorkerPort<
   CandidateBuildPayload,
@@ -108,7 +113,25 @@ class FakeCandidateWorker implements WorkerPort<
 }
 
 function builtCandidate(payload: CandidateBuildPayload): CandidateBuildResult {
-  return buildCandidate(payload, () => undefined);
+  const key = JSON.stringify(payload);
+  if (key === undefined)
+    throw new Error("Candidate fixture is not serializable.");
+  let result = builtCandidateCache.get(key);
+  if (!result) {
+    result = buildCandidate(payload, () => undefined);
+    freezeDeep(result);
+    builtCandidateCache.set(key, result);
+  }
+  return structuredClone(result);
+}
+
+const builtCandidateCache = new Map<string, CandidateBuildResult>();
+
+function freezeDeep(value: unknown): void {
+  if (value === null || typeof value !== "object" || Object.isFrozen(value))
+    return;
+  Object.freeze(value);
+  for (const child of Object.values(value)) freezeDeep(child);
 }
 
 function makeHarness(candidateCount: number | null = 2) {
@@ -174,6 +197,27 @@ function optimizationSnapshot(
       },
     },
   };
+}
+
+function setSmallCandidateConfiguration(preserveDimensions = false): void {
+  const state = useConfigurationStore.getState();
+  useConfigurationStore.setState({
+    pending: {
+      ...state.pending,
+      ...(preserveDimensions
+        ? {}
+        : {
+            widthMeters: 10,
+            depthMeters: 10,
+            constructionIncrementMeters: null,
+          }),
+      targetTopologyNodes: 4,
+    },
+    chambers: state.chambers.map((chamber) => ({
+      ...chamber,
+      enabled: false,
+    })),
+  });
 }
 
 function requiredObjectiveIsBehindItsGate(
@@ -243,7 +287,7 @@ beforeEach(() => {
   });
 });
 
-describe("production candidate pipeline", { timeout: 120_000 }, () => {
+describe("production candidate pipeline", { timeout: 20_000 }, () => {
   it("accepts a designated wall whose surfaces, rather than centerline, follow the increment", () => {
     const config = {
       ...DEFAULT_MAZE_CONFIG,
@@ -493,12 +537,19 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     "publishes independently verified production wall states for %s",
     async (mode) => {
       const harness = makeHarness(1);
+      setSmallCandidateConfiguration();
       const snapshot = optimizationSnapshot(
         useConfigurationStore.getState().snapshotPending(),
       );
       const job = harness.pipeline.generate({
         ...snapshot,
-        config: { ...snapshot.config, solvabilityMode: mode },
+        config: {
+          ...snapshot.config,
+          solvabilityMode: mode,
+          wallThicknessMeters: 0.5,
+          uniformCorridorWidthMeters: 1,
+          constructionIncrementMeters: 0.5,
+        },
       });
       completeRequest(harness.workers[0]);
       const outcome = await job;
@@ -562,6 +613,14 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
       expect(openPassage).toBeDefined();
       if (!openPassage) throw new Error("Expected the physically open passage");
       const halfThickness = pair.wall.thicknessMeters / 2;
+      for (const surface of [
+        Math.min(pair.wall.start.x, pair.wall.end.x) - halfThickness,
+        Math.max(pair.wall.start.x, pair.wall.end.x) + halfThickness,
+        Math.min(pair.wall.start.y, pair.wall.end.y) - halfThickness,
+        Math.max(pair.wall.start.y, pair.wall.end.y) + halfThickness,
+      ]) {
+        expect(surface / 0.5).toBeCloseTo(Math.round(surface / 0.5));
+      }
       const alongPassageAxis =
         openPassage.witness.axis === "vertical"
           ? [pair.wall.start.y, pair.wall.end.y]
@@ -661,7 +720,6 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
         ...snapshot.config,
         widthMeters: 40,
         depthMeters: 40,
-        targetTopologyNodes: 16,
       },
     });
     const request = harness.workers[0].requests[0];
@@ -697,41 +755,6 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     ).toEqual([16, 36]);
     expect(outcome.candidate.metadata.verificationStatus).toBe("solvable");
   });
-
-  it.each(["single-wall-addition", "single-wall-removal"] as const)(
-    "publishes %s with increment-aligned half-metre wall surfaces",
-    async (mode) => {
-      const harness = makeHarness(1);
-      const snapshot = optimizationSnapshot(
-        useConfigurationStore.getState().snapshotPending(),
-      );
-      const job = harness.pipeline.generate({
-        ...snapshot,
-        config: {
-          ...snapshot.config,
-          strategy: "generate-once",
-          solvabilityMode: mode,
-          targetTopologyNodes: 4,
-          widthMeters: 10,
-          depthMeters: 10,
-          wallThicknessMeters: 0.5,
-          uniformCorridorWidthMeters: 1,
-        },
-        chambers: snapshot.chambers.map((chamber) => ({
-          ...chamber,
-          enabled: false,
-        })),
-      });
-      completeRequest(harness.workers[0]);
-      const outcome = await job;
-      expect(outcome, JSON.stringify(outcome)).toMatchObject({
-        status: "complete",
-      });
-      if (outcome.status !== "complete")
-        throw new Error("Expected verified wall pair");
-      expect(outcome.candidate.togglePair).toBeDefined();
-    },
-  );
 
   it("rejects toggle generation without explicit progression before scheduling", async () => {
     const harness = makeHarness(1);
@@ -850,6 +873,16 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
 
   it("publishes verified objective locations, route geometry, and informational impact candidates", async () => {
     const harness = makeHarness(1);
+    setSmallCandidateConfiguration();
+    useConfigurationStore.setState((state) => ({
+      pending: {
+        ...state.pending,
+        wallThicknessMeters: 0.5,
+        uniformCorridorWidthMeters: 1,
+        constructionIncrementMeters: 0.5,
+        targetTopologyNodes: 23,
+      },
+    }));
     const snapshot = optimizationSnapshot(
       useConfigurationStore.getState().snapshotPending(),
     );
@@ -1159,10 +1192,11 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
         metadata: { verificationStatus: "solvable", fullyVerified: true },
       },
     });
-  }, 180_000);
+  }, 60_000);
 
   it("calculates structural complexity when required objectives share a location", async () => {
     const harness = makeHarness(1);
+    setSmallCandidateConfiguration();
     const snapshot = optimizationSnapshot(
       useConfigurationStore.getState().snapshotPending(),
     );
@@ -1203,6 +1237,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
 
   it("normalizes absent progression for Optimize for Preferences", async () => {
     const harness = makeHarness(1);
+    setSmallCandidateConfiguration();
     const snapshot = useConfigurationStore.getState().snapshotPending();
     const job = harness.pipeline.generate({
       ...snapshot,
@@ -1480,7 +1515,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
       ).status,
     ).toBe("valid");
     expect(outcome.candidate.metadata.verificationStatus).toBe("solvable");
-  }, 30_000);
+  }, 60_000);
 
   it("publishes the submitted snapshot without overwriting newer pending edits", async () => {
     const harness = makeHarness(1);
@@ -1532,7 +1567,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     ).toMatchObject({
       candidateId:
         useApplicationStore.getState().renderedCandidate?.geometry.levelId,
-      algorithmVersion: "finite-state-verifier-v6",
+      algorithmVersion: "finite-state-verifier-v7",
     });
     expect(
       useApplicationStore.getState().renderedCandidate?.structuralComplexity
@@ -1619,6 +1654,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
 
   it("maps configured progression through validated navigation and binds it to verification provenance", async () => {
     const harness = makeHarness(1);
+    setSmallCandidateConfiguration();
     const snapshot = useConfigurationStore.getState().snapshotPending();
     const job = harness.pipeline.generate({
       ...snapshot,
@@ -1792,6 +1828,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
 
   it("ranks only fully verified candidates by difficulty score and candidate-ID tie-break", async () => {
     const harness = makeHarness(2);
+    setSmallCandidateConfiguration();
     const snapshot = useConfigurationStore.getState().snapshotPending();
     const configuration = {
       ...snapshot,
@@ -1856,6 +1893,8 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
       })
       .sort(compareDifficultyRankEntries);
 
+    expect(scores[0].score).toBe(scores[1].score);
+    expect(scores[0].candidateId < scores[1].candidateId).toBe(true);
     requests.forEach((request, index) => {
       if (!request)
         throw new Error("Both optimization candidates should be scheduled.");
@@ -1882,6 +1921,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
   });
 
   it("uses submitted weights from immutable snapshots when ranking candidates", async () => {
+    setSmallCandidateConfiguration();
     const snapshot = optimizationSnapshot(
       useConfigurationStore.getState().snapshotPending(),
     );
@@ -2083,6 +2123,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
   });
 
   it("rejects a candidate with an unresolved anchor and continues with another candidate", async () => {
+    setSmallCandidateConfiguration();
     const harness = makeHarness(2);
     const snapshot = useConfigurationStore.getState().snapshotPending();
     const job = harness.pipeline.generate({
@@ -2115,6 +2156,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
       );
     }
     const first = builtCandidate(firstRequest.payload);
+    const second = builtCandidate(secondRequest.payload);
     const firstMapping = first.anchorMappings[0];
     if (
       !first.geometry ||
@@ -2138,10 +2180,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
       anchorMappings: invalidMappings,
       geometry: { ...first.geometry, levelId: invalidCandidateId },
     });
-    harness.workers[1].complete(
-      secondRequest,
-      builtCandidate(secondRequest.payload),
-    );
+    harness.workers[1].complete(secondRequest, second);
 
     const outcome = await job;
 
@@ -2157,9 +2196,9 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
         secondRequest.payload.configuration,
         1,
         outcome.candidate.metadata.algorithmVersion,
-        builtCandidate(secondRequest.payload).anchorMappings,
-        builtCandidate(secondRequest.payload).geometry?.solidRegions ?? [],
-        builtCandidate(secondRequest.payload).geometry?.endpointPlacement,
+        second.anchorMappings,
+        second.geometry?.solidRegions ?? [],
+        second.geometry?.endpointPlacement,
       ),
     );
     expect(harness.published).toHaveLength(1);
@@ -2246,19 +2285,31 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
   });
 
   it("supersedes older jobs and publishes only the newer request", async () => {
-    const harness = makeHarness();
+    setSmallCandidateConfiguration();
+    const harness = makeHarness(1);
     const oldJob = harness.pipeline.generate(
       optimizationSnapshot(useConfigurationStore.getState().snapshotPending()),
     );
-    const oldWorkers = harness.workers.slice(0, 2);
-    const oldRequests = oldWorkers.map((worker) => worker.requests[0]);
+    const oldRequests = harness.workers.flatMap((worker) =>
+      worker.requests.map((request) => ({ worker, request })),
+    );
 
     useConfigurationStore.getState().setPending({ seed: "new-seed" });
     const newJob = harness.pipeline.generate(
       optimizationSnapshot(useConfigurationStore.getState().snapshotPending()),
     );
     const oldOutcome = await oldJob;
-    const newWorkers = harness.workers.slice(2);
+    const newRequest = harness.workers
+      .flatMap((worker) =>
+        worker.requests.map((request) => ({ worker, request })),
+      )
+      .find(
+        ({ request }) =>
+          !oldRequests.some(
+            (oldRequest) => oldRequest.request.revision === request.revision,
+          ),
+      );
+    if (!newRequest) throw new Error("The new candidate should be scheduled.");
 
     expect(oldOutcome).toMatchObject({
       status: "incomplete",
@@ -2271,18 +2322,15 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     ).toMatchObject({ candidateStatus: "incomplete" });
     expect(
       oldRequests.every(
-        (request) => request.revision !== newWorkers[0].requests[0].revision,
+        ({ request }) => request.revision !== newRequest.request.revision,
       ),
     ).toBe(true);
-    oldWorkers.forEach((worker, index) => {
-      worker.complete(
-        oldRequests[index],
-        builtCandidate(oldRequests[index].payload),
-      );
+    const newResult = builtCandidate(newRequest.request.payload);
+    oldRequests.forEach(({ worker, request }) => {
+      worker.complete(request, structuredClone(newResult));
     });
     expect(harness.published).toHaveLength(0);
-    completeRequest(newWorkers[1]);
-    completeRequest(newWorkers[0]);
+    newRequest.worker.complete(newRequest.request, newResult);
     const newOutcome = await newJob;
 
     expect(newOutcome).toMatchObject({ status: "complete" });
@@ -2295,6 +2343,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
   });
 
   it("does not let an invalid newer request leave an older job publishable", async () => {
+    setSmallCandidateConfiguration();
     const harness = makeHarness();
     const oldJob = harness.pipeline.generate(
       optimizationSnapshot(useConfigurationStore.getState().snapshotPending()),
@@ -2308,11 +2357,11 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     );
     const invalidOutcome = await invalidJob;
     const oldOutcome = await oldJob;
+    const staleResult = builtCandidate(oldRequests[0].payload);
     oldWorkers.forEach((worker, index) => {
-      worker.complete(
-        oldRequests[index],
-        builtCandidate(oldRequests[index].payload),
-      );
+      const request = oldRequests[index];
+      if (!request) throw new Error("The old candidate should be scheduled.");
+      worker.complete(request, structuredClone(staleResult));
     });
 
     expect(invalidOutcome).toMatchObject({ status: "failed" });
@@ -2324,6 +2373,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
   });
 
   it("cancels late work without replacing the last completed design", async () => {
+    setSmallCandidateConfiguration(true);
     const harness = makeHarness();
     const previousSnapshot = useConfigurationStore.getState().snapshotPending();
     useConfigurationStore.getState().setRenderedSnapshot(previousSnapshot);
@@ -2347,7 +2397,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     const outcome = await job;
     harness.workers[1].complete(
       lateRequests[1],
-      builtCandidate(lateRequests[1].payload),
+      structuredClone(completedResult),
     );
 
     expect(outcome).toMatchObject({
@@ -2411,6 +2461,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
   });
 
   it("reports real worker progress and selects the same candidate under permuted completion orders", async () => {
+    setSmallCandidateConfiguration();
     const harness = makeHarness();
     const pending = useConfigurationStore.getState().snapshotPending();
     const snapshot = optimizationSnapshot({
@@ -2425,6 +2476,9 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     const firstRequests = harness.workers
       .slice(0, 2)
       .map((worker) => worker.requests[0]);
+    const firstResults = firstRequests.map((request) =>
+      builtCandidate(request.payload),
+    );
     harness.workers[0].reportProgress(firstRequests[0], {
       stage: "physical-construction",
       completedCandidates: 0,
@@ -2432,14 +2486,8 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
       completedWork: null,
       totalWork: null,
     });
-    harness.workers[1].complete(
-      firstRequests[1],
-      builtCandidate(firstRequests[1].payload),
-    );
-    harness.workers[0].complete(
-      firstRequests[0],
-      builtCandidate(firstRequests[0].payload),
-    );
+    harness.workers[1].complete(firstRequests[1], firstResults[1]);
+    harness.workers[0].complete(firstRequests[0], firstResults[0]);
     const firstOutcome = await firstRun;
 
     const secondRun = harness.pipeline.generate(snapshot);
@@ -2447,11 +2495,11 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     const secondRequests = secondWorkers.map((worker) => worker.requests[1]);
     secondWorkers[0].complete(
       secondRequests[0],
-      builtCandidate(secondRequests[0].payload),
+      structuredClone(firstResults[0]),
     );
     secondWorkers[1].complete(
       secondRequests[1],
-      builtCandidate(secondRequests[1].payload),
+      structuredClone(firstResults[1]),
     );
     const secondOutcome = await secondRun;
 
@@ -2508,6 +2556,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
 
   it("validates completed candidates immediately while keeping worker slots bounded", async () => {
     const harness = makeHarness(3);
+    setSmallCandidateConfiguration();
     const snapshot = optimizationSnapshot(
       useConfigurationStore.getState().snapshotPending(),
     );
@@ -2557,6 +2606,51 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
 
     expect(await job).toMatchObject({ status: "complete" });
     expect(harness.published).toHaveLength(1);
+  });
+
+  it("isolates cached candidate fixtures from mutation and build order", () => {
+    builtCandidateCache.clear();
+    setSmallCandidateConfiguration();
+    const snapshot = useConfigurationStore.getState().snapshotPending();
+    const configuration = {
+      ...snapshot,
+      config: { ...snapshot.config, seed: "immutable-fixture-cache" },
+    };
+    const dimensions = deriveTopologyDimensions(configuration);
+    if (dimensions.status !== "selected")
+      throw new Error("Expected a small physical allocation.");
+    const payload: CandidateBuildPayload = {
+      configuration,
+      candidateIndex: 0,
+      rows: dimensions.rows,
+      columns: dimensions.columns,
+      allocation: dimensions.allocation,
+      totalCandidates: 1,
+    };
+    const first = builtCandidate(payload);
+    if (!first.geometry)
+      throw new Error("Expected candidate fixture geometry.");
+    const expectedFirst = JSON.stringify(first);
+
+    first.geometry.walls.pop();
+    first.topology.nodes.pop();
+
+    const otherPayload = { ...payload, candidateIndex: 1 };
+    const other = builtCandidate(otherPayload);
+    const expectedOther = JSON.stringify(other);
+    const repeated = builtCandidate(payload);
+
+    expect(other.candidateIndex).toBe(1);
+    expect(repeated).not.toBe(first);
+    expect(repeated.geometry).not.toBe(first.geometry);
+    expect(JSON.stringify(repeated)).toBe(expectedFirst);
+
+    builtCandidateCache.clear();
+    const otherBuiltFirst = builtCandidate(otherPayload);
+    const firstBuiltSecond = builtCandidate(payload);
+    expect(JSON.stringify(otherBuiltFirst)).toBe(expectedOther);
+    expect(JSON.stringify(firstBuiltSecond)).toBe(expectedFirst);
+    builtCandidateCache.clear();
   });
 
   it("derives candidate identity from configuration, stable index, and generator version", () => {
@@ -2642,6 +2736,10 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
       ),
     );
     expect(first.algorithmVersion).toContain("topology-sizing-v10");
+    expect(first.algorithmVersion).toContain("orthogonal-construction-v13");
+    expect(first.algorithmVersion).toContain("typed-portal-placement-v3");
+    expect(first.algorithmVersion).toContain("finite-state-verifier-v7");
+    expect(first.algorithmVersion).toContain("difficulty-evidence-adapter-v2");
     expect(first.algorithmVersion).toContain("structural-complexity-v2");
     expect(first.geometry?.levelId).not.toBe(
       deriveCandidateId(
@@ -2664,6 +2762,71 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
         first.geometry?.solidRegions,
       ),
     );
+  });
+
+  it("regenerates omitted modification evidence on project load without changing candidate identity", async () => {
+    const snapshot = useConfigurationStore.getState().snapshotPending();
+    const submitted: ConfigurationSnapshot = {
+      ...snapshot,
+      config: {
+        ...snapshot.config,
+        seedMode: "fixed",
+        seed: "project-load-modification-evidence",
+        targetTopologyNodes: 16,
+        strategy: "generate-once",
+      },
+      chambers: [],
+      progressionInput: {
+        status: "configured",
+        configuration: {
+          schemaVersion: 1,
+          mode: "unordered",
+          anchors: [],
+          objectives: [],
+          portals: [],
+          exitDependencies: [],
+        },
+      },
+    };
+    const harness = makeHarness(1);
+    const job = harness.pipeline.generate(submitted);
+    const request = harness.workers[0].requests[0];
+    if (!request) throw new Error("Expected one candidate build request.");
+    harness.workers[0].complete(request, builtCandidate(request.payload));
+    const generated = await job;
+    if (generated.status !== "complete") {
+      throw new Error("Expected the persistence fixture to generate.");
+    }
+
+    expect(generated.candidate.modificationCandidates.status).toBe("complete");
+    expect(
+      generated.candidate.modificationCandidates.entries.length,
+    ).toBeGreaterThan(0);
+    const projectJson = serializeProjectJson(
+      generated.candidate,
+      generated.configuration,
+    );
+    const persistedCandidate = JSON.parse(projectJson).candidate;
+    expect(persistedCandidate.modificationCandidates).toMatchObject({
+      status: "unavailable",
+      entries: [],
+    });
+
+    const decoded = parseProjectJson(projectJson);
+    if (!decoded.candidate)
+      throw new Error("Expected saved candidate geometry.");
+    const loaded = await revalidateProjectCandidate(
+      decoded.candidate,
+      decoded.snapshot,
+    );
+
+    expect(loaded.modificationCandidates.status).toBe("complete");
+    expect(loaded.modificationCandidates.entries.length).toBeGreaterThan(0);
+    expect(loaded.metadata.id).toBe(generated.candidate.metadata.id);
+    expect(loaded.metadata.candidateIndex).toBe(
+      generated.candidate.metadata.candidateIndex,
+    );
+    expect(loaded.geometry.levelId).toBe(generated.candidate.geometry.levelId);
   });
 
   it("reports an explicit build failure when enabled chambers cannot be assigned", () => {

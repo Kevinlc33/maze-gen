@@ -30,6 +30,7 @@ playwright/.cache/
 
 #tesing
 /coverage
+/validation-logs/
 
 # Local mathematical tooling
 .venv-math/

@@ -8,49 +8,132 @@ import {
 } from "./core/config/defaults";
 import { useConfigurationStore } from "./core/config/configurationStore";
 import { validatePhysicalCandidate } from "./core/navigation/physicalNavigation";
-import {
-  buildCandidate,
-  type CandidateBuildPayload,
-  type CandidateBuildResult,
-} from "./core/generation/candidateWorker";
+import { constructAllocatedGeometry } from "./core/geometry/allocatedConstruction";
+import { generateIntendedTopology } from "./core/topology/generator";
+import { deriveTopologyDimensions } from "./core/topology/topologySizing";
+import { verifySolvability } from "./core/verification/finiteStateVerifier";
+import { analyzeStructuralComplexity } from "./core/optimization/structuralComplexity";
+import { scoreDifficulty } from "./core/optimization/difficultyScoring";
+import { CANDIDATE_GENERATOR_ALGORITHM_VERSION } from "./core/algorithmVersions";
 import {
   createShareUrl,
   downloadTextFile,
   parseProjectJson,
   readSharePayloadFromUrl,
+  revalidateProjectCandidate,
   serializeProjectJson,
 } from "./core/persistence/projectSharing";
 import { exportPngFile, exportSvgFile } from "./core/persistence/svgExport";
 import { useApplicationStore } from "./core/state/applicationStore";
-import type {
-  WorkerRequest,
-  WorkerResponse,
-} from "./core/workers/jobScheduler";
 import type { BrowserPipelineOptions } from "./core/generation/browserPipeline";
+import type { ConfigurationSnapshot } from "./core/config/configurationStore";
+import type { VerifiedCandidate } from "./core/generation/candidatePipeline";
+import type { RenderedCandidate } from "./core/generation/browserPipelineProtocol";
 import type { PhysicalModificationImpactResult } from "./core/verification/modificationImpact";
 import type { ModificationCandidateEntry } from "./core/generation/productionModificationCandidates";
 
 const pipelineTestHooks = vi.hoisted(() => ({
   options: undefined as unknown,
   instance: undefined as unknown,
+  candidate: undefined as unknown,
+  requests: [] as unknown[],
+  holdResponses: false,
+  completePending: undefined as (() => void) | undefined,
+  reset: undefined as (() => void) | undefined,
 }));
+
 const viewportTestHooks = vi.hoisted(() => ({
   omitExportOptions: false,
 }));
 
-vi.mock("./core/generation/browserPipeline", async () => {
-  const { createCandidatePipeline } =
-    await import("./core/generation/candidatePipeline");
-  const { createBrowserCandidateWorker } =
-    await import("./core/generation/browserCandidateWorker");
+vi.mock("./core/generation/browserPipeline", () => {
   return {
     createBrowserPipeline: (options: BrowserPipelineOptions) => {
       pipelineTestHooks.options = options;
-      const pipeline = createCandidatePipeline({
-        ...options,
-        createWorker: createBrowserCandidateWorker,
-        maximumWorkers: 2,
-      });
+      let active: {
+        resolve: () => void;
+        configuration: ConfigurationSnapshot;
+      } | null = null;
+      const pipeline = {
+        generate: vi.fn(
+          (configuration: ConfigurationSnapshot, candidateIndex?: number) => {
+            if (configuration.progressionInput.status === "invalid") {
+              options.onFailure(configuration.progressionInput.message);
+              return Promise.resolve();
+            }
+            const submittedConfiguration =
+              configuration.config.strategy === "optimize-preferences" &&
+              configuration.progressionInput.status === "absent"
+                ? {
+                    ...configuration,
+                    progressionInput: {
+                      status: "configured" as const,
+                      configuration: {
+                        schemaVersion: 1 as const,
+                        mode: "unordered" as const,
+                        anchors: [],
+                        objectives: [],
+                        portals: [],
+                        exitDependencies: [],
+                      },
+                    },
+                  }
+                : configuration;
+            pipelineTestHooks.requests.push({
+              configuration: submittedConfiguration,
+              candidateIndex,
+            });
+            active?.resolve();
+            active = null;
+            options.onStart();
+            return new Promise<void>((resolve) => {
+              const run = {
+                resolve,
+                configuration: submittedConfiguration,
+              };
+              active = run;
+              const publish = () => {
+                if (active !== run) return;
+                const candidate = pipelineTestHooks.candidate as
+                  RenderedCandidate | undefined;
+                if (!candidate)
+                  throw new Error("Expected the App candidate fixture.");
+                options.onPublish(
+                  {
+                    ...candidate,
+                    metadata: {
+                      ...candidate.metadata,
+                      candidateIndex: candidateIndex ?? 0,
+                    },
+                  },
+                  run.configuration,
+                );
+                active = null;
+                resolve();
+              };
+              pipelineTestHooks.completePending = publish;
+              if (!pipelineTestHooks.holdResponses) queueMicrotask(publish);
+            });
+          },
+        ),
+        cancel: vi.fn(() => {
+          if (!active) return false;
+          const cancelled = active;
+          active = null;
+          options.onCancel();
+          cancelled.resolve();
+          return true;
+        }),
+        dispose: vi.fn(() => {
+          active?.resolve();
+          active = null;
+        }),
+      };
+      pipelineTestHooks.reset = () => {
+        active?.resolve();
+        active = null;
+        pipelineTestHooks.completePending = undefined;
+      };
       pipelineTestHooks.instance = pipeline;
       return pipeline;
     },
@@ -89,8 +172,9 @@ vi.mock("./core/persistence/projectSharing", async (importOriginal) => {
   return {
     ...actual,
     downloadTextFile: vi.fn(),
-    parseProjectJson: vi.fn(actual.parseProjectJson),
+    parseProjectJson: vi.fn(),
     readSharePayloadFromUrl: vi.fn(actual.readSharePayloadFromUrl),
+    revalidateProjectCandidate: vi.fn(),
   };
 });
 
@@ -106,72 +190,119 @@ vi.mock("./core/persistence/svgExport", async (importOriginal) => {
 
 let originalClipboard: PropertyDescriptor | undefined;
 
-class TestCandidateWorker {
-  static instances: TestCandidateWorker[] = [];
-  static holdResponses = false;
-  private readonly messageListeners: Array<
-    (event: MessageEvent<WorkerResponse<CandidateBuildResult>>) => void
-  > = [];
-  readonly requests: WorkerRequest<CandidateBuildPayload>[] = [];
-  private readonly pendingResponses: WorkerResponse<CandidateBuildResult>[] =
-    [];
-  private terminated = false;
+function createAppCandidateFixture(): VerifiedCandidate {
+  const snapshot = useConfigurationStore.getState().snapshotPending();
+  const configuration: ConfigurationSnapshot = {
+    ...snapshot,
+    config: {
+      ...DEFAULT_MAZE_CONFIG,
+      widthMeters: 10,
+      depthMeters: 10,
+      constructionIncrementMeters: null,
+      targetTopologyNodes: 4,
+      seed: "app-component-fixture",
+    },
+    chambers: snapshot.chambers.map((chamber) => ({
+      ...chamber,
+      enabled: false,
+    })),
+  };
+  const config = configuration.config;
+  const dimensions = deriveTopologyDimensions(configuration);
+  if (dimensions.status !== "selected")
+    throw new Error("Expected the small App fixture to have grid dimensions.");
+  const topology = generateIntendedTopology({
+    rows: dimensions.rows,
+    columns: dimensions.columns,
+    mode: config.topology,
+    seed: config.seed,
+  });
+  const construction = constructAllocatedGeometry(
+    topology,
+    config,
+    dimensions.allocation,
+    [],
+  );
+  if (!construction.geometry)
+    throw new Error("Expected the small App fixture to construct.");
+  construction.geometry.levelId = "app-component-candidate";
+  const physical = validatePhysicalCandidate(
+    topology,
+    construction.geometry,
+    config.minimumPassageWidthMeters,
+  );
+  if (!physical.validatedNavigation)
+    throw new Error("Expected the small App fixture to validate.");
+  const progression = {
+    progressionMode: "unordered" as const,
+    objectives: [],
+    exitDependencies: [],
+    provenance: { schemaVersion: 1 as const, anchorMappings: [] },
+  };
+  const verification = verifySolvability(
+    physical.validatedNavigation,
+    progression,
+  );
+  if (verification.status !== "solvable")
+    throw new Error("Expected the small App fixture to be solvable.");
+  const difficulty = scoreDifficulty(
+    {
+      distanceMeters: 10,
+      decisionComplexityBits: 2,
+      requiredBacktrackingMeters: 0,
+      misleadingBranches: 0,
+      progressionComplexity: 0,
+    },
+    DEFAULT_DIFFICULTY_WEIGHTS,
+  );
+  if (difficulty.status !== "scored")
+    throw new Error("Expected a scored App fixture.");
+  return {
+    metadata: {
+      id: construction.geometry.levelId,
+      algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+      candidateIndex: 0,
+      seed: config.seed,
+      verificationStatus: verification.status,
+      verificationScope: verification.scope,
+      verificationProvenance: verification.provenance,
+      fullyVerified: false,
+    },
+    geometry: construction.geometry,
+    topology,
+    navigation: physical.validatedNavigation,
+    verification,
+    structuralComplexity: analyzeStructuralComplexity(
+      physical.validatedNavigation,
+    ),
+    togglePair: null,
+    difficulty: { scope: "selected", score: difficulty },
+    secretFreeVerification: null,
+    progression: null,
+    objectiveLocations: [],
+    completionRoute: null,
+    modificationCandidates: {
+      status: "unavailable",
+      entries: [],
+      reason: "The App component fixture has no progression.",
+    },
+  };
+}
 
-  constructor() {
-    TestCandidateWorker.instances.push(this);
-  }
+const appCandidateFixture = createAppCandidateFixture();
 
-  addEventListener(
-    type: string,
-    listener: (
-      event: MessageEvent<WorkerResponse<CandidateBuildResult>>,
-    ) => void,
-  ): void {
-    if (type === "message") this.messageListeners.push(listener);
-  }
+function generationStatus() {
+  return screen.getByText(/^Status:/);
+}
 
-  postMessage(request: WorkerRequest<CandidateBuildPayload>): void {
-    this.requests.push(request);
-    const result = buildCandidate(request.payload, (progress) => {
-      this.dispatch({
-        type: "progress",
-        jobId: request.jobId,
-        revision: request.revision,
-        progress,
-      });
-    });
-    const response: WorkerResponse<CandidateBuildResult> = {
-      type: "complete",
-      jobId: request.jobId,
-      revision: request.revision,
-      result,
-    };
-    if (TestCandidateWorker.holdResponses) {
-      this.pendingResponses.push(response);
-    } else {
-      queueMicrotask(() => this.dispatch(response));
-    }
-  }
-
-  terminate(): void {
-    this.terminated = true;
-  }
-
-  completePending(): void {
-    this.pendingResponses
-      .splice(0)
-      .forEach((response) => this.dispatch(response));
-  }
-
-  get isTerminated(): boolean {
-    return this.terminated;
-  }
-
-  private dispatch(response: WorkerResponse<CandidateBuildResult>): void {
-    if (this.terminated) return;
-    const event = new MessageEvent("message", { data: response });
-    this.messageListeners.forEach((listener) => listener(event));
-  }
+function pipelineRequests(): Array<{
+  configuration: ConfigurationSnapshot;
+  candidateIndex?: number;
+}> {
+  return pipelineTestHooks.requests as Array<{
+    configuration: ConfigurationSnapshot;
+    candidateIndex?: number;
+  }>;
 }
 
 async function generateRenderedDesign() {
@@ -180,7 +311,7 @@ async function generateRenderedDesign() {
     () => {
       expect(useApplicationStore.getState().jobStatus).toBe("complete");
     },
-    { timeout: 120_000 },
+    { timeout: 5_000 },
   );
   const candidate = useApplicationStore.getState().renderedCandidate;
   const snapshot = useConfigurationStore.getState().renderedSnapshot;
@@ -190,21 +321,21 @@ async function generateRenderedDesign() {
   return { candidate, snapshot };
 }
 
-describe("Maze application shell", () => {
+describe("Maze application shell", { timeout: 10_000 }, () => {
   beforeEach(() => {
     originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     window.history.replaceState(null, "", "/");
     viewportTestHooks.omitExportOptions = false;
-    vi.stubGlobal("Worker", TestCandidateWorker);
+    pipelineTestHooks.candidate = appCandidateFixture;
+    pipelineTestHooks.requests.length = 0;
+    pipelineTestHooks.holdResponses = false;
+    pipelineTestHooks.reset?.();
     vi.mocked(downloadTextFile).mockReset();
-    vi.mocked(parseProjectJson).mockClear();
+    vi.mocked(parseProjectJson).mockReset();
     vi.mocked(readSharePayloadFromUrl).mockClear();
+    vi.mocked(revalidateProjectCandidate).mockReset();
     vi.mocked(exportPngFile).mockReset();
     vi.mocked(exportSvgFile).mockReset();
-    TestCandidateWorker.instances.forEach((worker) => {
-      worker.requests.length = 0;
-    });
-    TestCandidateWorker.holdResponses = false;
     useConfigurationStore.setState({
       pending: { ...DEFAULT_MAZE_CONFIG },
       rendered: null,
@@ -395,12 +526,9 @@ describe("Maze application shell", () => {
       screen.getByRole("button", { name: "Configure progression" }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Generate" }));
-    await waitFor(
-      () => {
-        expect(useApplicationStore.getState().jobStatus).toBe("complete");
-      },
-      { timeout: 180_000 },
-    );
+    await waitFor(() => {
+      expect(useApplicationStore.getState().jobStatus).toBe("complete");
+    });
     const candidate = useApplicationStore.getState().renderedCandidate;
     if (!candidate?.difficulty) throw new Error("Expected scored candidate");
     expect(
@@ -429,7 +557,7 @@ describe("Maze application shell", () => {
     expect(
       screen.getByLabelText("Submitted composite difficulty score"),
     ).toHaveTextContent(score!);
-  }, 65_000);
+  });
 
   it("snapshots solvability mode and designated-wall preference from the sidebar", () => {
     render(<App />);
@@ -458,23 +586,19 @@ describe("Maze application shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Generate" }));
     await Promise.resolve();
     await Promise.resolve();
-    await waitFor(() =>
-      expect(
-        TestCandidateWorker.instances.flatMap((worker) => worker.requests),
-      ).toHaveLength(10),
-    );
-    expect(
-      TestCandidateWorker.instances.flatMap((worker) => worker.requests)[0]
-        ?.payload.configuration.progressionInput,
-    ).toEqual({
-      status: "configured",
-      configuration: {
-        schemaVersion: 1,
-        mode: "unordered",
-        anchors: [],
-        objectives: [],
-        portals: [],
-        exitDependencies: [],
+    await waitFor(() => expect(pipelineRequests()).toHaveLength(1));
+    expect(pipelineRequests()[0]?.configuration).toMatchObject({
+      config: { strategy: "optimize-preferences", effort: "fast" },
+      progressionInput: {
+        status: "configured",
+        configuration: {
+          schemaVersion: 1,
+          mode: "unordered",
+          anchors: [],
+          objectives: [],
+          portals: [],
+          exitDependencies: [],
+        },
       },
     });
   });
@@ -511,9 +635,7 @@ describe("Maze application shell", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("valid JSON");
 
     fireEvent.click(screen.getByRole("button", { name: "Generate" }));
-    expect(
-      TestCandidateWorker.instances.flatMap((worker) => worker.requests),
-    ).toHaveLength(0);
+    expect(pipelineRequests()).toHaveLength(0);
 
     const validConfiguration = {
       schemaVersion: 1,
@@ -799,50 +921,35 @@ describe("Maze application shell", () => {
     expect(cancel).toBeDisabled();
 
     fireEvent.click(generate);
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Generation in progress",
-    );
+    expect(generationStatus()).toHaveTextContent("Generation in progress");
     expect(cancel).not.toBeDisabled();
 
     fireEvent.click(cancel);
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Generation cancelled",
-    );
+    expect(generationStatus()).toHaveTextContent("Generation cancelled");
   });
 
   it("lets a newer Generate submission supersede the active UI job", async () => {
-    TestCandidateWorker.holdResponses = true;
+    pipelineTestHooks.holdResponses = true;
     render(<App />);
 
     const generate = screen.getByRole("button", { name: "Generate" });
-    const requestCounts = new Map(
-      TestCandidateWorker.instances.map((worker) => [
-        worker,
-        worker.requests.length,
-      ]),
-    );
     fireEvent.click(generate);
     expect(generate).toBeEnabled();
-    const originalWorkers = TestCandidateWorker.instances.filter(
-      (worker) => worker.requests.length > (requestCounts.get(worker) ?? 0),
-    );
 
     fireEvent.change(screen.getByLabelText("Design width"), {
       target: { value: "60" },
     });
     fireEvent.click(generate);
 
-    expect(originalWorkers.every((worker) => worker.isTerminated)).toBe(true);
-    TestCandidateWorker.holdResponses = false;
-    TestCandidateWorker.instances.forEach((worker) => worker.completePending());
+    expect(pipelineRequests()).toHaveLength(2);
+    pipelineTestHooks.holdResponses = false;
+    pipelineTestHooks.completePending?.();
 
     await waitFor(() => {
       expect(useApplicationStore.getState().jobStatus).toBe("complete");
     });
-    const submittedSeeds = TestCandidateWorker.instances.flatMap((worker) =>
-      worker.requests.map(
-        (request) => request.payload.configuration.config.seed,
-      ),
+    const submittedSeeds = pipelineRequests().map(
+      ({ configuration }) => configuration.config.seed,
     );
     expect(new Set(submittedSeeds).size).toBe(2);
     expect(
@@ -864,10 +971,8 @@ describe("Maze application shell", () => {
       expect(useApplicationStore.getState().jobStatus).toBe("complete");
     });
 
-    const submittedWidths = TestCandidateWorker.instances.flatMap((worker) =>
-      worker.requests.map(
-        (request) => request.payload.configuration.config.widthMeters,
-      ),
+    const submittedWidths = pipelineRequests().map(
+      ({ configuration }) => configuration.config.widthMeters,
     );
     expect(submittedWidths.length).toBeGreaterThan(0);
     expect(submittedWidths.every((width) => width === 60)).toBe(true);
@@ -906,7 +1011,7 @@ describe("Maze application shell", () => {
     expect(
       screen.getByRole("button", { name: "Copy Share Text" }),
     ).toBeDisabled();
-    expect(screen.getByRole("status")).toHaveTextContent("Ready");
+    expect(generationStatus()).toHaveTextContent("Ready");
   });
 
   it("distinguishes determinate and indeterminate generation progress", () => {
@@ -973,7 +1078,7 @@ describe("Maze application shell", () => {
       expect(writeText).toHaveBeenCalledWith(
         useConfigurationStore.getState().renderedSnapshot?.config.seed,
       );
-      expect(screen.getByRole("status")).toHaveTextContent("seed copied");
+      expect(generationStatus()).toHaveTextContent("seed copied");
     });
     expect(screen.getByRole("button", { name: "Export SVG" })).toBeEnabled();
 
@@ -990,7 +1095,7 @@ describe("Maze application shell", () => {
     expect(useApplicationStore.getState().renderedCandidate).toBe(
       previousCandidate,
     );
-  }, 65_000);
+  });
 
   it("labels endpoint positions for random, horizontal, and vertical walls", () => {
     render(<App />);
@@ -1129,23 +1234,23 @@ describe("Maze application shell", () => {
     render(<App />);
 
     fireEvent.click(screen.getByRole("button", { name: "Export SVG" }));
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(generationStatus()).toHaveTextContent(
       "SVG export requires a completed design.",
     );
     fireEvent.click(screen.getByRole("button", { name: "Export PNG" }));
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(generationStatus()).toHaveTextContent(
       "PNG export requires a completed design.",
     );
     fireEvent.click(screen.getByRole("button", { name: "Save Project" }));
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(generationStatus()).toHaveTextContent(
       "Save Project requires a completed design.",
     );
     fireEvent.click(screen.getByRole("button", { name: "Copy Share Link" }));
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(generationStatus()).toHaveTextContent(
       "Copy Share Link requires a completed design.",
     );
     fireEvent.click(screen.getByRole("button", { name: "Copy Share Text" }));
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(generationStatus()).toHaveTextContent(
       "Copy Share Text requires a completed design.",
     );
     expect(downloadTextFile).not.toHaveBeenCalled();
@@ -1163,7 +1268,7 @@ describe("Maze application shell", () => {
       target: { value: "" },
     });
     fireEvent.click(screen.getByRole("button", { name: /^Generate$/ }));
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(generationStatus()).toHaveTextContent(
       "Generation seed must not be empty.",
     );
 
@@ -1178,7 +1283,7 @@ describe("Maze application shell", () => {
       },
     );
     fireEvent.click(screen.getByRole("button", { name: /^Generate$/ }));
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(generationStatus()).toHaveTextContent(
       "Unable to start candidate generation.",
     );
 
@@ -1192,17 +1297,15 @@ describe("Maze application shell", () => {
       .mockRejectedValueOnce("worker submission");
     fireEvent.click(screen.getByRole("button", { name: /^Generate$/ }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "worker unavailable",
-      ),
+      expect(generationStatus()).toHaveTextContent("worker unavailable"),
     );
     fireEvent.click(screen.getByRole("button", { name: /^Generate$/ }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
+      expect(generationStatus()).toHaveTextContent(
         "Candidate generation failed unexpectedly.",
       ),
     );
-  }, 65_000);
+  });
 
   it("exports, saves, and shares a completed design and reports operation failures", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -1218,9 +1321,7 @@ describe("Maze application shell", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Export SVG" }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "SVG export completed.",
-      ),
+      expect(generationStatus()).toHaveTextContent("SVG export completed."),
     );
     expect(exportSvgFile).toHaveBeenCalledWith(
       candidate.geometry,
@@ -1230,9 +1331,7 @@ describe("Maze application shell", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Export PNG" }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "PNG export completed.",
-      ),
+      expect(generationStatus()).toHaveTextContent("PNG export completed."),
     );
     expect(exportPngFile).toHaveBeenCalledWith(
       candidate.geometry,
@@ -1242,9 +1341,7 @@ describe("Maze application shell", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Save Project" }));
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Project saved successfully.",
-    );
+    expect(generationStatus()).toHaveTextContent("Project saved successfully.");
     expect(downloadTextFile).toHaveBeenCalledWith(
       serializeProjectJson(candidate, snapshot),
       `${candidate.metadata.id}.maze.json`,
@@ -1253,9 +1350,7 @@ describe("Maze application shell", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Copy Share Link" }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "Share link copied.",
-      ),
+      expect(generationStatus()).toHaveTextContent("Share link copied."),
     );
     expect(writeText).toHaveBeenLastCalledWith(
       expect.stringContaining("#maze="),
@@ -1263,15 +1358,13 @@ describe("Maze application shell", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Copy Share Text" }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "Share text copied.",
-      ),
+      expect(generationStatus()).toHaveTextContent("Share text copied."),
     );
     expect(writeText).toHaveBeenCalledTimes(2);
 
     fireEvent.click(screen.getByRole("button", { name: "Copy rendered seed" }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
+      expect(generationStatus()).toHaveTextContent(
         "Rendered generation seed copied.",
       ),
     );
@@ -1281,59 +1374,49 @@ describe("Maze application shell", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Export SVG" }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "SVG device unavailable",
-      ),
+      expect(generationStatus()).toHaveTextContent("SVG device unavailable"),
     );
     vi.mocked(exportSvgFile).mockRejectedValueOnce("unknown SVG failure");
     fireEvent.click(screen.getByRole("button", { name: "Export SVG" }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "Unable to export the SVG.",
-      ),
+      expect(generationStatus()).toHaveTextContent("Unable to export the SVG."),
     );
 
     vi.mocked(exportPngFile).mockRejectedValueOnce("unknown PNG failure");
     fireEvent.click(screen.getByRole("button", { name: "Export PNG" }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "Unable to export the PNG.",
-      ),
+      expect(generationStatus()).toHaveTextContent("Unable to export the PNG."),
     );
     vi.mocked(exportPngFile).mockRejectedValueOnce(
       new Error("PNG device unavailable"),
     );
     fireEvent.click(screen.getByRole("button", { name: "Export PNG" }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "PNG device unavailable",
-      ),
+      expect(generationStatus()).toHaveTextContent("PNG device unavailable"),
     );
 
     vi.mocked(downloadTextFile).mockImplementationOnce(() => {
       throw new Error("Storage unavailable");
     });
     fireEvent.click(screen.getByRole("button", { name: "Save Project" }));
-    expect(screen.getByRole("status")).toHaveTextContent("Storage unavailable");
+    expect(generationStatus()).toHaveTextContent("Storage unavailable");
     vi.mocked(downloadTextFile).mockImplementationOnce(() => {
       throw "unknown storage failure";
     });
     fireEvent.click(screen.getByRole("button", { name: "Save Project" }));
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Unable to save the project.",
-    );
+    expect(generationStatus()).toHaveTextContent("Unable to save the project.");
 
     writeText.mockRejectedValueOnce(new Error("Clipboard unavailable"));
     fireEvent.click(screen.getByRole("button", { name: "Copy rendered seed" }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
+      expect(generationStatus()).toHaveTextContent(
         "Unable to copy rendered generation seed: Clipboard unavailable",
       ),
     );
     writeText.mockRejectedValueOnce("unknown seed-copy failure");
     fireEvent.click(screen.getByRole("button", { name: "Copy rendered seed" }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
+      expect(generationStatus()).toHaveTextContent(
         "Unable to copy rendered generation seed.",
       ),
     );
@@ -1341,14 +1424,14 @@ describe("Maze application shell", () => {
     writeText.mockRejectedValueOnce("clipboard failure");
     fireEvent.click(screen.getByRole("button", { name: "Copy Share Link" }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
+      expect(generationStatus()).toHaveTextContent(
         "Unable to copy share link.",
       ),
     );
     writeText.mockRejectedValueOnce(new Error("Clipboard unavailable"));
     fireEvent.click(screen.getByRole("button", { name: "Copy Share Link" }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
+      expect(generationStatus()).toHaveTextContent(
         "Unable to copy share link: Clipboard unavailable",
       ),
     );
@@ -1356,18 +1439,18 @@ describe("Maze application shell", () => {
     writeText.mockRejectedValueOnce(new Error("Clipboard denied"));
     fireEvent.click(screen.getByRole("button", { name: "Copy Share Text" }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
+      expect(generationStatus()).toHaveTextContent(
         "Unable to copy share text: Clipboard denied",
       ),
     );
     writeText.mockRejectedValueOnce("unknown share-text failure");
     fireEvent.click(screen.getByRole("button", { name: "Copy Share Text" }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
+      expect(generationStatus()).toHaveTextContent(
         "Unable to copy share text.",
       ),
     );
-  }, 65_000);
+  });
 
   it("uses candidate defaults when the viewport omits optional export overlays", async () => {
     viewportTestHooks.omitExportOptions = true;
@@ -1399,7 +1482,7 @@ describe("Maze application shell", () => {
         }),
       ),
     );
-  }, 65_000);
+  });
 
   it("renders unavailable candidate details and fallbacks without inventing evidence", async () => {
     const initialView = render(<App />);
@@ -1584,7 +1667,7 @@ describe("Maze application shell", () => {
         screen.getByText("Actual corridor width").nextElementSibling,
       ).toHaveTextContent(/^2/);
     });
-  }, 65_000);
+  });
 
   it("loads project files and preserves transactional state on invalid imports", async () => {
     render(<App />);
@@ -1610,6 +1693,8 @@ describe("Maze application shell", () => {
     const { candidate, snapshot } = await generateRenderedDesign();
     const input = screen.getByLabelText("Load project file");
     const projectText = serializeProjectJson(candidate, snapshot);
+    vi.mocked(parseProjectJson).mockReturnValueOnce({ snapshot, candidate });
+    vi.mocked(revalidateProjectCandidate).mockResolvedValueOnce(candidate);
 
     const projectFile = new File([projectText], "saved.maze.json");
     Object.defineProperty(projectFile, "text", {
@@ -1617,13 +1702,10 @@ describe("Maze application shell", () => {
     });
     useConfigurationStore.getState().setPending({ widthMeters: 88 });
     fireEvent.change(input, { target: { files: [projectFile] } });
-    await waitFor(
-      () => {
-        expect(screen.getByRole("status")).toHaveTextContent(
-          "Project loaded successfully.",
-        );
-      },
-      { timeout: 180_000 },
+    await waitFor(() =>
+      expect(generationStatus()).toHaveTextContent(
+        "Project loaded successfully.",
+      ),
     );
     expect(useApplicationStore.getState().renderedCandidate?.metadata).toEqual(
       candidate.metadata,
@@ -1652,12 +1734,15 @@ describe("Maze application shell", () => {
       Object.defineProperty(file, "text", {
         value: vi.fn().mockResolvedValue(projectText),
       });
+      const errorMessage = expectedMessage.startsWith("Project load failed: ")
+        ? expectedMessage.slice("Project load failed: ".length)
+        : "Fixture import rejection";
+      vi.mocked(parseProjectJson).mockImplementationOnce(() => {
+        throw new Error(errorMessage);
+      });
       fireEvent.change(input, { target: { files: [file] } });
-      await waitFor(
-        () => {
-          expect(screen.getByRole("status")).toHaveTextContent(expectedMessage);
-        },
-        { timeout: 180_000 },
+      await waitFor(() =>
+        expect(generationStatus()).toHaveTextContent(expectedMessage),
       );
       expect(useApplicationStore.getState().renderedCandidate).toBe(
         retainedCandidate,
@@ -1717,7 +1802,7 @@ describe("Maze application shell", () => {
     });
     fireEvent.change(input, { target: { files: [emptyProjectFile] } });
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
+      expect(generationStatus()).toHaveTextContent(
         "Project load failed: The project file does not contain geometry.",
       ),
     );
@@ -1726,9 +1811,12 @@ describe("Maze application shell", () => {
     Object.defineProperty(invalidFile, "text", {
       value: vi.fn().mockResolvedValue("{"),
     });
+    vi.mocked(parseProjectJson).mockImplementationOnce(() => {
+      throw new Error("The project file is not valid JSON.");
+    });
     fireEvent.change(input, { target: { files: [invalidFile] } });
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
+      expect(generationStatus()).toHaveTextContent(
         "Project load failed: The project file is not valid JSON.",
       ),
     );
@@ -1742,9 +1830,7 @@ describe("Maze application shell", () => {
     });
     fireEvent.change(input, { target: { files: [unreadableFile] } });
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "Project load failed.",
-      ),
+      expect(generationStatus()).toHaveTextContent("Project load failed."),
     );
 
     fireEvent.change(input, { target: { files: [] } });
@@ -1752,7 +1838,7 @@ describe("Maze application shell", () => {
     const click = vi.spyOn(input, "click");
     fireEvent.click(screen.getByRole("button", { name: "Load Project" }));
     expect(click).toHaveBeenCalledOnce();
-  }, 180_000);
+  });
 
   it("reconstructs shared designs and rejects a candidate with a different identity", async () => {
     const firstView = render(<App />);
@@ -1800,10 +1886,10 @@ describe("Maze application shell", () => {
     await waitFor(() =>
       expect(useApplicationStore.getState().jobStatus).toBe("failed"),
     );
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(generationStatus()).toHaveTextContent(
       "The reconstructed candidate does not match the share link identity.",
     );
-  }, 65_000);
+  });
 
   it("reports malformed share payloads instead of starting generation", () => {
     window.history.replaceState(null, "", "/#maze=%%%");
@@ -1811,12 +1897,10 @@ describe("Maze application shell", () => {
     render(<App />);
 
     expect(useApplicationStore.getState().jobStatus).toBe("failed");
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(generationStatus()).toHaveTextContent(
       "The share payload is malformed.",
     );
-    expect(
-      TestCandidateWorker.instances.flatMap((worker) => worker.requests),
-    ).toHaveLength(0);
+    expect(pipelineRequests()).toHaveLength(0);
   });
 
   it("reports missing share metadata and both reconstruction failure forms", async () => {
@@ -1857,9 +1941,7 @@ describe("Maze application shell", () => {
     });
     const errorView = render(<App />);
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "reconstruction rejected",
-      ),
+      expect(generationStatus()).toHaveTextContent("reconstruction rejected"),
     );
     errorView.unmount();
 
@@ -1878,7 +1960,7 @@ describe("Maze application shell", () => {
     });
     const unknownErrorView = render(<App />);
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
+      expect(generationStatus()).toHaveTextContent(
         "Unable to reconstruct the share payload.",
       ),
     );
@@ -1895,12 +1977,12 @@ describe("Maze application shell", () => {
       progress: null,
     });
     render(<App />);
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(generationStatus()).toHaveTextContent(
       "Unable to reconstruct the share payload.",
     );
     const callbacks = pipelineTestHooks.options as BrowserPipelineOptions;
     callbacks.onPublish(candidate, snapshot);
-  }, 65_000);
+  });
 
   it("routes pipeline incomplete, cancelled, and failed outcomes to application feedback", async () => {
     render(<App />);
@@ -1927,5 +2009,5 @@ describe("Maze application shell", () => {
       jobStatus: "failed",
       feedback: "worker crashed",
     });
-  }, 65_000);
+  });
 });

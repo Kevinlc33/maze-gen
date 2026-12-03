@@ -205,16 +205,20 @@ describe("read-only maze viewport", () => {
         }}
       />,
     );
-    const secretPortal = screen
-      .getByRole("img", { name: /secret portal door.*opening/ });
+    const secretPortal = screen.getByRole("img", {
+      name: /secret portal door.*opening/,
+    });
     expect(secretPortal.querySelector("polygon")).toBeInTheDocument();
     expect(document.querySelector("polygon")).toHaveAttribute(
       "points",
       "1,1 3,1 3,3",
     );
-    const door = screen
-      .getByRole("img", { name: /secret portal door.*opening/ });
-    const originalPoints = door.querySelector("polygon")?.getAttribute("points");
+    const door = screen.getByRole("img", {
+      name: /secret portal door.*opening/,
+    });
+    const originalPoints = door
+      .querySelector("polygon")
+      ?.getAttribute("points");
     fireEvent.click(screen.getByLabelText("Secret doors"));
     expect(door.querySelector("polygon")?.getAttribute("points")).not.toBe(
       originalPoints,
@@ -293,11 +297,12 @@ describe("read-only maze viewport", () => {
         ]}
       />,
     );
-    const door = screen
-      .getByRole("img", {
-        name: /subgoal-dependent portal locked.*prerequisites: key/,
-      });
-    const originalPoints = door.querySelector("polygon")?.getAttribute("points");
+    const door = screen.getByRole("img", {
+      name: /subgoal-dependent portal locked.*prerequisites: key/,
+    });
+    const originalPoints = door
+      .querySelector("polygon")
+      ?.getAttribute("points");
     fireEvent.click(screen.getByLabelText("Restricted doors"));
     expect(door.querySelector("polygon")?.getAttribute("points")).not.toBe(
       originalPoints,
@@ -583,7 +588,9 @@ describe("read-only maze viewport", () => {
         candidateOverlays={[{ id: "candidate", geometry: candidateGeometry }]}
       />,
     );
-    expect(screen.getByRole("img", { name: "Required objective key" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("img", { name: "Required objective key" }),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Completion route"));
     expect(
       screen

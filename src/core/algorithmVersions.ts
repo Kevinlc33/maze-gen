@@ -2,17 +2,19 @@ export const SEED_RESOLUTION_ALGORITHM_VERSION = "seed-resolution-v1";
 export const ENDPOINT_PLACEMENT_ALGORITHM_VERSION = "endpoint-placement-v1";
 export const TOPOLOGY_GENERATOR_ALGORITHM_VERSION = "topology-generator-v3";
 export const ORTHOGONAL_CONSTRUCTION_ALGORITHM_VERSION =
-  "orthogonal-construction-v12";
+  "orthogonal-construction-v13";
 export const PHYSICAL_NAVIGATION_ALGORITHM_VERSION = "physical-navigation-v12";
 export const TOPOLOGY_SIZING_ALGORITHM_VERSION = "topology-sizing-v10";
 export const FINITE_STATE_VERIFIER_ALGORITHM_VERSION =
-  "finite-state-verifier-v6";
+  "finite-state-verifier-v7";
 export const PROGRESSION_ANCHOR_RESOLUTION_ALGORITHM_VERSION =
   "progression-anchor-resolution-v4";
 export const PROGRESSION_SEMANTICS_ALGORITHM_VERSION =
   "progression-semantics-v3";
 export const TYPED_PORTAL_PLACEMENT_ALGORITHM_VERSION =
-  "typed-portal-placement-v2";
+  "typed-portal-placement-v3";
+export const DIFFICULTY_EVIDENCE_ADAPTER_ALGORITHM_VERSION =
+  "difficulty-evidence-adapter-v2";
 export const STRUCTURAL_COMPLEXITY_ALGORITHM_VERSION =
   "structural-complexity-v2";
 export const DESIGNATED_WALL_ALGORITHM_VERSION = "designated-wall-selection-v2";
@@ -30,6 +32,7 @@ export const CANDIDATE_GENERATOR_ALGORITHM_VERSION = [
   PROGRESSION_SEMANTICS_ALGORITHM_VERSION,
   TYPED_PORTAL_PLACEMENT_ALGORITHM_VERSION,
   FINITE_STATE_VERIFIER_ALGORITHM_VERSION,
+  DIFFICULTY_EVIDENCE_ADAPTER_ALGORITHM_VERSION,
   STRUCTURAL_COMPLEXITY_ALGORITHM_VERSION,
   DESIGNATED_WALL_ALGORITHM_VERSION,
   MODIFICATION_CANDIDATE_ALGORITHM_VERSION,

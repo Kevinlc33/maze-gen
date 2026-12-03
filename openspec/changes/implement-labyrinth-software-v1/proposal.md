@@ -18,7 +18,7 @@ The existing project is a Vite/React starter and has no implementation of the ma
 - Add a read-only SVG viewport with zoom, pan, fit, overlays, progress, and cancellation.
 - Distinguish objective and portal markers accessibly, align portals to physical openings, and keep viewport and export semantics consistent.
 - Add PNG/SVG export, versioned project JSON, and versioned, safety-validated share links.
-- Close accepted audit findings F-54–F-58 with typed progression and door controls, independently revalidated transactional project imports, structural-metric readouts, production and cross-browser acceptance evidence, and live functional review.
+- Close accepted audit findings F-54–F-58 with typed progression and door controls, independently revalidated transactional project imports, structural-metric readouts, production and Chrome acceptance evidence, and live functional review.
 - Keep unimplemented Save, Load, and Share operations visibly unavailable and report success only after the operation completes.
 - Add focused unit, property, integration, and end-to-end coverage for physical and logical correctness.
 

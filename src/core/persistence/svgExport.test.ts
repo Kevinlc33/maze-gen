@@ -135,13 +135,15 @@ describe("self-contained SVG and PNG export", () => {
       chambers: false,
       entranceExit: false,
       highlightedDoorTypes: ["secret"],
-      objectives: [{
-        id: "goal",
-        required: true,
-        orderedLabel: "Ordered step 1 of 1",
-        dependencies: ["key"],
-        position: { x: 3, y: 5 },
-      }],
+      objectives: [
+        {
+          id: "goal",
+          required: true,
+          orderedLabel: "Ordered step 1 of 1",
+          dependencies: ["key"],
+          position: { x: 3, y: 5 },
+        },
+      ],
       designatedWall: geometry.walls[0],
       completionRoute: [
         { x: 0, y: 5 },

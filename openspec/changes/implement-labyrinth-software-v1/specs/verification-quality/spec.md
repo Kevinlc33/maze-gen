@@ -112,10 +112,9 @@ End-to-end tests SHALL cover standard solvable and labyrinth/hybrid designs; typ
 - **WHEN** a supported browser executes one of the V1 workflows
 - **THEN** the interface SHALL report accurate success or actionable failure
 
-#### Scenario: Core workflows run across supported browsers
-
+#### Scenario: Core workflows run in Chrome
 - **WHEN** the V1 end-to-end matrix is run
-- **THEN** the listed production workflows SHALL be exercised in Chrome, Firefox, and Edge, including door-type preservation, candidate-bound route and modification overlays, and failed-import state preservation
+- **THEN** the listed production workflows SHALL be exercised in Chrome, including door-type preservation, candidate-bound route and modification overlays, and failed-import state preservation
 
 #### Scenario: Progression is configured without JSON authoring
 

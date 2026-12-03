@@ -169,9 +169,12 @@ Doors SHALL distinguish ordinary, secret, permanently inaccessible, and subgoal-
 Door configuration SHALL be parameter-driven and SHALL select only physically clear locations with consistent logical dependencies.
 
 #### Scenario: Door is generated
-
 - **WHEN** an ordinary, secret, inaccessible, or dependent door is selected
 - **THEN** its portal geometry, state, connected regions, and dependencies SHALL persist and participate in verification
+
+#### Scenario: A typed shortcut has no allocated interface
+- **WHEN** a candidate portal pair is separated by a chamber reservation or otherwise has no directly neighboring allocated cell interface
+- **THEN** placement SHALL exclude that pair before applying the alternative budget, SHALL NOT open a chamber boundary, and SHALL report no eligible placement if no supported alternative remains
 
 ### Requirement: Explicit objective completion actions
 

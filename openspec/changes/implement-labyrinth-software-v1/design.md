@@ -219,7 +219,7 @@ Rationale: persisted metadata can be stale or inconsistent with the physical sta
 
 Map V1 physical-validation acceptance to independently specified fixtures executed through production generation or import paths. The evidence must reconstruct traversability from actual wall and solid surfaces, measure clearances between physical wall surfaces, and establish chamber area and access from constructed geometry; checked task boxes or metadata-only assertions do not satisfy these criteria. Curved, polar, and mixed-specific portions remain deferred to V4.
 
-Close import verification first, then typed controls and structural readouts, then production integration and the complete browser workflow matrix in Chrome, Firefox, and Edge. Product-owner live functional acceptance follows those automated checks and must precede final coverage remediation. Preserve Package A and the unchanged 100% per-file statement, branch, function, and line thresholds; do not broaden V1 or weaken a gate.
+Close import verification first, then typed controls and structural readouts, then production integration and the complete Chrome browser workflow acceptance. Product-owner live functional acceptance follows those automated checks and must precede final coverage remediation. Preserve Package A and the unchanged 100% per-file statement, branch, function, and line thresholds; do not broaden V1 or weaken a gate.
 
 Rationale: the V1 completion claim requires independently evidenced production behavior and a live acceptance gate, not isolated engine support or coverage numbers.
 

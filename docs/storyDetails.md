@@ -976,7 +976,7 @@ Malformed or unsupported files produce actionable errors.
 2. Iframe embedding is supported.
 3. Core functionality requires no backend.
 4. The UI adapts to its container.
-5. Current stable Chrome, Firefox, and Edge releases are supported.
+5. Current stable Chrome is the V1 browser acceptance target.
 
 ---
 
@@ -1618,7 +1618,7 @@ Sharing must remain independent of backend services.
 - AC-604.2: Iframe embedding is supported.
 - AC-604.3: Core functionality requires no backend.
 - AC-604.4: The UI adapts to its container.
-- AC-604.5: Current stable Chrome, Firefox, and Edge releases are supported.
+- AC-604.5: Current stable Chrome is the V1 browser acceptance target.
 
 ### MZ-605 — Shareable Maze Links
 

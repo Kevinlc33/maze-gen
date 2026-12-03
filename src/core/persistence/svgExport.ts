@@ -1,7 +1,4 @@
-import {
-  buildSvgScene,
-  derivePortalOrientation,
-} from "../geometry/svgScene";
+import { buildSvgScene, derivePortalOrientation } from "../geometry/svgScene";
 import type { MazeGeometry } from "../geometry/models";
 import type { UnitSystem } from "../domain/types";
 import { METERS_PER_UNIT, metersToLength, unitLabel } from "../geometry/units";
@@ -85,8 +82,7 @@ export function buildExportSvg(
   const markerSize = Math.min(scene.widthMeters, scene.depthMeters) / 80;
   const portals = scene.portals
     .map((portal) => {
-      const r =
-        markerSize * (highlightedDoorTypes.has(portal.type) ? 2 : 1);
+      const r = markerSize * (highlightedDoorTypes.has(portal.type) ? 2 : 1);
       const orientation = derivePortalOrientation(geometry, portal);
       const details = `${portal.type} portal ${portal.id}${portal.dependencies.length ? `; prerequisites: ${portal.dependencies.join(", ")}` : ""}; opening ${orientation}`;
       const opening =
@@ -221,10 +217,7 @@ export function buildExportSvg(
   const legend =
     options.legend !== false && semanticMarkersExported
       ? (() => {
-          const fontSize = Math.max(
-            scene.widthMeters,
-            scene.depthMeters,
-          ) / 80;
+          const fontSize = Math.max(scene.widthMeters, scene.depthMeters) / 80;
           const legendX = left + padding * 0.15;
           const legendY = top + padding * 0.15;
           const entries = [

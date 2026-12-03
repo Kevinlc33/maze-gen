@@ -57,10 +57,7 @@ export function derivePortalOrientation(
       const y = wall.start.y + t * dy;
       return {
         wall,
-        distance: Math.hypot(
-          portal.position.x - x,
-          portal.position.y - y,
-        ),
+        distance: Math.hypot(portal.position.x - x, portal.position.y - y),
       };
     })
     .sort((left, right) => left.distance - right.distance)[0]?.wall;

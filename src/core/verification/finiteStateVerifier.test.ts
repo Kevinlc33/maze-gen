@@ -149,7 +149,7 @@ describe("finite-state solvability verification", () => {
       scope: "navigation-reachability",
       provenance: {
         candidateId: navigation.candidateId,
-        algorithmVersion: "finite-state-verifier-v6",
+        algorithmVersion: "finite-state-verifier-v7",
         progressionFingerprint: null,
         progressionSchemaVersion: null,
         anchorMappingFingerprint: null,
@@ -164,7 +164,7 @@ describe("finite-state solvability verification", () => {
       scope: "full-progression",
       provenance: {
         candidateId: navigation.candidateId,
-        algorithmVersion: "finite-state-verifier-v6",
+        algorithmVersion: "finite-state-verifier-v7",
       },
     });
     expect(fullProgression.provenance?.progressionFingerprint).toMatch(

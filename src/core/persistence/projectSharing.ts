@@ -3,6 +3,7 @@ import type { ConfigurationSnapshot } from "../config/configurationStore";
 import { deriveCandidateId, deriveCandidateSeed } from "../config/seed";
 import type { CandidateAnchorMapping } from "../domain/types";
 import { type VerifiedCandidate } from "../generation/candidatePipeline";
+import { buildProductionModificationCandidates } from "../generation/productionModificationCandidates";
 import {
   planCandidateAnchorMappings,
   resolveCandidateAnchorMappings,
@@ -153,10 +154,10 @@ function validatedCandidate(candidate: RenderedCandidate): PersistedCandidate {
   return candidate as unknown as PersistedCandidate;
 }
 
-export function revalidateProjectCandidate(
+export async function revalidateProjectCandidate(
   importedCandidate: RenderedCandidate,
   snapshot: ConfigurationSnapshot,
-): RenderedCandidate {
+): Promise<RenderedCandidate> {
   const candidate = validatedCandidate(importedCandidate);
   const { metadata } = candidate;
   if (
@@ -395,11 +396,15 @@ export function revalidateProjectCandidate(
     : null;
   const modificationCandidates: VerifiedCandidate["modificationCandidates"] =
     progression
-      ? {
-          status: "unavailable",
-          entries: [],
-          reason: "Modification evidence must be regenerated after import.",
-        }
+      ? await buildProductionModificationCandidates(
+          selectedGeometry,
+          selectedTopology,
+          selectedNavigation,
+          progression,
+          snapshot.config,
+          () => false,
+          togglePair,
+        )
       : {
           status: "unavailable",
           entries: [],

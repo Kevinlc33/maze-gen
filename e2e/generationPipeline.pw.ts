@@ -95,11 +95,7 @@ test('large generation remains responsive and can be cancelled', async ({
 
 test('application shell has no automated WCAG AA violations', async ({
   page,
-}, testInfo) => {
-  test.skip(
-    testInfo.project.name === 'firefox',
-    'Axe causes a reproducible Firefox page crash after analysis.',
-  )
+}) => {
   test.setTimeout(120_000)
   await page.goto('/')
   const result = await new AxeBuilder({ page })

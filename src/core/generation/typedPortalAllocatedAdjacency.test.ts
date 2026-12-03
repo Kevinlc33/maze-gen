@@ -18,6 +18,11 @@ import {
 import { assessCounterfactualPortalBenefit } from "./typedPortalSemantics";
 import type { ProgressionConfigurationV1 } from "../domain/types";
 
+const productionCandidates = new Map<
+  string,
+  ReturnType<typeof buildCandidate>
+>();
+
 const PORTAL_TYPES = [
   "ordinary",
   "secret",
@@ -70,6 +75,31 @@ function representativeConfiguration(): ConfigurationSnapshot {
       configuration: REPRESENTATIVE_PROGRESSION,
     },
   };
+}
+
+function buildProductionCandidate(
+  configuration: ConfigurationSnapshot,
+  candidateIndex: number,
+) {
+  const dimensions = deriveTopologyDimensions(configuration);
+  if (dimensions.status !== "selected") throw new Error("Expected grid");
+  const key = `${candidateIndex}:${JSON.stringify(configuration)}`;
+  let result = productionCandidates.get(key);
+  if (!result) {
+    result = buildCandidate(
+      {
+        configuration,
+        candidateIndex,
+        rows: dimensions.rows,
+        columns: dimensions.columns,
+        allocation: dimensions.allocation,
+        totalCandidates: 1,
+      },
+      () => undefined,
+    );
+    productionCandidates.set(key, result);
+  }
+  return { result, dimensions };
 }
 
 describe("typed portal placement against allocated physical boundaries", () => {
@@ -131,18 +161,9 @@ describe("typed portal placement against allocated physical boundaries", () => {
     configuration: ConfigurationSnapshot,
     candidateIndex: number,
   ) {
-    const dimensions = deriveTopologyDimensions(configuration);
-    if (dimensions.status !== "selected") throw new Error("Expected grid");
-    const result = buildCandidate(
-      {
-        configuration,
-        candidateIndex,
-        rows: dimensions.rows,
-        columns: dimensions.columns,
-        allocation: dimensions.allocation,
-        totalCandidates: 1,
-      },
-      () => undefined,
+    const { result, dimensions } = buildProductionCandidate(
+      configuration,
+      candidateIndex,
     );
     const geometry = result.geometry;
     if (!geometry) return { result, dimensions, ineligible: null };
@@ -243,7 +264,7 @@ describe("typed portal placement against allocated physical boundaries", () => {
           ),
       ).toBe(true);
     }
-  }, 120_000);
+  }, 60_000);
 
   it("reassesses typed portals on finalized geometry, exposing later-placement invalidation", () => {
     const configuration = representativeConfiguration();
@@ -254,22 +275,11 @@ describe("typed portal placement against allocated physical boundaries", () => {
     // the downstream finalized-geometry reassessment must see that.
     expect(outcomes.some((ineligible) => ineligible?.length)).toBe(true);
     expect(outcomes.some((ineligible) => ineligible?.length === 0)).toBe(true);
-  }, 120_000);
+  }, 60_000);
+
   it("rejects a chamber-adjacent typed assignment in construction instead of corrupting other trials", () => {
     const configuration = representativeConfiguration();
-    const dimensions = deriveTopologyDimensions(configuration);
-    if (dimensions.status !== "selected") throw new Error("Expected grid");
-    const result = buildCandidate(
-      {
-        configuration,
-        candidateIndex: 0,
-        rows: dimensions.rows,
-        columns: dimensions.columns,
-        allocation: dimensions.allocation,
-        totalCandidates: 1,
-      },
-      () => undefined,
-    );
+    const { result, dimensions } = buildProductionCandidate(configuration, 0);
     const construction = constructAllocatedGeometry(
       result.topology,
       configuration.config,
@@ -288,5 +298,5 @@ describe("typed portal placement against allocated physical boundaries", () => {
     expect(construction.issues[0]?.message).toContain(
       "no allocated cell interface",
     );
-  }, 120_000);
+  }, 60_000);
 });

@@ -1097,6 +1097,9 @@ describe("Package A independent NetworkX differential validation", () => {
     process.stdout.write(
       `Generated differential: ${JSON.stringify(
         {
+          caseCount: report.caseCount,
+          elapsedMs: report.elapsedMs,
+          networkxVersion: report.networkxVersion,
           oracleDistribution,
           productionDistribution,
           counterfactualDistribution,

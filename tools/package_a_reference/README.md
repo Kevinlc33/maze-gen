@@ -12,9 +12,14 @@ npm run validate:package-a
 The command:
 - Locates `.venv-math/Scripts/python.exe` on Windows or `.venv-math/bin/python`
   on POSIX, falling back to `PYTHON` or the system interpreter.
-- Runs the independent NetworkX oracle in one bounded batch.
-- Runs the Vitest production/oracle differential suite.
+- Runs the Vitest production/oracle differential suite, which invokes the
+  independent NetworkX oracle once for the 12 explicit cases and once for the
+  96-case generated corpus.
 - Returns nonzero if any fixture or outcome discrepancy remains.
+
+The aggregate runner does not invoke the generated 96-case oracle a second
+time before Vitest. The separately documented `run_validation.py` command is
+for producing an oracle-only JSON report, not an additional aggregate check.
 
 It evaluates 12 explicit physical cases and 96 deterministic generated cases
 with seed `20261202`. Generated fixtures use at most 8 locations, 4 objectives,

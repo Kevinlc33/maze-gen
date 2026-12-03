@@ -379,9 +379,7 @@ export function MazeViewport({
               <p key={objective.id}>
                 {objective.required ? "Required" : "Optional"} objective{" "}
                 {objective.id}
-                {objective.orderedLabel
-                  ? `: ${objective.orderedLabel}`
-                  : ""}
+                {objective.orderedLabel ? `: ${objective.orderedLabel}` : ""}
                 {objective.dependencies?.length
                   ? `; prerequisites: ${objective.dependencies.join(", ")}`
                   : ""}
@@ -590,11 +588,7 @@ export function MazeViewport({
             const r = markerSize * 1.5;
             const label = `${objective.required ? "Required" : "Optional"} objective ${objective.id}${objective.orderedLabel ? `; ${objective.orderedLabel}` : ""}${objective.dependencies?.length ? `; prerequisites: ${objective.dependencies.join(", ")}` : ""}`;
             return (
-              <g
-                key={objective.id}
-                role="img"
-                aria-label={label}
-              >
+              <g key={objective.id} role="img" aria-label={label}>
                 {objective.required ? (
                   <rect
                     x={objective.position.x - r}

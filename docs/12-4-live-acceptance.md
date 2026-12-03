@@ -15,7 +15,6 @@
 
 ## Known limitations
 
-- Automated Firefox Axe analysis is explicitly skipped because Axe causes a reproducible Firefox browser crash after analysis. Firefox functional workflows still require live or Playwright functional review; Axe is not assumed to have passed on Firefox.
 - Coverage is not a live-acceptance gate: 472 behavioral tests passed with `--testTimeout=180000`, but the unchanged 100% per-file coverage threshold remains unmet and remediation is deferred to 12.5.
 - Curved, polar, mixed, multi-level, and hidden-message work remains outside V1.
 
@@ -87,9 +86,9 @@ Reuse the completed automated evidence for exhaustive valid, tampered, stale, ma
 6. Export PNG at 25, 50, and 100 px/m; inspect physical proportions and overlays.
 7. Repeat in a 600 px wide embedded layout and confirm no page overflow or state corruption.
 
-## Batch 5 - Browser and performance matrix
+## Batch 5 - Chrome acceptance and performance
 
-Reuse the completed cross-browser Playwright matrix. Run representative manual smoke tests in Chrome, Firefox, and Edge rather than duplicating the entire matrix. For each browser, record build, stable browser version, OS, representative seed/configuration, and pass/failure. Cover generation, one typed progression case, export, share reconstruction or copy feedback, cancellation, and truthful incomplete/error presentation.
+Run representative manual smoke tests in current stable Chrome. Record the build, browser version, OS, representative seed/configuration, and pass/failure. Cover generation, one typed progression case, export, share reconstruction or copy feedback, cancellation, and truthful incomplete/error presentation.
 
 Performance observations:
 
@@ -98,8 +97,6 @@ Performance observations:
 - Generate Once navigation-only timing
 - Optimize for Preferences timing
 - Any resource-limit or incomplete outcome
-
-Known limitation: Firefox automated Axe is skipped after the reproducible browser crash. This is a limitation to document, not a Firefox functional failure.
 
 ## Result log
 

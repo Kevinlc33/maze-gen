@@ -14,6 +14,7 @@ import type {
 
 class ConstructionWorker {
   static malformed = false;
+  static candidates = new Map<string, CandidateBuildResult>();
   private listener:
     | ((event: MessageEvent<WorkerResponse<CandidateBuildResult>>) => void)
     | null = null;
@@ -23,7 +24,13 @@ class ConstructionWorker {
   }
 
   postMessage(request: WorkerRequest<CandidateBuildPayload>): void {
-    const result = buildCandidate(request.payload, () => undefined);
+    const key = JSON.stringify(request.payload.configuration);
+    let candidate = ConstructionWorker.candidates.get(key);
+    if (!candidate) {
+      candidate = buildCandidate(request.payload, () => undefined);
+      ConstructionWorker.candidates.set(key, candidate);
+    }
+    const result = { ...candidate };
     if (ConstructionWorker.malformed) {
       Object.defineProperty(result, "topology", {
         get: () => {
@@ -53,6 +60,7 @@ describe("browser coordinator worker", () => {
     vi.unstubAllGlobals();
     vi.resetModules();
     ConstructionWorker.malformed = false;
+    ConstructionWorker.candidates.clear();
   });
 
   it("runs verification in the coordinator and sends an unbranded presentation copy", async () => {

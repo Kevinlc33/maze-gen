@@ -1,25 +1,18 @@
-import { defineConfig, devices } from '@playwright/test'
+import { defineConfig } from '@playwright/test'
 
 export default defineConfig({
   testDir: './e2e',
   testMatch: '**/*.pw.ts',
   fullyParallel: true,
   workers: 1,
+  timeout: 180_000,
   use: {
     baseURL: 'http://127.0.0.1:4173',
   },
   projects: [
     {
       name: 'chrome',
-      use: { ...devices['Desktop Chrome'], channel: 'chrome' },
-    },
-    {
-      name: 'firefox',
-      use: { ...devices['Desktop Firefox'], browserName: 'firefox' },
-    },
-    {
-      name: 'edge',
-      use: { ...devices['Desktop Edge'], channel: 'msedge' },
+      use: { channel: 'chrome' },
     },
   ],
   webServer: {

@@ -31,6 +31,24 @@ Labyrinth Software generates physically dimensioned, deterministic, independentl
 
 ## Testing and validation
 
+- Prefer the smallest deterministic fixture sufficient to verify behavior.
+- Mock service boundaries in component and orchestration tests; retain representative production-integration regressions.
+- Avoid repeating expensive generation for unrelated assertions. Reserve large-scale generation for dedicated integration and acceptance tests.
+- Diagnose excessive execution rather than increasing timeouts. Enforce these per-test targets and maximums with the process-level watchdog in `tools/validate.mjs`:
+  - Pure unit: 100 ms target, 1 s maximum.
+  - Component and orchestration: 1 s target, 10 s maximum.
+  - Standard integration: 5 s target, 20 s maximum.
+  - Dedicated production integration: 20 s target, 60 s maximum.
+  - Browser acceptance: explicit bounded timeout configured in Playwright and the validation runner.
+- `tools/validate.mjs` applies per-test budgets separately from process watchdogs. A named single ordinary test is bounded by its per-test budget plus the 10 s startup allowance; a multi-test file has a separate 180 s process limit. Watchdogs terminate the complete process tree, including synchronous CPU-bound work.
+- Use concise test reporters and inspect detailed output only when needed. Never repeatedly poll expensive processes.
+- Agents may run targeted tests for affected behavior and `npm run validate:quick`.
+- Use `npm run lint:cached` and `npm run format:check:cached` for local iteration only; aggregate validations retain uncached lint and formatting checks. `tsc -b` already uses the configured TypeScript build-info state.
+- Default iterative test workflow is `npm run test:incremental` after changes; use `npm run test:failed` first when remediating recorded failures, and `npm run test:related -- <source-file>` or `npm run validate:test -- <category> <test-file> --testNamePattern="<one test>"` for localized changes. `npm run test:changed` uses Vitest's native mtime-based changed-file selection.
+- Use Vitest 5.1.2 native `--since-last-run`, `--last-failed`, `--changed`, and `related --run` selection. Keep `experimental.recordDependencies` enabled so native records include dynamic imports and mocks; do not replace Vitest with a custom dependency graph.
+- Preserve native Vitest dependency and failure caches between sessions. Cold, stale, invalidated, or uncertain records MUST stop without falling back to a full suite. Initialize them manually with `npm run test:full` or the authoritative `npm run test`/`npm run test:coverage`; after `npm run test:cache:reset`, perform that initialization before incremental use.
+- Require manual full validation when Git HEAD, shared setup/configuration, worker entry points, filesystem fixtures, Python tooling, externalized dependencies, dependency manifests, or algorithm-version contracts change. Vitest cannot infer every subprocess, runtime filesystem read, or external module boundary.
+- Full suites (`npm run test:full`), coverage (`npm run test`), expensive representative generation, browser acceptance (`npm run test:e2e`), and `npm run validate:full` / `npm run validate:release` are manual user commands unless explicitly authorized.
 - Use independently derived expected results and meaningful regression tests.
 - Invoke the property-based-testing skill for fast-check invariants and independently derived oracles, not merely randomized coverage.
 - Invoke NetworkX/Z3 skills only in development-only tooling; keep Python outside browser, worker and production execution.
@@ -40,8 +58,8 @@ Labyrinth Software generates physically dimensioned, deterministic, independentl
 - Isolated helper tests do not establish production integration.
 - V1 requires 100% per-file statement, branch, function and line coverage. Never lower thresholds or introduce exclusions to bypass this requirement.
 - Known coverage-gate failures may remain temporarily during feature development; behavioral failures block task completion.
-- Run targeted tests during implementation and applicable full tests, coverage, build, lint, strict OpenSpec validation and diff checks at completion.
-- Run production integration, browser tests and benchmarks where required by acceptance criteria.
+- At task completion, run targeted affected tests and quick validation; full suites and expensive acceptance checks remain manual unless explicitly authorized above.
+- During agent work, run only targeted production-integration/browser checks unless the full acceptance matrix is explicitly authorized.
 - Respect explicit live acceptance gates; automated tests do not replace product-owner acceptance.
 
 ## Repository discipline
