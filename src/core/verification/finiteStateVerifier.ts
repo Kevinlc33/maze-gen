@@ -43,6 +43,8 @@ interface VerificationGraph {
   entranceRegionId: string | null;
   exitRegionId: string | null;
   exitDependencies: readonly string[];
+  secretAvailabilityPolicy:
+    "configured-secrets-available" | "all-secrets-unavailable";
 }
 
 export interface ProgressionVerificationConfig {
@@ -56,6 +58,8 @@ export interface ProgressionVerificationConfig {
 export interface VerificationOptions {
   maximumStates?: number;
   isCancelled?: () => boolean;
+  secretAvailabilityPolicy?:
+    "configured-secrets-available" | "all-secrets-unavailable";
 }
 
 export type VerifiedRouteStep =
@@ -139,6 +143,9 @@ export function fingerprintProgressionAnchorMappings(
 function verificationProvenance(
   navigation: ValidatedNavigationArtifact,
   progression: ProgressionVerificationConfig | null,
+  secretAvailabilityPolicy:
+    | "configured-secrets-available"
+    | "all-secrets-unavailable" = "configured-secrets-available",
 ): VerificationProvenance {
   const configurationFingerprint = stableFingerprint(
     JSON.stringify([
@@ -280,6 +287,7 @@ function verificationProvenance(
     progressionFingerprint,
     progressionSchemaVersion: progression?.provenance?.schemaVersion ?? null,
     anchorMappingFingerprint,
+    secretAvailabilityPolicy,
   };
 }
 
@@ -317,7 +325,10 @@ export function isFullProgressionRankingEligible(
       expectedProvenance.progressionSchemaVersion &&
     actual.anchorMappingFingerprint !== null &&
     actual.anchorMappingFingerprint ===
-      expectedProvenance.anchorMappingFingerprint
+      expectedProvenance.anchorMappingFingerprint &&
+    actual.secretAvailabilityPolicy ===
+      expectedProvenance.secretAvailabilityPolicy &&
+    actual.secretAvailabilityPolicy === "configured-secrets-available"
   );
 }
 
@@ -567,7 +578,13 @@ export function verifySolvability(
   }
   const scope =
     progression === null ? "navigation-reachability" : "full-progression";
-  const provenance = verificationProvenance(navigation, progression);
+  const secretAvailabilityPolicy =
+    options.secretAvailabilityPolicy ?? "configured-secrets-available";
+  const provenance = verificationProvenance(
+    navigation,
+    progression,
+    secretAvailabilityPolicy,
+  );
   if (progression) {
     const anchorError = validateAnchorProvenance(navigation, progression);
     if (anchorError) {
@@ -637,6 +654,7 @@ export function verifySolvability(
     entranceRegionId: navigation.entranceRegionId,
     exitRegionId: navigation.exitRegionId,
     exitDependencies: progressionInput.exitDependencies,
+    secretAvailabilityPolicy,
   };
   return resultWithScope(
     verifyValidatedGraph(graph, options),
@@ -729,6 +747,7 @@ function verifyValidatedGraph(
           connection.portal,
           completedSet,
           graph.minimumPassageWidthMeters,
+          graph.secretAvailabilityPolicy,
         ).traversable
       ) {
         continue;

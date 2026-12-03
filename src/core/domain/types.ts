@@ -38,6 +38,8 @@ export interface VerificationProvenance {
   progressionFingerprint: string | null;
   progressionSchemaVersion: 1 | null;
   anchorMappingFingerprint: string | null;
+  secretAvailabilityPolicy?:
+    "configured-secrets-available" | "all-secrets-unavailable" | null;
 }
 
 export type ProgressionMode = "ordered" | "unordered";

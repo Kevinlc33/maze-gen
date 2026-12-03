@@ -149,10 +149,11 @@ describe("finite-state solvability verification", () => {
       scope: "navigation-reachability",
       provenance: {
         candidateId: navigation.candidateId,
-        algorithmVersion: "finite-state-verifier-v3",
+        algorithmVersion: "finite-state-verifier-v5",
         progressionFingerprint: null,
         progressionSchemaVersion: null,
         anchorMappingFingerprint: null,
+        secretAvailabilityPolicy: "configured-secrets-available",
       },
     });
     expect(navigationOnly.provenance?.configurationFingerprint).toMatch(
@@ -163,7 +164,7 @@ describe("finite-state solvability verification", () => {
       scope: "full-progression",
       provenance: {
         candidateId: navigation.candidateId,
-        algorithmVersion: "finite-state-verifier-v3",
+        algorithmVersion: "finite-state-verifier-v5",
       },
     });
     expect(fullProgression.provenance?.progressionFingerprint).toMatch(

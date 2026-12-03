@@ -62,4 +62,17 @@ describe("physical and logical door access", () => {
       ),
     ).toEqual({ traversable: false, reason: "insufficient-clearance" });
   });
+
+  it("separates full-candidate secret availability from secret-free policy", () => {
+    const secret = portal("secret");
+    expect(
+      evaluateDoorAccess(secret, new Set(), 1, "configured-secrets-available"),
+    ).toEqual({ traversable: true, reason: "available" });
+    expect(
+      evaluateDoorAccess(secret, new Set(), 1, "all-secrets-unavailable"),
+    ).toEqual({
+      traversable: false,
+      reason: "secret-unavailable",
+    });
+  });
 });

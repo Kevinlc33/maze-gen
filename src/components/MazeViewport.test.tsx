@@ -326,7 +326,7 @@ describe("read-only maze viewport", () => {
     };
     const completionRoute = {
       status: "complete" as const,
-      algorithmVersion: "completion-route-v1" as const,
+      algorithmVersion: "completion-route-v2" as const,
       provenance: {
         candidateId: "viewport-reference",
         algorithmVersion: "test",
@@ -537,7 +537,7 @@ describe("read-only maze viewport", () => {
         }}
         completionRoute={{
           status: "complete",
-          algorithmVersion: "completion-route-v1" as const,
+          algorithmVersion: "completion-route-v2" as const,
           provenance: {
             candidateId: "viewport-reference",
             algorithmVersion: "test",
@@ -645,7 +645,7 @@ describe("read-only maze viewport", () => {
     const onPresentationChange = vi.fn();
     const completeRoute = {
       status: "complete" as const,
-      algorithmVersion: "completion-route-v1" as const,
+      algorithmVersion: "completion-route-v2" as const,
       provenance: {
         candidateId: "viewport-reference",
         algorithmVersion: "test",

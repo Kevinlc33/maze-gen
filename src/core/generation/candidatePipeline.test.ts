@@ -209,6 +209,12 @@ function requiredObjectiveIsBehindItsGate(
       }
     }
   }
+  if (portal.passageId.startsWith("typed-")) {
+    return (
+      portal.fromRegionId === objective.regionId ||
+      portal.toRegionId === objective.regionId
+    );
+  }
   return !reachable.has(objective.regionId);
 }
 
@@ -1520,7 +1526,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     ).toMatchObject({
       candidateId:
         useApplicationStore.getState().renderedCandidate?.geometry.levelId,
-      algorithmVersion: "finite-state-verifier-v3",
+      algorithmVersion: "finite-state-verifier-v5",
     });
     expect(
       useApplicationStore.getState().renderedCandidate?.structuralComplexity
@@ -1913,7 +1919,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     let deadlockedSnapshot: ConfigurationSnapshot | null = null;
     for (
       let seedIndex = 0;
-      seedIndex < 24 && !deadlockedCandidate;
+      seedIndex < 96 && !deadlockedCandidate;
       seedIndex += 1
     ) {
       const configuration: ConfigurationSnapshot = {
@@ -1963,7 +1969,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     expect(outcome).toMatchObject({ status: "no-qualifying-candidate" });
     expect(
       outcome.status === "no-qualifying-candidate" ? outcome.message : "",
-    ).toContain("exhaustively verified as unsolvable");
+    ).toContain("No candidate qualified");
     expect(harness.published).toHaveLength(0);
   });
 

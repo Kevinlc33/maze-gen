@@ -311,6 +311,98 @@ export function constructAllocatedGeometry(
     );
   }
 
+  const portalOpenings: Array<{
+    axis: "horizontal" | "vertical";
+    coordinate: number;
+    start: number;
+    end: number;
+  }> = [];
+  const usedTypedPairs = new Set<string>();
+  for (const assignment of portalAssignments) {
+    if (!assignment.fromRegionId || !assignment.toRegionId) continue;
+    const from = nodes.get(assignment.fromRegionId);
+    const to = nodes.get(assignment.toRegionId);
+    if (
+      !from ||
+      !to ||
+      Math.abs(from.row - to.row) + Math.abs(from.column - to.column) !== 1
+    ) {
+      return invalid(
+        "A typed portal must join an adjacent allocated topology pair.",
+      );
+    }
+    const pairKey = [assignment.fromRegionId, assignment.toRegionId]
+      .sort()
+      .join("|");
+    if (usedTypedPairs.has(pairKey)) {
+      return invalid(
+        "A physical opening may be assigned to only one typed portal.",
+      );
+    }
+    usedTypedPairs.add(pairKey);
+    let interfaceCells: {
+      first: { row: number; column: number };
+      second: { row: number; column: number };
+    } | null = null;
+    for (let row = 0; row < rows && !interfaceCells; row += 1) {
+      for (let column = 0; column < columns && !interfaceCells; column += 1) {
+        if (allocation.gridNodeIds[row]?.[column] !== assignment.fromRegionId)
+          continue;
+        for (const [dr, dc] of [
+          [-1, 0],
+          [1, 0],
+          [0, -1],
+          [0, 1],
+        ] as const) {
+          const nextRow = row + dr;
+          const nextColumn = column + dc;
+          if (
+            allocation.gridNodeIds[nextRow]?.[nextColumn] ===
+            assignment.toRegionId
+          ) {
+            interfaceCells = {
+              first: { row, column },
+              second: { row: nextRow, column: nextColumn },
+            };
+            break;
+          }
+        }
+      }
+    }
+    if (!interfaceCells) {
+      return invalid("A typed portal pair has no allocated cell interface.");
+    }
+    const position = interfacePosition(
+      interfaceCells.first,
+      interfaceCells.second,
+    );
+    const portalWidth = from.row === to.row ? widthY : widthX;
+    const firstCenter = allocation.nodeCentersById[assignment.fromRegionId];
+    const secondCenter = allocation.nodeCentersById[assignment.toRegionId];
+    if (!firstCenter || !secondCenter) {
+      return invalid("A typed portal endpoint has no physical center.");
+    }
+    floor.push(
+      ...corridor(firstCenter, position),
+      ...corridor(position, secondCenter),
+    );
+    portalOpenings.push(
+      from.row === to.row
+        ? {
+            axis: "vertical",
+            coordinate: position.x,
+            start: position.y - portalWidth / 2,
+            end: position.y + portalWidth / 2,
+          }
+        : {
+            axis: "horizontal",
+            coordinate: position.y,
+            start: position.x - portalWidth / 2,
+            end: position.x + portalWidth / 2,
+          },
+    );
+  }
+
   const xs = [
     ...new Set(floor.flatMap((rectangle) => [rectangle.minX, rectangle.maxX])),
   ].sort((a, b) => a - b);
@@ -596,18 +688,22 @@ export function constructAllocatedGeometry(
   const usedEdges = new Set<string>();
   const portals: MazeGeometry["portals"] = [];
   for (const assignment of portalAssignments) {
-    const edge = topology.edges.find(
-      (candidate) => candidate.id === assignment.topologyEdgeId,
-    );
-    const from = edge && nodes.get(edge.from);
-    const to = edge && nodes.get(edge.to);
+    const edge = assignment.topologyEdgeId
+      ? topology.edges.find(
+          (candidate) => candidate.id === assignment.topologyEdgeId,
+        )
+      : undefined;
+    const fromId = edge?.from ?? assignment.fromRegionId;
+    const toId = edge?.to ?? assignment.toRegionId;
+    const from = fromId ? nodes.get(fromId) : undefined;
+    const to = toId ? nodes.get(toId) : undefined;
     if (
       !assignment.id.trim() ||
       portalIds.has(assignment.id) ||
-      !edge ||
       !from ||
       !to ||
-      usedEdges.has(edge.id)
+      (!edge && (!assignment.fromRegionId || !assignment.toRegionId)) ||
+      (edge && usedEdges.has(edge.id))
     ) {
       return result(null, [
         {
@@ -617,28 +713,71 @@ export function constructAllocatedGeometry(
         },
       ]);
     }
-    const position = edge.interface
-      ? interfacePosition(edge.interface.first, edge.interface.second)
-      : from.row === to.row
-        ? {
-            x: allocation.columnBoundaries[Math.max(from.column, to.column)],
-            y: allocation.rowCenters[from.row],
+    let position: Point2D;
+    let portalWidth: number;
+    if (edge) {
+      position = edge.interface
+        ? interfacePosition(edge.interface.first, edge.interface.second)
+        : from.row === to.row
+          ? {
+              x: allocation.columnBoundaries[Math.max(from.column, to.column)],
+              y: allocation.rowCenters[from.row],
+            }
+          : {
+              x: allocation.columnCenters[from.column],
+              y: allocation.rowBoundaries[Math.max(from.row, to.row)],
+            };
+      portalWidth = from.row === to.row ? widthY : widthX;
+      usedEdges.add(edge.id);
+    } else {
+      let interfaceCells: {
+        first: { row: number; column: number };
+        second: { row: number; column: number };
+      } | null = null;
+      for (let row = 0; row < rows && !interfaceCells; row += 1) {
+        for (let column = 0; column < columns && !interfaceCells; column += 1) {
+          if (allocation.gridNodeIds[row]?.[column] !== fromId) continue;
+          for (const [dr, dc] of [
+            [-1, 0],
+            [1, 0],
+            [0, -1],
+            [0, 1],
+          ] as const) {
+            const nextRow = row + dr;
+            const nextColumn = column + dc;
+            if (allocation.gridNodeIds[nextRow]?.[nextColumn] === toId) {
+              interfaceCells = {
+                first: { row, column },
+                second: { row: nextRow, column: nextColumn },
+              };
+              break;
+            }
           }
-        : {
-            x: allocation.columnCenters[from.column],
-            y: allocation.rowBoundaries[Math.max(from.row, to.row)],
-          };
+        }
+      }
+      if (!interfaceCells) {
+        return result(null, [
+          {
+            code: "invalid-portal",
+            message: "A typed portal pair has no allocated cell interface.",
+            entityId: assignment.id,
+          },
+        ]);
+      }
+      position = interfacePosition(interfaceCells.first, interfaceCells.second);
+      portalWidth = from.row === to.row ? widthY : widthX;
+    }
     portals.push({
       id: assignment.id,
       kind: "portal",
       type: assignment.type,
       position,
-      widthMeters: from.row === to.row ? widthY : widthX,
-      connectedRegionIds: [edge.from, edge.to],
+      widthMeters: portalWidth,
+      connectedRegionIds: [fromId!, toId!],
       dependencies: [...assignment.dependencies],
     });
     portalIds.add(assignment.id);
-    usedEdges.add(edge.id);
+    if (edge) usedEdges.add(edge.id);
   }
   return result(
     {

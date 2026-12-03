@@ -653,6 +653,31 @@ export function validateProgressionConfiguration(
         portal.anchorId,
         (portalAnchorUses.get(portal.anchorId) ?? 0) + 1,
       );
+      if (
+        isRecord(portal) &&
+        typeof portal.type === "string" &&
+        Array.isArray(portal.dependencies)
+      ) {
+        if (
+          portal.type === "subgoal-dependent" &&
+          portal.dependencies.length === 0
+        ) {
+          addIssue(
+            issues,
+            `progression.portals[${index}].dependencies`,
+            "Subgoal-dependent portals require at least one explicit objective prerequisite.",
+          );
+        } else if (
+          portal.type !== "subgoal-dependent" &&
+          portal.dependencies.length !== 0
+        ) {
+          addIssue(
+            issues,
+            `progression.portals[${index}].dependencies`,
+            "Only subgoal-dependent portals may declare objective prerequisites.",
+          );
+        }
+      }
       validateDependencyList(
         portal.dependencies,
         `progression.portals[${index}].dependencies`,

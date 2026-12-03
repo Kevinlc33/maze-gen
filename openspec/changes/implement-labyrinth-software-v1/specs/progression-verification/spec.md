@@ -307,6 +307,73 @@ Configuration validation and production generation SHALL enforce the centralized
 - **THEN** generation SHALL stop before worker scheduling and report resource exhaustion without claiming a conclusive solvability result
 
 #### Scenario: Progression budgets are at their boundaries
-
 - **WHEN** progression contains exactly 32 objectives, 128 portals, and 512 dependency relationships
 - **THEN** configuration validation SHALL accept the resource counts, leaving physical feasibility, deterministic placement, and verification to their existing authoritative stages
+
+### Requirement: Portal dependencies are type-specific
+Only subgoal-dependent portals SHALL consume objective prerequisites, and every such portal SHALL declare at least one prerequisite. Ordinary, secret, and permanently inaccessible portals SHALL declare no objective prerequisites. Every declared prerequisite SHALL resolve to a configured objective, and configuration validation SHALL reject unsupported or empty dependencies before candidate scheduling.
+
+#### Scenario: A dependent portal has no prerequisite
+- **WHEN** a subgoal-dependent portal is configured with an empty prerequisite list
+- **THEN** configuration validation SHALL reject it rather than treating it as freely traversable
+
+#### Scenario: A nondependent portal declares a prerequisite
+- **WHEN** an ordinary, secret, or permanently inaccessible portal declares an objective prerequisite
+- **THEN** configuration validation SHALL reject the unsupported dependency
+
+### Requirement: Portal placement has type-specific semantic eligibility
+Portal placement SHALL enforce type-specific semantic eligibility and physical clearance before applying preferences. Ordinary portals SHALL lie on the final canonical shortest legal completion route. Secret and inaccessible connectors SHALL satisfy their respective meaningful same-endpoint benefit contracts. Dependent portals SHALL be meaningful gates or unlockable shortcuts. Preferences SHALL rank only eligible placements.
+
+#### Scenario: Ordinary portal is placed on a completion route
+- **WHEN** all objectives and portals for a candidate have been placed and the candidate has a canonical shortest legal completion route
+- **THEN** every ordinary portal SHALL occupy a passage traversed by that final route and SHALL NOT create a new physical connection
+
+#### Scenario: Toggle candidate has a verified solvable counterpart
+- **WHEN** a wall-toggle candidate is evaluated for ordinary portal placement
+- **THEN** route eligibility SHALL be evaluated in its verified solvable counterpart, with the selected wall state and matching provenance identified
+
+#### Scenario: Secret portal has counterfactual distance benefit
+- **WHEN** a secret connector is evaluated with the same endpoints and equivalent objective flags unavailable and available
+- **THEN** it SHALL be eligible only if both distances are finite and the available distance is smaller by more than the existing numerical distance tolerance
+
+#### Scenario: Secret portals do not establish required progression
+- **WHEN** the candidate contains one or more secret portals
+- **THEN** required progression SHALL remain achievable with all secret portals unavailable in the intended solvable candidate or verified solvable toggle counterpart
+
+#### Scenario: Inaccessible portal provides no meaningful false shortcut
+- **WHEN** hypothetically opening an inaccessible portal does not produce finite, positive same-endpoint distance savings greater than the existing numerical distance tolerance
+- **THEN** that portal placement SHALL be rejected
+
+#### Scenario: Dependent portal is a meaningful gate or shortcut
+- **WHEN** a dependent portal is considered for placement
+- **THEN** it SHALL either expose an objective or exit progression location only after its explicit prerequisites, or provide the specified finite positive same-endpoint distance benefit after those prerequisites, without making optional objectives mandatory outside their authored dependency closure
+
+### Requirement: Objective anchors prefer meaningful interior locations
+Objective anchors SHALL use stable IDs, SHALL not resolve to entrance or exit locations, and SHALL prefer eligible chamber interiors over nonchamber locations. Among eligible locations, placement SHALL prefer distinct, meaningful locations deterministically; co-location SHALL be permitted as a fallback when distinct eligible locations are unavailable. Ordered progression SHALL govern completion actions rather than spatial discovery order.
+
+#### Scenario: Chamber locations are available
+- **WHEN** one or more eligible chamber interiors can host an objective
+- **THEN** the deterministic placement preference SHALL select an eligible chamber location before a nonchamber location
+
+#### Scenario: Distinct eligible locations are scarce
+- **WHEN** the configured objective count exceeds the number of distinct eligible locations
+- **THEN** placement MAY co-locate objectives at an eligible location without changing their stable IDs or completion actions
+
+#### Scenario: Ordered objectives are encountered out of order
+- **WHEN** a later ordered objective is encountered before its predecessor
+- **THEN** its completion action SHALL remain unavailable until the preceding required objective actions are complete, without rejecting the candidate solely for discovery order
+
+### Requirement: Secret availability policies have distinct evidence and provenance
+Verification SHALL distinguish secret-free solvability evidence from full-candidate shortest-route and difficulty evidence. Required progression needs a witness with secrets unavailable; route and all five metrics use the full-candidate policy with secrets available. Bind each claim to its availability policy. Reuse a full-candidate witness only when it traverses no secret; otherwise run one bounded secret-free search under existing limits.
+
+#### Scenario: Full-candidate witness avoids every secret portal
+- **WHEN** a full-candidate completion witness traverses no secret portal
+- **THEN** that same verified witness MAY establish secret-free solvability without a second search, while full-candidate route and difficulty evidence remain bound to the full-candidate policy
+
+#### Scenario: Full-candidate canonical route uses a secret portal
+- **WHEN** the canonical shortest completion route traverses a secret portal
+- **THEN** the verifier SHALL obtain a separate secret-free completion witness under the existing verification-state limit, and SHALL NOT substitute that witness for full-candidate shortest-route or difficulty evidence
+
+#### Scenario: Secret-free verification is incomplete
+- **WHEN** the secret-free search is cancelled or reaches an existing technical resource limit before finding a completion witness
+- **THEN** the candidate SHALL remain incomplete or ineligible for solvable-candidate ranking and SHALL NOT claim secret-free solvability

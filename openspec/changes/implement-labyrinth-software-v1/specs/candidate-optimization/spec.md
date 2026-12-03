@@ -425,3 +425,29 @@ Candidate identity and geometry-compatible caches SHALL account for authoritativ
 #### Scenario: A designated wall is removed
 - **WHEN** a candidate's designated wall is removed
 - **THEN** only wall geometry and dependent wall-state evidence SHALL change; solid-region geometry SHALL remain identical
+
+### Requirement: Semantic placement eligibility precedes ranking
+Candidate semantic-placement requirements SHALL be hard eligibility gates before weighted ranking. Placement preferences SHALL select deterministically only among semantically eligible placements. A candidate with an ineligible objective or portal SHALL NOT be rescued by its weighted difficulty score. The existing five metrics, formulas, normalization, structural definitions, and candidate budgets SHALL remain unchanged.
+
+#### Scenario: An ordinary portal is absent from the final canonical route
+- **WHEN** an ordinary portal does not occupy a passage traversed by the candidate's final canonical shortest legal completion route
+- **THEN** the candidate SHALL be rejected before difficulty ranking
+
+#### Scenario: A toggle candidate is ranked
+- **WHEN** a wall-toggle candidate is considered for selection
+- **THEN** ordinary-portal route eligibility and all five difficulty metrics SHALL use the verified solvable counterpart and its matching evidence
+
+#### Scenario: A preferred placement is unavailable
+- **WHEN** a soft placement preference cannot be satisfied but a semantically eligible placement remains
+- **THEN** the planner MAY select the eligible fallback deterministically without changing ranking metrics
+
+### Requirement: Full-candidate and secret-free evidence remain distinct
+Solvable-candidate ranking SHALL require provenance-matched full-candidate route and five-metric evidence with secrets available, plus a required-progression witness with all secrets unavailable when secrets are configured. A secret-free witness SHALL NOT supply full-candidate distance or difficulty. Bind each claim to its availability policy; do not increase existing candidate, verifier, or worker budgets.
+
+#### Scenario: A candidate contains secret portals
+- **WHEN** a candidate with secret portals is considered for ranking
+- **THEN** the full-candidate evidence SHALL establish canonical shortest-route and difficulty results with secrets available, and separate or safely reusable evidence SHALL establish completion with all secrets unavailable
+
+#### Scenario: Required evidence is incomplete
+- **WHEN** either required evidence policy lacks a valid, provenance-matched result
+- **THEN** the candidate SHALL remain ineligible for solvable-candidate ranking and the incomplete policy SHALL be reported explicitly

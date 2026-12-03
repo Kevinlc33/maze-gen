@@ -112,3 +112,18 @@ The rendered-design summary SHALL display junction density, branching degree, de
 #### Scenario: Structural analysis is incomplete or unavailable
 - **WHEN** structural evidence is absent, incompatible, or incomplete
 - **THEN** the interface SHALL report it as unavailable or incomplete and SHALL NOT substitute the configured target, difficulty score, or persisted unverified values
+
+### Requirement: Semantic progression markers are distinct and accessible
+The viewport SHALL distinguish objective status and all four portal types using non-color cues. Markers SHALL show stable objective identifiers, ordered labels, portal type, and prerequisites, and SHALL align with physical opening orientation. Legend and marker details SHALL be keyboard operable and accessible.
+
+#### Scenario: Portal types appear together
+- **WHEN** ordinary, secret, permanently inaccessible, and subgoal-dependent portals are present in one design
+- **THEN** each type SHALL be distinguishable by shape or pattern, type details SHALL be available without color perception, and each marker SHALL match its physical opening orientation
+
+#### Scenario: Ordered and unordered objectives are rendered
+- **WHEN** objective markers are displayed
+- **THEN** ordered objectives SHALL show their authored completion sequence and stable identifier, while unordered objectives SHALL show stable identifiers without implying a discovery order
+
+#### Scenario: A portal has prerequisites
+- **WHEN** a subgoal-dependent portal is inspected
+- **THEN** its configured prerequisite objective identifiers SHALL be available in the marker's accessible details

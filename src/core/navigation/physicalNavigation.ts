@@ -1451,12 +1451,23 @@ function buildTopologyBoundaryEvidence(
 
 function mismatchesFromEvidence(
   boundaryEvidence: TopologyBoundaryEvidence[],
+  portals: readonly DoorPortal[] = [],
 ): ConnectivityMismatch[] {
   return boundaryEvidence
     .filter(
       (boundary) =>
         boundary.expectedTraversable !== boundary.physicallyTraversable,
     )
+    .filter((boundary) => {
+      if (boundary.expectedTraversable || !boundary.physicallyTraversable)
+        return true;
+      const pair = [boundary.from, boundary.to].sort();
+      return !portals.some(
+        (portal) =>
+          portal.type !== "ordinary" &&
+          [...portal.connectedRegionIds].sort().join("|") === pair.join("|"),
+      );
+    })
     .map((boundary) => ({
       edgeId: boundary.edgeId,
       from: boundary.from,
@@ -1612,6 +1623,7 @@ export function compareIntendedTopologyToPhysicalGeometry(
       geometry,
       minimumPassageWidthMeters,
     ),
+    geometry.portals,
   );
 }
 
@@ -2572,7 +2584,7 @@ export function validatePhysicalCandidate(
   }
   const connectivityMismatches =
     navigation.boundaryEvidence.length > 0
-      ? mismatchesFromEvidence(navigation.boundaryEvidence)
+      ? mismatchesFromEvidence(navigation.boundaryEvidence, geometry.portals)
       : compareIntendedTopologyToPhysicalGeometry(
           topology,
           geometry,

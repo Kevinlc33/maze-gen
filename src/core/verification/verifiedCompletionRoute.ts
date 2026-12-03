@@ -6,7 +6,7 @@ import {
   type VerificationOptions,
 } from "./finiteStateVerifier";
 
-export const COMPLETION_ROUTE_ALGORITHM_VERSION = "completion-route-v1";
+export const COMPLETION_ROUTE_ALGORITHM_VERSION = "completion-route-v2";
 
 export type CompletionRouteStep =
   | {

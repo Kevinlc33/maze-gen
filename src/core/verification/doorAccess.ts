@@ -4,6 +4,7 @@ import { GEOMETRY_EPSILON_METERS } from "../geometry/precision";
 export type DoorAccessReason =
   | "available"
   | "permanently-inaccessible"
+  | "secret-unavailable"
   | "unsatisfied-dependencies"
   | "insufficient-clearance";
 
@@ -16,6 +17,9 @@ export function evaluateDoorAccess(
   portal: DoorPortal,
   completedObjectiveIds: ReadonlySet<string>,
   minimumPassageWidthMeters: number,
+  secretAvailabilityPolicy:
+    | "configured-secrets-available"
+    | "all-secrets-unavailable" = "configured-secrets-available",
 ): DoorAccessResult {
   if (
     !Number.isFinite(minimumPassageWidthMeters) ||
@@ -33,6 +37,12 @@ export function evaluateDoorAccess(
   }
   if (portal.type === "permanently-inaccessible") {
     return { traversable: false, reason: "permanently-inaccessible" };
+  }
+  if (
+    portal.type === "secret" &&
+    secretAvailabilityPolicy === "all-secrets-unavailable"
+  ) {
+    return { traversable: false, reason: "secret-unavailable" };
   }
   if (
     portal.type === "subgoal-dependent" &&

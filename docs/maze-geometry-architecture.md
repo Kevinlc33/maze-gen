@@ -127,6 +127,14 @@ Logical cells are not inherently:
 - Physical corridor groups.
 - Progression objectives.
 
+For V1 progression placement, distinguish three connectivity representations:
+
+- **Base topology** is the selected mode's generated structure before portal-only connectors. A labyrinth's base topology remains one continuous nonbranching traversal.
+- **Physical-potential connectivity** is independently reconstructed from actual geometry with constructed portal interfaces treated hypothetically as open. It includes typed secret, dependent-shortcut, and permanently inaccessible counterfactual connectors.
+- **Progression-legal connectivity** is derived from physical-potential connectivity, portal type, objective state, prerequisites, and the explicit secret-availability policy. Permanently inaccessible connections are never legal.
+
+Only explicitly typed secret and subgoal-dependent connectors may augment legal connectivity beyond base topology. Permanently inaccessible connectors are counterfactual-only. Ordinary portals occupy existing base passages and cannot add branches.
+
 ### 5.3 Geometric allocation
 
 The physical footprints, shared interfaces, chamber reservations and construction modules used to realize logical topology.
@@ -164,11 +172,15 @@ It must be derived from actual geometry and the clearance model, not by assuming
 
 Intended topology may be used to compare expected and reconstructed connectivity, but must not be treated as proof of physical connectivity.
 
+Reconstruct physical-potential connectivity independently, then derive legal connectivity separately for each configured progression state and secret-availability policy. Treat a physically constructed but permanently inaccessible connector as potential-only. Explicitly typed secret and dependent connectors are permitted intentional additions; all untyped or ordinary unexpected adjacency remains invalid.
+
 ### 5.8 Progression-state navigation
 
 The legal movement and objective-action state space derived from authoritative physical navigation and explicitly configured progression.
 
 It determines which physical passages and actions are legally available under particular progression states.
+
+Bind each verification claim to the availability policy used. A full-candidate policy makes configured secret portals available; a secret-free policy makes every secret portal unavailable. The latter can prove required-progression solvability but cannot establish full-candidate shortest distance or difficulty.
 
 ### 5.9 Semantic navigation
 
@@ -284,6 +296,8 @@ Retain the approved semantics of the existing topology modes.
 Branching maze generation may contain dead ends, junctions and loops as permitted by its contract.
 
 Unicursal labyrinth generation must preserve its approved single-route structural characteristics.
+
+Preserve unicursality in the labyrinth's base topology. Explicitly typed secret or subgoal-dependent shortcuts may augment physical-potential and legal progression connectivity without changing that base topology. Permanently inaccessible false-shortcut connectors remain physical-potential-only; ordinary portals cannot add branches. Do not permit arbitrary untyped or ordinary branches.
 
 Hybrid generation must preserve its approved relationships between branching and unicursal regions.
 
@@ -662,13 +676,13 @@ The reconstructed artifact must remain independently validated and subject to th
 
 ### 11.2 Topology correspondence
 
-Validate correspondence between intended logical connectivity and reconstructed physical navigation.
+Validate correspondence between the generated base topology, independently reconstructed physical-potential connectivity and progression-legal connectivity. A physically reconstructed connector may augment base topology only when its explicit portal semantics permit it.
 
 This validation must detect:
 
 - Missing intended connections.
-- Unintended physical connections.
-- Unintended shortcuts.
+- Unconfigured physical connections and shortcuts.
+- Typed connectors whose physical opening, portal identity, or legal availability is inconsistent.
 - Incorrect chamber connectivity.
 - Invalid portal associations.
 - Invalid entrance and exit associations.
@@ -736,7 +750,7 @@ Preserve artifact branding, immutable validated evidence and provenance boundari
 
 ## 12. Progression semantics
 
-Preserve the approved progression model.
+Preserve the approved progression model and keep objective completion order separate from spatial discovery order.
 
 Requirements include:
 
@@ -754,49 +768,37 @@ Entering an objective location does not automatically complete the objective.
 
 Completing an available objective may unlock additional actions or passages but must not invalidate previously legal actions, close previously available passages or consume required progression resources under the approved V1 monotone model.
 
-Objectives must resolve to valid physical action locations.
+Objectives must resolve to valid physical action locations. Prefer eligible chamber interiors, exclude entrance and exit locations, and prefer distinct meaningful locations with co-location only as a fallback. Chambers remain optional and retain no implicit progression role. Do not use logical cell membership or chamber metadata as sufficient proof of accessibility.
 
-Do not use logical cell membership or chamber metadata as sufficient proof of accessibility.
+Ordered mode constrains completion actions. Encountering a later ordered objective before its predecessor is legal; its completion action remains unavailable until its predecessors are complete.
 
-Preserve full-progression verification requirements for ranking and publication.
-
-Navigation-only verification must remain distinguishable from full-progression verification.
+Preserve full-progression verification requirements for ranking and publication. Navigation-only verification must remain distinguishable from full-progression verification.
 
 ## 13. Doors and portals
 
 ### 13.1 Physical placement
 
-Doors must occupy meaningful physical passage interfaces.
+Every portal must map to an independently validated physical opening or existing base passage, with clearance measured from actual wall surfaces and orientation derived from the opening.
 
-A door may restrict an existing passage but must not create unintended connectivity.
+Ordinary portals occupy existing base-topology passages and never create connectivity. Explicitly typed secret and subgoal-dependent connectors may add physical-potential and legal progression connections beyond the base topology. Permanently inaccessible connectors are counterfactual physical-potential connections only. No untyped or ordinary branch may be added.
 
-Door geometry and metadata must correspond to the actual physical passage being controlled.
-
-Do not retain artificial partial divider walls at every ordinary connection merely to support potential future door placement.
+Door geometry and metadata must correspond to the actual physical passage being controlled. Do not retain artificial partial divider walls at every ordinary connection merely to support potential future door placement.
 
 ### 13.2 Portal semantics
 
-Preserve the approved semantics for:
+Ordinary portals have no objective prerequisites and must occupy passages on the final canonical shortest legal completion route after behavior-changing placements are resolved. Toggle candidates use the verified solvable counterpart.
 
-- Existing portal modifications.
-- New door candidates on validated passages.
-- Permanently inaccessible doors.
-- Dependency-gated doors.
-- Secret doors and other approved portal types.
+Secret portals have no objective prerequisites. They are genuine physical connections whose availability produces finite, positive same-endpoint distance savings exceeding the existing numerical distance tolerance under equivalent progression state. Prefer greater savings; do not require reduced global completion distance. Required progression must remain achievable with all secret portals unavailable in the intended solvable candidate or verified solvable toggle counterpart.
 
-Preserve explicitly configured dependencies.
+Permanently inaccessible portals have no objective prerequisites and remain unavailable in every legal state. They are solvability-preserving false shortcuts in V1; their hypothetical availability must produce finite, positive same-endpoint distance savings exceeding the existing numerical tolerance. They do not provide a V1 mechanism for making an otherwise solvable candidate unsolvable.
 
-Do not invent progression dependencies during optimization.
-
-Permanently inaccessible doors must not declare objective dependencies.
+Subgoal-dependent portals require at least one explicit configured objective prerequisite. No other portal type consumes objective dependencies. A dependent portal is eligible only as a meaningful progression gate or an unlockable shortcut with finite, positive same-endpoint savings after its prerequisites. Preserve optional-objective closure and do not invent dependencies during optimization.
 
 ### 13.3 Independent verification
 
-Verify physical geometry and progression behavior independently for baseline and modified states.
+Verify physical geometry and progression behavior independently for baseline and modified states. A portal metadata change is not sufficient proof that the intended physical passage has been correctly restricted. Preserve unrelated physical connectivity.
 
-A portal metadata change is not sufficient proof that the intended physical passage has been correctly restricted.
-
-Preserve unrelated physical connectivity.
+Keep full-candidate canonical shortest-route and difficulty evidence separate from a secret-free required-progression witness. The full-candidate evidence uses configured secrets available. A full-candidate completion witness may also establish secret-free solvability only if it traverses no secret passage; otherwise use a separate bounded search. Bind each claim to its availability policy, candidate and algorithm provenance.
 
 ## 14. Designated walls and physical modification analysis
 
@@ -927,6 +929,8 @@ Do not count geometric subdivisions as independent structural features.
 
 Structural potential must remain distinguishable from progression-legal accessibility.
 
+Preserve the current structural graph definition: include validated secret and dependency-gated passages as potential physical structure, exclude permanently inaccessible passages, and do not treat structural potential or alternative-route availability as proof of progression legality.
+
 ### 15.4 Configured weights
 
 Candidate ranking must use the immutable submitted weight configuration.
@@ -959,6 +963,8 @@ Preserve the approved generation strategies and candidate budgets:
 Preserve the approved default strategy and explicit progression requirements.
 
 Candidate generation must remain deterministic for identical complete inputs, candidate indices and compatible algorithm versions.
+
+Semantic placement eligibility is a hard candidate gate before the existing five-metric ranking. Preferences operate only among eligible placements; they do not add a metric or change formulas, weights, normalization, or structural definitions. Ordinary portals must lie on the final canonical shortest legal completion route after behavior-changing placements are resolved; toggle designs use their verified solvable counterpart. Generate Once and Optimize for Preferences use the same semantic-validity rules.
 
 Preserve:
 
@@ -1008,6 +1014,10 @@ Overlays must accurately distinguish:
 - Verified completion routes.
 - Informational modification candidates.
 - Baseline and modified states.
+- Required and optional objectives, including stable labels.
+- Ordinary, secret, permanently inaccessible, and subgoal-dependent portals.
+
+Portal symbols must be distinct without relying on color alone, align with the physical opening orientation, and expose prerequisite details accessibly. Ordered objective labels show completion order, not discovery order. Viewport, SVG and PNG marker semantics must agree. An optional export legend is enabled by default when semantic markers are exported and may be disabled.
 
 Presentation toggles must not mutate authoritative geometry or verification evidence.
 
@@ -1088,12 +1098,15 @@ Audit:
 - Structural analysis.
 - Difficulty evidence.
 - Candidate identity.
+- Semantic objective/portal placement and typed-connector construction.
 
 Do not increment unrelated algorithm versions without justification.
 
 ### 20.3 Provenance
 
 Verification and metric evidence must bind to the correct candidate, physical state, relevant configuration, progression inputs and applicable algorithm versions.
+
+Each solvability, route, and metric claim must also identify its secret-availability policy. A secret-free witness does not establish full-candidate shortest-route or difficulty evidence. Reuse a full-candidate witness for secret-free solvability only if it traverses no secret passage. Serialized evidence must bind that policy through existing provenance/fingerprint data; otherwise discard the claim and recompute it on import.
 
 Baseline evidence must not be reused as modified-state evidence.
 
@@ -1121,6 +1134,8 @@ Distinguish:
 - Revalidating previously generated evidence.
 
 Do not silently reinterpret legacy configurations under incompatible semantics.
+
+Reject incompatible pre-release V1 composed generator versions explicitly. Do not add a legacy loader or schema redesign unless implementation demonstrates it is necessary and the user approves that expansion. Imports must independently recompute required evidence under the applicable availability policies; do not persist an unbound secret-free claim as authoritative.
 
 Implementation of unrelated persistence functionality remains outside the immediate remediation.
 
@@ -1203,6 +1218,15 @@ At minimum, establish the following cases.
 43. A chamber reservation is local, nonoverlapping, contracted to one logical node before topology generation and does not expand unrelated rows or columns.
 44. A chamber with an aspect ratio greater than 2:1 is infeasible; a near-square feasible chamber preserves its exact configured usable area and construction increments.
 45. Entrance and exit connect to ordinary corridor nodes, never chamber nodes; external rooms are excluded from maze generation and every downstream analysis.
+46. A labyrinth's base topology remains unicursal when typed secret or dependent shortcut connectors augment physical-potential connectivity.
+47. An ordinary portal adds no physical adjacency and lies on the final canonical completion route; a toggle uses its verified solvable counterpart.
+48. Secret and dependent connectors are clearance-valid in maze, labyrinth, and hybrid modes; an inaccessible counterfactual connector remains unavailable legally.
+49. Secret and inaccessible shortcut fixtures have finite same-endpoint distances and savings greater than the existing numerical tolerance; equality at or below tolerance is rejected.
+50. Required progression has a secret-free witness while full-candidate route and difficulty evidence remain bound to the secrets-available policy.
+51. Empty prerequisites for dependent portals and dependencies on nonconsuming portal types are rejected.
+52. Objective anchors prefer eligible chambers, exclude endpoints, prefer distinct meaningful locations, and co-locate only when distinct eligible locations are unavailable.
+53. Ordered objective discovery may be nonsequential while completion actions remain ordered; unordered objectives do not imply a spatial sequence.
+54. SVG and PNG exports preserve accessible portal/objective identity and orientation, with the optional legend enabled by default when semantic markers are exported.
 
 These fixtures establish minimum coverage of the architectural risks. They do not replace existing behavioral, mathematical, property-based or integration tests.
 

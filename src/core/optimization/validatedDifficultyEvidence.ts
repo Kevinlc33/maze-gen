@@ -40,6 +40,23 @@ export type DifficultyEvidenceBuildResult =
         | "invalid-corridor-groups";
     };
 
+export function deriveMandatoryObjectiveClosure(
+  evidence: DifficultyEvidence,
+): ReadonlySet<string> {
+  const completionStates = evidence.completionStateIds
+    .map((id) => evidence.states.find((state) => state.id === id))
+    .filter((state): state is DifficultyState => state !== undefined);
+  if (completionStates.length === 0) return new Set();
+  const objectiveIds = evidence.objectives.map(({ id }) => id);
+  const mandatory = new Set(objectiveIds);
+  for (const state of completionStates) {
+    for (const objectiveId of objectiveIds) {
+      if (!state.completionFlags[objectiveId]) mandatory.delete(objectiveId);
+    }
+  }
+  return mandatory;
+}
+
 export interface DifficultyEvidenceBuildOptions {
   maximumStates?: number;
   isCancelled?: () => boolean;

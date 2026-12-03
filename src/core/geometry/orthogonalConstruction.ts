@@ -22,7 +22,9 @@ export interface ChamberAssignment {
 
 export interface OrthogonalPortalAssignment {
   id: string;
-  topologyEdgeId: string;
+  topologyEdgeId?: string;
+  fromRegionId?: string;
+  toRegionId?: string;
   type: DoorType;
   dependencies: string[];
 }
@@ -307,6 +309,11 @@ export function constructOrthogonalGeometry(
     }
   }
   const edges = edgeSet(topology.edges);
+  for (const assignment of options.portals ?? []) {
+    if (assignment.fromRegionId && assignment.toRegionId) {
+      edges.add(canonicalEdge(assignment.fromRegionId, assignment.toRegionId));
+    }
+  }
   for (const edge of topology.edges) {
     const from = nodeById.get(edge.from);
     const to = nodeById.get(edge.to);
@@ -381,12 +388,19 @@ export function constructOrthogonalGeometry(
     const edge = topology.edges.find(
       ({ id }) => id === assignment.topologyEdgeId,
     );
+    const fromId = edge?.from ?? assignment.fromRegionId;
+    const toId = edge?.to ?? assignment.toRegionId;
+    const from = fromId ? nodeById.get(fromId) : undefined;
+    const to = toId ? nodeById.get(toId) : undefined;
     if (
       !assignment.id.trim() ||
       portalIds.has(assignment.id) ||
-      !edge ||
-      !edges.has(canonicalEdge(edge.from, edge.to)) ||
-      assignedPortalEdges.has(assignment.topologyEdgeId)
+      !from ||
+      !to ||
+      (edge
+        ? !edges.has(canonicalEdge(edge.from, edge.to)) ||
+          assignedPortalEdges.has(edge.id)
+        : Math.abs(from.row - to.row) + Math.abs(from.column - to.column) !== 1)
     ) {
       issues.push({
         code: "invalid-portal",
@@ -396,8 +410,6 @@ export function constructOrthogonalGeometry(
       });
       continue;
     }
-    const from = nodeById.get(edge.from);
-    const to = nodeById.get(edge.to);
     if (!from || !to) {
       issues.push({
         code: "invalid-portal",
@@ -439,11 +451,11 @@ export function constructOrthogonalGeometry(
       type: assignment.type,
       position,
       widthMeters: passageClearWidthMeters,
-      connectedRegionIds: [edge.from, edge.to],
+      connectedRegionIds: [fromId!, toId!],
       dependencies: [...assignment.dependencies],
     });
     portalIds.add(assignment.id);
-    assignedPortalEdges.add(assignment.topologyEdgeId);
+    if (edge) assignedPortalEdges.add(edge.id);
   }
 
   const walls: StraightWall[] = [];

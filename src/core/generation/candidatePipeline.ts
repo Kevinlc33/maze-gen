@@ -15,7 +15,12 @@ import {
 } from "../navigation/physicalNavigation";
 import type { IntendedTopology } from "../topology/generator";
 import { deriveTopologyDimensions } from "../topology/topologySizing";
-import { resolveCandidateAnchorMappings } from "./progressionAnchors";
+import {
+  finalizeOrdinaryPortalMappings,
+  resolveCandidateAnchorMappings,
+} from "./progressionAnchors";
+import { constructAllocatedGeometry } from "../geometry/allocatedConstruction";
+import { assessCounterfactualPortalBenefit } from "./typedPortalSemantics";
 import {
   isFullProgressionRankingEligible,
   verifySolvability,
@@ -75,6 +80,7 @@ export interface VerifiedCandidate {
     scope: "selected" | "wall-removed";
     score: Extract<DifficultyScoreResult, { status: "scored" }>;
   } | null;
+  secretFreeVerification?: SolvabilityResult | null;
   progression: ProgressionVerificationConfig | null;
   objectiveLocations: Array<{
     id: string;
@@ -153,6 +159,58 @@ function candidateCountFor(config: MazeConfig): number {
   if (config.effort === "fast") return 10;
   if (config.effort === "thorough") return 200;
   return 50;
+}
+
+export function authoredMandatoryObjectiveClosure(
+  configuration: ProgressionVerificationConfig,
+): ReadonlySet<string> {
+  const objectives = new Map(
+    configuration.objectives.map((objective) => [objective.id, objective]),
+  );
+  const closure = new Set<string>();
+  const pending = [
+    ...configuration.objectives
+      .filter((objective) => objective.required)
+      .map((objective) => objective.id),
+    ...configuration.exitDependencies,
+  ];
+  while (pending.length > 0) {
+    const id = pending.shift()!;
+    if (closure.has(id)) continue;
+    closure.add(id);
+    const objective = objectives.get(id);
+    if (objective) pending.push(...objective.dependencies);
+  }
+  return closure;
+}
+
+export function hasMandatoryClosureCompletionWitness(
+  navigation: ValidatedNavigationArtifact,
+  progression: ProgressionVerificationConfig,
+  isCancelled: () => boolean = () => false,
+): boolean {
+  const closure = authoredMandatoryObjectiveClosure(progression);
+  const objectives = progression.objectives
+    .filter((objective) => closure.has(objective.id))
+    .map((objective) => ({
+      ...objective,
+      dependencies: [...objective.dependencies],
+    }));
+  const restricted: ProgressionVerificationConfig = {
+    progressionMode: progression.progressionMode,
+    objectives,
+    exitDependencies: progression.exitDependencies.filter((id) =>
+      closure.has(id),
+    ),
+    orderedRequiredObjectiveIds:
+      progression.orderedRequiredObjectiveIds?.filter((id) => closure.has(id)),
+    provenance: progression.provenance,
+  };
+  const witness = verifySolvability(navigation, restricted, {
+    secretAvailabilityPolicy: "configured-secrets-available",
+    isCancelled,
+  });
+  return witness.status === "solvable" && witness.provenance !== null;
 }
 
 function snapshotConfiguration(
@@ -517,8 +575,8 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
           return;
         }
 
-        const geometry = cloneGeometry(result.geometry);
-        const physical = validatePhysicalCandidate(
+        let geometry = cloneGeometry(result.geometry);
+        let physical = validatePhysicalCandidate(
           result.topology,
           geometry,
           configuration.config.minimumPassageWidthMeters,
@@ -563,7 +621,7 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
           },
           run.revision,
         );
-        const verification = verifySolvability(
+        let verification = verifySolvability(
           physical.validatedNavigation,
           progression,
         );
@@ -624,19 +682,287 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
           }
           togglePair = toggle.pair;
         }
-        const selectedState =
-          configuration.config.solvabilityMode === "single-wall-removal"
-            ? togglePair!.withWall
-            : null;
+        const selectedState = togglePair?.withoutWall ?? null;
         const selectedNavigation =
           selectedState?.navigation ?? physical.validatedNavigation;
+        if (!selectedNavigation) {
+          rejectionReasons.push(
+            `Candidate ${index} lacks selected-state navigation for semantic portal placement.`,
+          );
+          return;
+        }
+        const selectedVerification =
+          selectedState?.verification ?? verification;
+        if (selectedVerification.status !== "solvable") {
+          rejectionReasons.push(
+            `Candidate ${index} lacks conclusive matching-provenance solvability in its selected toggle state.`,
+          );
+          return;
+        }
+        if (
+          progression &&
+          !hasMandatoryClosureCompletionWitness(
+            selectedNavigation,
+            progression,
+            () =>
+              run.terminalReason === "cancelled" ||
+              run.terminalReason === "superseded",
+          )
+        ) {
+          rejectionReasons.push(
+            `Candidate ${index} has no valid completion witness restricted to the authored mandatory objective closure.`,
+          );
+          return;
+        }
+        const configuredProgression =
+          configuration.progressionInput.status === "configured"
+            ? configuration.progressionInput.configuration
+            : null;
+        if (
+          progression &&
+          configuredProgression?.portals.some(
+            (portal) => portal.type === "ordinary",
+          )
+        ) {
+          const completionRoute = buildVerifiedCompletionRoute(
+            selectedNavigation,
+            progression,
+            {
+              isCancelled: () =>
+                run.terminalReason === "cancelled" ||
+                run.terminalReason === "superseded",
+            },
+          );
+          if (completionRoute.status !== "complete") {
+            if (
+              completionRoute.reason === "cancelled" ||
+              completionRoute.reason === "resource-limit"
+            ) {
+              resourceLimitMessage =
+                completionRoute.reason === "cancelled"
+                  ? "Generation was cancelled."
+                  : "Canonical completion-route analysis reached its resource limit.";
+              return;
+            }
+            rejectionReasons.push(
+              `Candidate ${index} has no complete canonical completion route for portal placement.`,
+            );
+            return;
+          }
+          const canonicalConnectionIds = new Set(
+            completionRoute.steps
+              .filter((step) => step.kind === "passage")
+              .map((step) => step.connectionId),
+          );
+          if (configuredProgression) {
+            const finalized = finalizeOrdinaryPortalMappings(
+              configuredProgression,
+              result.anchorMappings,
+              result.topology,
+              canonicalConnectionIds,
+              selectedNavigation,
+            );
+            if (finalized.status !== "resolved") {
+              rejectionReasons.push(
+                `Candidate ${index} ordinary portal ${finalized.portalId} is absent from the final canonical completion route.`,
+              );
+              return;
+            }
+            if (result.allocation) {
+              const reconstruction = constructAllocatedGeometry(
+                result.topology,
+                configuration.config,
+                result.allocation,
+                [...finalized.portalAssignments],
+              );
+              if (!reconstruction.geometry) {
+                rejectionReasons.push(
+                  reconstruction.issues[0]?.message ??
+                    `Candidate ${index} failed final physical portal construction.`,
+                );
+                return;
+              }
+              geometry = cloneGeometry({
+                ...reconstruction.geometry,
+                levelId: deriveCandidateId(
+                  configuration,
+                  index,
+                  CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+                  finalized.mappings,
+                  reconstruction.geometry.solidRegions,
+                  reconstruction.geometry.endpointPlacement,
+                ),
+              });
+              physical = validatePhysicalCandidate(
+                result.topology,
+                geometry,
+                configuration.config.minimumPassageWidthMeters,
+              );
+              if (
+                physical.status !== "valid" ||
+                !physical.validatedNavigation
+              ) {
+                rejectionReasons.push(
+                  `Candidate ${index} failed independently reconstructed navigation after final ordinary-portal placement.`,
+                );
+                return;
+              }
+              const reconstructedResolution = resolveCandidateAnchorMappings(
+                configuredProgression,
+                finalized.mappings,
+                physical.validatedNavigation,
+              );
+              if (reconstructedResolution.status !== "resolved") {
+                rejectionReasons.push(
+                  `Candidate ${index} portal placement could not be resolved against reconstructed navigation.`,
+                );
+                return;
+              }
+              progression = reconstructedResolution.progression;
+              verification = verifySolvability(
+                physical.validatedNavigation,
+                progression,
+                {
+                  isCancelled: () =>
+                    run.terminalReason === "cancelled" ||
+                    run.terminalReason === "superseded",
+                },
+              );
+              if (
+                verification.status !== "solvable" ||
+                !hasMandatoryClosureCompletionWitness(
+                  physical.validatedNavigation,
+                  progression,
+                  () =>
+                    run.terminalReason === "cancelled" ||
+                    run.terminalReason === "superseded",
+                )
+              ) {
+                rejectionReasons.push(
+                  `Candidate ${index} has no valid finalized matching-provenance completion witness.`,
+                );
+                return;
+              }
+              if (
+                configuration.config.solvabilityMode !== "standard-solvable"
+              ) {
+                const finalizedToggle = selectProductionWallToggle(
+                  geometry,
+                  result.topology,
+                  progression,
+                  configuration.config,
+                  configuration.wallPlacementPreference,
+                  () =>
+                    run.terminalReason === "cancelled" ||
+                    run.terminalReason === "superseded",
+                );
+                if (finalizedToggle.status !== "complete") {
+                  if (finalizedToggle.status === "incomplete") {
+                    resourceLimitMessage =
+                      finalizedToggle.reason === "resource-limit"
+                        ? "Wall-toggle candidate analysis exhausted its resource limit."
+                        : "Generation was cancelled.";
+                    return;
+                  }
+                  rejectionReasons.push(
+                    `Candidate ${index} lost its qualifying designated wall after final portal placement.`,
+                  );
+                  return;
+                }
+                togglePair = finalizedToggle.pair;
+              }
+            }
+          }
+        }
+
+        let secretFreeVerification: SolvabilityResult | null = null;
+        const secretFreeNavigation =
+          togglePair?.withoutWall?.navigation ??
+          togglePair?.withWall?.navigation ??
+          physical.validatedNavigation;
+        if (
+          progression &&
+          secretFreeNavigation &&
+          secretFreeNavigation.portals.some(
+            (portal) => portal.type === "secret",
+          )
+        ) {
+          secretFreeVerification = verifySolvability(
+            secretFreeNavigation,
+            progression,
+            {
+              secretAvailabilityPolicy: "all-secrets-unavailable",
+              isCancelled: () =>
+                run.terminalReason === "cancelled" ||
+                run.terminalReason === "superseded",
+            },
+          );
+          if (
+            secretFreeVerification.status !== "solvable" ||
+            secretFreeVerification.provenance === null
+          ) {
+            if (secretFreeVerification.status === "verification-incomplete") {
+              resourceLimitMessage =
+                secretFreeVerification.reason === "cancelled"
+                  ? "Generation was cancelled."
+                  : "Secret-free solvability verification reached its resource limit.";
+              return;
+            }
+            rejectionReasons.push(
+              `Candidate ${index} is not solvable with all secret portals unavailable.`,
+            );
+            return;
+          }
+        }
+
+        if (secretFreeNavigation) {
+          for (const portal of secretFreeNavigation.portals) {
+            if (
+              portal.type !== "secret" &&
+              portal.type !== "permanently-inaccessible" &&
+              portal.type !== "subgoal-dependent"
+            )
+              continue;
+            if (
+              portal.type === "subgoal-dependent" &&
+              portal.dependencies.length === 0
+            ) {
+              rejectionReasons.push(
+                `Candidate ${index} dependent portal ${portal.id} has no explicit prerequisite.`,
+              );
+              return;
+            }
+            const benefit = assessCounterfactualPortalBenefit(
+              secretFreeNavigation,
+              portal,
+              progression,
+              {
+                isCancelled: () =>
+                  run.terminalReason === "cancelled" ||
+                  run.terminalReason === "superseded",
+              },
+            );
+            if (benefit.status !== "eligible") {
+              rejectionReasons.push(
+                `Candidate ${index} typed portal ${portal.id} has no meaningful measured benefit (${benefit.reason}).`,
+              );
+              return;
+            }
+          }
+        }
         const semanticBoundaryRegionIds = [
           ...new Set(
             progression?.objectives.map(({ regionId }) => regionId) ?? [],
           ),
         ];
+        const publishedState =
+          configuration.config.solvabilityMode === "single-wall-removal"
+            ? (togglePair?.withWall ?? selectedState)
+            : (togglePair?.withoutWall ?? selectedState);
+        const publishedNavigation =
+          publishedState?.navigation ?? physical.validatedNavigation;
         const cacheKey = createStructuralComplexityCacheKey(
-          selectedNavigation,
+          publishedNavigation,
           semanticBoundaryRegionIds,
         );
         const cachedStructuralMetrics = cacheKey
@@ -646,13 +972,13 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
           cachedStructuralMetrics
             ? { status: "complete", metrics: cachedStructuralMetrics }
             : analyzeStructuralComplexity(
-                selectedNavigation,
+                publishedNavigation,
                 semanticBoundaryRegionIds,
               );
         if (cacheKey)
           structuralComplexityCache.set(cacheKey, structuralComplexity);
         const publishedVerification =
-          selectedState?.verification ?? verification;
+          publishedState?.verification ?? verification;
         if (
           publishedVerification.status !== "solvable" &&
           publishedVerification.status !== "unsolvable"
@@ -678,13 +1004,14 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
                 publishedVerification.provenance,
               ),
           },
-          geometry: selectedState?.geometry ?? geometry,
-          topology: selectedState?.topology ?? result.topology,
-          navigation: selectedNavigation,
+          geometry: publishedState?.geometry ?? geometry,
+          topology: publishedState?.topology ?? result.topology,
+          navigation: publishedNavigation,
           verification: publishedVerification,
           structuralComplexity,
           togglePair,
           difficulty: null,
+          secretFreeVerification,
           progression,
           objectiveLocations:
             progression?.objectives.flatMap((objective) => {
@@ -728,9 +1055,9 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
             run.revision,
           );
           const evidence = buildValidatedDifficultyEvidence(
-            physical.validatedNavigation,
+            togglePair?.withoutWall.navigation ?? physical.validatedNavigation,
             progression,
-            verification,
+            togglePair?.withoutWall.verification ?? verification,
             {
               isCancelled: () =>
                 run.terminalReason === "cancelled" ||
@@ -751,6 +1078,21 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
           if (evidence.status !== "complete") {
             rejectionReasons.push(
               `Candidate ${index} could not produce validated difficulty evidence: ${evidence.reason}.`,
+            );
+            return;
+          }
+          if (
+            !hasMandatoryClosureCompletionWitness(
+              togglePair?.withoutWall.navigation ??
+                physical.validatedNavigation,
+              progression,
+              () =>
+                run.terminalReason === "cancelled" ||
+                run.terminalReason === "superseded",
+            )
+          ) {
+            rejectionReasons.push(
+              `Candidate ${index} has no valid completion witness restricted to the authored mandatory objective closure.`,
             );
             return;
           }

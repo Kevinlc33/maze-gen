@@ -55,11 +55,39 @@ describe("application generation state", () => {
       progress: null,
     });
 
+    store.reportProgress({
+      stage: "candidate-generation",
+      completedCandidates: 0,
+      totalCandidates: 1,
+      completedWork: null,
+      totalWork: null,
+      candidateStatus: "failed",
+      candidateCounts: {
+        screened: 0,
+        scopeProvenanceVerified: 0,
+        selected: 0,
+      },
+    });
     store.failGeneration("candidate failed");
     expect(useApplicationStore.getState()).toMatchObject({
       jobStatus: "failed",
       feedback: "candidate failed",
+      progress: null,
     });
+    store.reportProgress({
+      stage: "candidate-generation",
+      completedCandidates: 1,
+      totalCandidates: 1,
+      completedWork: null,
+      totalWork: null,
+      candidateStatus: "failed",
+      candidateCounts: {
+        screened: 1,
+        scopeProvenanceVerified: 0,
+        selected: 0,
+      },
+    });
+    expect(useApplicationStore.getState().progress).toBeNull();
     store.reportSuccess("Project saved successfully.");
     expect(useApplicationStore.getState().feedback).toBe(
       "Project saved successfully.",

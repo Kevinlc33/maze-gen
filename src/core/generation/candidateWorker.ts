@@ -37,6 +37,7 @@ export interface CandidateBuildResult {
   algorithmVersion: string;
   topology: IntendedTopology;
   geometry: MazeGeometry | null;
+  allocation?: PhysicalAllocation | null;
   issues: readonly string[];
   anchorMappings: readonly CandidateAnchorMapping[];
   anchorResolutionFailure: {
@@ -194,6 +195,7 @@ export function buildCandidate(
     return {
       candidateIndex: payload.candidateIndex,
       seed,
+      allocation: allocation ?? null,
       algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
       topology: allocationTopology,
       geometry: null,
@@ -219,6 +221,7 @@ export function buildCandidate(
     return {
       candidateIndex: payload.candidateIndex,
       seed,
+      allocation: null,
       algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
       topology: allocationTopology,
       geometry: null,
@@ -247,6 +250,7 @@ export function buildCandidate(
     return {
       candidateIndex: payload.candidateIndex,
       seed,
+      allocation,
       algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
       topology,
       geometry: null,
@@ -260,11 +264,14 @@ export function buildCandidate(
       payload.configuration.progressionInput.configuration,
       topology,
       seed,
+      allocation.endpointPlacement.resolved.entrance.nodeId,
+      allocation.endpointPlacement.resolved.exit.nodeId,
     );
     if (plan.status === "unresolved") {
       return {
         candidateIndex: payload.candidateIndex,
         seed,
+        allocation,
         algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
         topology,
         geometry: null,
@@ -308,6 +315,7 @@ export function buildCandidate(
   return {
     candidateIndex: payload.candidateIndex,
     seed,
+    allocation,
     algorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
     topology,
     geometry,

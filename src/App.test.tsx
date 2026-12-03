@@ -910,6 +910,7 @@ describe("Maze application shell", () => {
   });
 
   it("distinguishes determinate and indeterminate generation progress", () => {
+    useApplicationStore.getState().startGeneration();
     useApplicationStore.getState().reportProgress({
       stage: "topology-screening",
       completedCandidates: 3,

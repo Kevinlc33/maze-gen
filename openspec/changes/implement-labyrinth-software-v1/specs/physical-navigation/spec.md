@@ -126,3 +126,18 @@ The production adapter SHALL resolve configured logical anchors to locations pre
 #### Scenario: An anchor does not resolve to validated navigation
 - **WHEN** a candidate anchor is absent, ambiguous, or maps outside validated navigation
 - **THEN** that candidate SHALL be rejected with a structured reason and SHALL NOT proceed to full-progression verification
+
+### Requirement: Connectivity layers are reconstructed independently
+Physical validation SHALL distinguish the generated base topology, independently reconstructed physical-potential connectivity, and progression-legal connectivity. It SHALL reconstruct physical-potential connections from actual geometry, classify each connection by its explicit portal semantics, and derive legal availability from the configured progression state and availability policy. Intended topology and portal metadata SHALL NOT establish physical connectivity.
+
+#### Scenario: A typed shortcut augments a unicursal base topology
+- **WHEN** a labyrinth contains an explicitly typed secret or subgoal-dependent connector
+- **THEN** validation SHALL confirm that the base topology remains unicursal, independently verify the connector's physical opening and clearance, and include it only in the applicable physical-potential and legal-connectivity representations
+
+#### Scenario: An inaccessible connector is tested counterfactually
+- **WHEN** a permanently inaccessible portal has a constructed physical connector
+- **THEN** validation SHALL include the connection only in physical-potential connectivity and SHALL exclude it from every legal progression state
+
+#### Scenario: An ordinary passage is compared with base topology
+- **WHEN** an ordinary portal is present
+- **THEN** its opening SHALL correspond to an existing base-topology passage and SHALL NOT create an additional physical adjacency

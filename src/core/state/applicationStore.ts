@@ -45,6 +45,7 @@ export const useApplicationStore = create<ApplicationState>((set) => ({
       renderedDesignId: candidate.metadata.id,
       renderedCandidate: candidate,
       feedback: "Generation complete",
+      progress: null,
     }),
   incompleteGeneration: (message) =>
     set({
@@ -56,8 +57,10 @@ export const useApplicationStore = create<ApplicationState>((set) => ({
     set({
       jobStatus: "failed",
       feedback: message,
+      progress: null,
     }),
-  reportProgress: (progress) => set({ progress }),
+  reportProgress: (progress) =>
+    set((state) => (state.jobStatus === "running" ? { progress } : {})),
   reportSuccess: (message) =>
     set({
       feedback: message,

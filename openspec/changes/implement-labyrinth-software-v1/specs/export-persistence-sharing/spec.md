@@ -310,6 +310,27 @@ PNG export SHALL support configurable resolution, defaulting to an equivalent of
 - **THEN** export SHALL fail with an actionable resource-limit result rather than silently reducing resolution, suppressing detail, or claiming success
 
 #### Scenario: Export fidelity is verified
-
 - **WHEN** decoded PNG and exported SVG regression tests inspect an export
 - **THEN** they SHALL verify resolution, opaque background and colors, grid interval spacing, independence from viewport zoom and pan, selected overlays, physical proportions, dimensions, markers, and physical geometry fidelity
+
+### Requirement: Exported progression markers match the viewport
+PNG and SVG exports SHALL use the same distinct, accessible semantic symbols, objective identifiers, portal types, prerequisite details, and physical portal orientations as the viewport. When semantic markers are exported, an optional legend SHALL be enabled by default and MAY be disabled by the user.
+
+#### Scenario: Semantic markers are included in an export
+- **WHEN** objective or portal markers are selected for export
+- **THEN** each marker SHALL preserve its viewport identity and physical orientation, and the export SHALL include a legend unless the user disables it
+
+#### Scenario: Export legend is disabled
+- **WHEN** the user disables the optional legend
+- **THEN** the selected semantic markers SHALL remain identifiable without changing geometry or marker identity
+
+### Requirement: Availability policies are bound to persisted evidence
+Progression and verification provenance SHALL bind each solvability, route, and metric claim to its secret-availability policy and compatible algorithm versions. Project and share import SHALL independently revalidate the persisted candidate and recompute any required evidence under the applicable policies; evidence under one policy SHALL NOT be substituted for evidence under another.
+
+#### Scenario: A saved candidate contains secret portals
+- **WHEN** a project or share payload containing secret portals is reconstructed
+- **THEN** the application SHALL validate full-candidate route and difficulty evidence separately from required-progression solvability with secrets unavailable, reusing a full-candidate witness only when that witness traverses no secret portal
+
+#### Scenario: A pre-release V1 algorithm identity is incompatible
+- **WHEN** a project or share payload declares a pre-release V1 composed generator version that is incompatible with the current implementation
+- **THEN** loading SHALL fail explicitly with an incompatibility error and SHALL NOT run a legacy loader, silently migrate the payload, substitute algorithms, or claim seed-based reproduction

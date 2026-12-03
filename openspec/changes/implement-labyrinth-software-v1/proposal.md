@@ -9,11 +9,14 @@ The existing project is a Vite/React starter and has no implementation of the ma
 - Replace the starter screen with a parameter-driven maze and labyrinth application.
 - Add orthogonal geometry generation with topology modes for mazes, unicursal labyrinths, and hybrids. Circular and mixed geometry are deferred to V4.
 - Add chambers, objectives, doors, progression dependencies, and formal finite-state solvability verification.
+- Add semantic eligibility and deterministic preferences for objective and portal placement, with explicitly typed secret and unlockable connections separated from each topology mode's base structure.
 - Model objective completion as explicit actions at objective locations, and distinguish navigation-only results from full-progression verification.
+- Keep secret-free solvability witnesses distinct from full-candidate canonical shortest-route and difficulty evidence, with availability policy bound to provenance.
 - Add independent physical-geometry validation and navigable-connectivity reconstruction.
 - Remediate orthogonal construction with continuous corridors, genuine chambers, explicit physical perimeter walls, and independently validated topology correspondence.
 - Add seeded candidate generation, a configurable structural-complexity target, difficulty metrics, and bounded, incremental, deterministic candidate evaluation.
 - Add a read-only SVG viewport with zoom, pan, fit, overlays, progress, and cancellation.
+- Distinguish objective and portal markers accessibly, align portals to physical openings, and keep viewport and export semantics consistent.
 - Add PNG/SVG export, versioned project JSON, and versioned, safety-validated share links.
 - Close accepted audit findings F-54–F-58 with typed progression and door controls, independently revalidated transactional project imports, structural-metric readouts, production and cross-browser acceptance evidence, and live functional review.
 - Keep unimplemented Save, Load, and Share operations visibly unavailable and report success only after the operation completes.

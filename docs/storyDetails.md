@@ -352,9 +352,9 @@ Supports branching passages, intersections, dead ends, and optional loops.
 
 ### Labyrinth
 
-Supports one continuous nonbranching traversal from entrance to final destination.
+Its base topology supports one continuous nonbranching traversal from entrance to final destination. Explicitly typed secret or subgoal-dependent shortcut connections may augment physical-potential and legal progression connectivity without changing the unicursal base topology. Permanently inaccessible connectors are counterfactual physical-potential connections only. Ordinary portals cannot add branches.
 
-Required objectives must lie along the legal traversal sequence.
+Required objectives must remain completable under configured progression rules; ordered completion does not require spatially ordered discovery.
 
 ### Hybrid
 
@@ -473,6 +473,8 @@ The generator assigns a valid completion sequence.
 4. Door and exit dependencies are independent of global ordering mode.
 5. All legally possible completion sequences must be considered.
 6. Impossible dependencies must be detected.
+7. Objective anchors use stable identifiers, exclude entrance and exit locations, and prefer eligible chamber interiors and distinct meaningful locations; co-location is allowed as a fallback.
+8. Ordered progression constrains completion actions, not objective discovery order.
 
 ## FR-026 — Progression Dependencies
 
@@ -515,14 +517,19 @@ Secret-door concealment affects presentation, not mathematical reachability.
 
 The system does not simulate human discovery probability.
 
+Secret doors are available for legal traversal under the full-candidate policy and are unavailable under a separate secret-free solvability policy. Required progression must remain achievable with all secret doors unavailable in the intended solvable candidate or verified solvable toggle counterpart.
+
+Permanently inaccessible doors remain unavailable in every legal state and are solvability-preserving false shortcuts in V1; they are not a separate mechanism for making an otherwise solvable maze unsolvable.
+
 ## FR-029 — Door Generation
 
 1. Door configuration is parameter-driven.
-2. The generator selects valid locations.
-3. Door portals must satisfy clearance.
-4. Door dependencies must be logically consistent.
-5. Door states must affect verification correctly.
-6. Door information persists through save/load and sharing.
+2. Ordinary doors have no objective prerequisites and occupy passages on the final canonical shortest legal completion route after other placements; toggle designs use the verified solvable counterpart.
+3. Secret doors have no objective prerequisites and represent genuine physical connections with finite, positive same-endpoint distance savings exceeding the existing numerical tolerance; greater savings are preferred, but global completion-distance reduction is not required.
+4. Permanently inaccessible doors have no objective prerequisites and qualify only when their hypothetical availability provides finite, positive same-endpoint distance savings exceeding the existing numerical tolerance.
+5. Subgoal-dependent doors require at least one explicit objective prerequisite and are meaningful progression gates or unlockable shortcuts. Other portal types do not consume objective dependencies.
+6. Door portals must satisfy physical clearance, preserve the selected mode's base topology, and have behavior represented in verification.
+7. Door information and availability-policy provenance persist through save/load and sharing.
 
 ---
 
@@ -889,6 +896,9 @@ The viewport must:
 7. Render chambers and objectives.
 8. Display verification status.
 9. Prevent direct geometry editing.
+10. Distinguish required and optional objectives and all four portal types using accessible symbols or patterns, not color alone.
+11. Show stable objective identifiers, ordered completion labels, portal type, and prerequisite details.
+12. Align portal markers to the orientation of their authoritative physical openings.
 
 ## FR-050 — Overlays
 
@@ -932,7 +942,7 @@ Requirements:
 1. SVG export is supported.
 2. Circular arcs are preserved.
 3. Physical proportions are preserved.
-4. Optional annotations and overlays are supported.
+4. Optional annotations and overlays are supported. Semantic markers match the viewport; an optional legend is enabled by default when semantic markers are exported and may be disabled.
 5. Export does not modify project state.
 
 ## FR-053 — Native Project JSON
@@ -1046,6 +1056,8 @@ The application must reconstruct the selected candidate directly rather than rer
 6. The project documentation must define the supported compatibility policy.
 
 A seed-and-configuration link is a reproducible generation recipe, not a permanent archive of physical geometry.
+
+Incompatible pre-release V1 composed generator versions are rejected explicitly. V1 does not add a legacy loader or silent migration for those versions.
 
 ## FR-060 — Shared-Link Validation and Safety
 
@@ -1363,6 +1375,7 @@ Sharing must remain independent of backend services.
 - AC-202.3: Hybrid mode is supported.
 - AC-202.4: Generated topology is validated.
 - AC-202.5: Objective placement respects topology.
+- AC-202.6: A labyrinth remains unicursal in its base topology when typed secret or subgoal-dependent connectors augment legal connectivity; ordinary portals do not add branches.
 
 ### MZ-203 — Structural Complexity
 
@@ -1391,6 +1404,8 @@ Sharing must remain independent of backend services.
 - AC-205.6: Default areas are 16, 24, and 36 m² by type.
 - AC-205.7: Nonrectangular chambers are supported.
 - AC-205.8: Objective placement respects progression.
+- AC-205.9: Objectives use stable IDs, exclude endpoints, prefer eligible chambers and distinct locations, and co-locate only as a fallback.
+- AC-205.10: Ordered progression constrains completion actions and does not require ordered spatial discovery.
 
 ### MZ-206 — Generation Strategies
 
@@ -1469,6 +1484,11 @@ Sharing must remain independent of backend services.
 - AC-305.5: Door states affect verification.
 - AC-305.6: Concealment is independent of accessibility.
 - AC-305.7: Door portals satisfy physical clearance.
+- AC-305.8: Ordinary portals occupy passages on the final canonical legal completion route and do not add physical connectivity.
+- AC-305.9: Secret portals provide measured physical distance savings, and required progression remains solvable with all secrets unavailable.
+- AC-305.10: Permanently inaccessible portals are meaningful counterfactual false shortcuts and do not make a solvable candidate unsolvable.
+- AC-305.11: Subgoal-dependent portals require nonempty explicit prerequisites; other portal types reject objective dependencies.
+- AC-305.12: Full-candidate shortest-route/difficulty evidence and secret-free solvability evidence use separately identified availability policies.
 
 ---
 
@@ -1538,6 +1558,7 @@ Sharing must remain independent of backend services.
 - AC-502.6: Completion routes can be displayed.
 - AC-502.7: Difficulty candidates can be displayed.
 - AC-502.8: Overlays do not modify geometry.
+- AC-502.9: Objective and portal markers are visually distinct without relying on color alone, expose stable labels and prerequisites, and align portal markers with physical opening orientation.
 
 ### MZ-503 — Progress and Cancellation UI
 
@@ -1580,6 +1601,7 @@ Sharing must remain independent of backend services.
 - AC-602.7: Generator and candidate metadata are preserved.
 - AC-602.8: Loaded projects are revalidated.
 - AC-602.9: Malformed files produce actionable errors.
+- AC-602.10: Incompatible pre-release V1 composed generator versions are rejected explicitly without a legacy loader or silent migration.
 
 ### MZ-603 — SVG Export
 
@@ -1588,6 +1610,7 @@ Sharing must remain independent of backend services.
 - AC-603.3: Physical proportions are preserved.
 - AC-603.4: Optional overlays and annotations are supported.
 - AC-603.5: Export does not modify project state.
+- AC-603.6: SVG and PNG semantic markers match the viewport; an optional legend is enabled by default when semantic markers are exported.
 
 ### MZ-604 — Static Hosting and Embedding
 

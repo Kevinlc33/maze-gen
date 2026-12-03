@@ -39,7 +39,7 @@ V1 supports orthogonal construction only. Circular and mixed geometry are deferr
 
 ### 3. Independent navigation reconstruction
 
-The topology generator produces intended graph relationships, while a separate navigation builder reconstructs traversable regions from wall footprints and door portals. Candidate eligibility requires agreement between intended connections and reconstructed physical connectivity, plus detection of unintended shortcuts.
+The topology generator produces the selected mode's base topology. A separate navigation builder reconstructs physical-potential connections from wall footprints and portal openings, then derives progression-legal connectivity from portal types, objective state, and an explicit secret-availability policy. Candidate eligibility requires agreement between the base topology and reconstructed physical adjacency, while recognizing only explicitly typed portal connectors as intentional augmentation. A labyrinth remains unicursal in its base topology; ordinary portals cannot add branches.
 
 Validated passage evidence is orthogonal and axis-aligned. Verification provenance, difficulty evidence, route construction, wall-toggle analysis, and persistence bind and validate that evidence. Physical reconstruction fails closed when it cannot establish orthogonal traversal; intended topology is never a substitute for physical validation.
 
@@ -47,7 +47,7 @@ Rationale: intended topology is not sufficient proof of physical correctness. Al
 
 ### 4. Finite-state progression verification
 
-Represent verification state as the validated navigable region and permanent objective completion flags, with doors and exit dependencies derived from that state. Reaching an objective location does not complete it: a zero-distance completion-action transition is available there only when progression rules permit it. V1 models no puzzle-solving time or effort. Use exhaustive finite-state search for conclusive results and an explicit incomplete state for resource exhaustion or cancellation.
+Represent verification state as the validated navigable region and permanent objective completion flags, with doors and exit dependencies derived from that state. Reaching an objective location does not complete it: a zero-distance completion-action transition is available there only when progression rules permit it. V1 models no puzzle-solving time or effort. Use exhaustive finite-state search for conclusive results and an explicit incomplete state for resource exhaustion or cancellation. Bind verification to its secret-availability policy; a required-progression witness with secrets unavailable is distinct from full-candidate shortest-route and difficulty evidence with configured secrets available.
 
 Rationale: explicit actions preserve a stable extension point for future mechanisms and puzzles while keeping V1 distance metrics physical. Alternative automatic region-entry completion conflates location with interaction; route heuristics would not prove absence of a completion sequence.
 
@@ -67,7 +67,7 @@ Rationale: expensive work is avoided for low-quality topology, completed constru
 
 Derive candidate seeds from the base seed and candidate index, use initial effort budgets of 10/50/200, cache only parameter- and geometry-compatible calculations, and resolve ties by a stable key. Generate Once evaluates one candidate. Preference optimization does not stop at the first valid result; it evaluates its budget unless cancelled, resource-limited, or a deterministic proof establishes optimality. A partial search is explicitly incomplete even when it preserves the best fully verified candidate evaluated so far.
 
-For either designated-wall toggle, configuration must include explicit progression. Construct and independently validate both physical states, require exactly the designated wall difference, and verify the wall-present state as conclusively full-progression unsolvable and the wall-removed state as conclusively full-progression solvable with state-specific matching provenance. Rank toggle pairs using only the verified wall-removed state's difficulty metrics. In removal mode publish the wall-present unsolvable baseline and separately label the verified pair and wall-removed difficulty; the existing solvable-only `fullyVerified` flag remains false for that baseline. An incomplete or invalid pair cannot qualify.
+For either designated-wall toggle, configuration must include explicit progression. Construct and independently validate both physical states, require exactly the designated wall difference, and verify the wall-present state as conclusively full-progression unsolvable and the wall-removed state as conclusively full-progression solvable with state-specific matching provenance. Rank toggle pairs using only the verified wall-removed state's difficulty metrics. In removal mode publish the wall-present unsolvable baseline and separately label the verified pair and wall-removed difficulty; the existing solvable-only `fullyVerified` flag remains false for that baseline. An incomplete or invalid pair cannot qualify. Any secret-free solvability claim applies to the intended solvable state, never to the intentionally unsolvable counterpart.
 
 Designated-wall selection and informational modification enumeration are included in candidate algorithm identity. Candidates are considered in stable physical-connection order; exhausting a technical bound reports incomplete analysis rather than claiming no qualifying candidate. Solvability mode is part of candidate identity.
 
@@ -77,7 +77,9 @@ Rationale: reproducibility remains independent of worker scheduling and incomple
 
 Every verification result records whether it proves `navigation-reachability` or `full-progression` and binds that claim to candidate identity, algorithm version, configuration, and the authoritative progression inputs. Full progression requires the complete configured objectives, ordering rules, door dependencies, and exit requirements; an explicit empty configuration is distinct from a missing or fallback input. Only a conclusive `Solvable` full-progression result with matching provenance qualifies for solvable-candidate ranking. Conclusive `Unsolvable` remains valid evidence but is not rank-eligible; incomplete results never qualify.
 
-The default strategy is Generate Once so the default absent-progression configuration can produce an explicitly navigation-only result. Optimize for Preferences requires a valid, explicitly configured `ProgressionConfigurationV1`; an explicitly configured empty progression is valid, while absent input is never converted to empty progression.
+Verification provenance additionally records whether configured secret portals are available or all are unavailable. A full-candidate completion witness that traverses no secret passage may be reused as a secret-free solvability witness; otherwise perform one bounded secret-free search. Do not use the secret-free witness as canonical shortest-route or difficulty evidence. Revalidate each claim under its own policy on project or share import.
+
+The default strategy is Generate Once so the default absent-progression configuration can produce an explicitly navigation-only result. Optimize for Preferences SHALL create an immutable explicitly configured empty `ProgressionConfigurationV1` snapshot when progression is genuinely absent; it SHALL not rank the navigation-only result. This normalization is snapshot-only and does not change the distinction between absent and invalid configured input. An explicitly configured empty progression is valid and is fingerprinted distinctly from absent progression.
 
 Rationale: an entrance-to-exit check cannot stand in for configured progression, and a bare boolean cannot communicate what was verified. Scope and provenance make the production claim auditable.
 
@@ -221,6 +223,30 @@ Close import verification first, then typed controls and structural readouts, th
 
 Rationale: the V1 completion claim requires independently evidenced production behavior and a live acceptance gate, not isolated engine support or coverage numbers.
 
+### 19. Approved progression and portal remediation
+
+Keep three connectivity representations distinct:
+
+- **Base topology** is the selected maze, labyrinth, or hybrid structure before portal-only connectors. A labyrinth remains one continuous nonbranching base traversal.
+- **Physical-potential connectivity** is independently reconstructed from actual wall surfaces and all constructed portal interfaces considered hypothetically open. It includes explicit secret, dependent-shortcut, and permanently inaccessible counterfactual connectors.
+- **Progression-legal connectivity** is derived from physical-potential connectivity, portal type, objective state, and the selected secret-availability policy. Permanently inaccessible connections are never legal.
+
+Only explicitly typed secret and subgoal-dependent connectors may augment legal connectivity beyond base topology. Permanently inaccessible connectors are counterfactual-only. Ordinary portals occupy existing base passages and never add a branch. Validate physical connection and clearance independently; neither portal metadata nor intended topology establishes traversability. Preserve the existing structural-complexity graph definition: validated potential connections include secret and dependency-gated passages, exclude permanently inaccessible passages, and are not proof of legal progression.
+
+Validate portal configuration before candidate scheduling. Only subgoal-dependent portals consume prerequisites and each must have at least one valid objective prerequisite; other types must have none. A secret portal is a genuine physical connection with finite, positive same-endpoint distance savings greater than the existing numerical distance tolerance under equivalent progression state. Prefer larger savings but do not require reduced global completion distance. Required progression remains achievable with every secret unavailable. A permanently inaccessible portal is always unavailable and qualifies only if counterfactual availability provides the same meaningful traversal benefit. A dependent portal is either a meaningful gate to an objective/exit progression location after its explicit prerequisites, or a finite positive same-endpoint shortcut benefit after those prerequisites. Neither pattern may make an optional objective mandatory outside the authored dependency closure.
+
+Place ordinary portals only on passages traversed by the final canonical shortest legal completion route after all other portal and objective interactions are resolved. For toggle designs, use the verified solvable counterpart. Keep the existing canonical-route tie-breaking rule. Resolve ordinary portal mapping before publication and bind it to the final candidate; because an ordinary portal does not change passage availability, reuse route or metric evidence only when compatibility validation proves the evidence remains valid for the finalized mapping.
+
+Objectives prefer eligible chamber interiors, exclude entrance and exit locations, and prefer distinct meaningful locations before allowing co-location as a fallback. Stable logical IDs remain independent of physical mapping. Ordered progression constrains completion actions, not spatial discovery order. Chamber preference must not create chambers, change requested area, or prevent configurations with no chambers or more objectives than chambers.
+
+Apply semantic eligibility as a hard candidate gate before the existing five-metric ranking. Placement preferences choose deterministically among eligible locations and never add a metric or alter formulas, normalization, structural definitions, or ranking weights. Generate Once uses the same semantic validity rules as preference optimization.
+
+The full-candidate policy, with configured secrets available, supplies canonical shortest completion route and all existing difficulty metrics. A secret-free witness establishes only required-progression solvability with secrets unavailable. Reuse the full-candidate witness for that purpose only when it traverses no secret connection; otherwise run one bounded secret-free search. Bind each claim to its availability policy, candidate, algorithm version, and progression inputs. Include the policy in existing provenance/fingerprint data when evidence is serialized; otherwise discard and recompute unbound persisted claims. Preserve candidate budgets of 1/10/50/200, the existing 250,000-state verifier ceiling, worker scheduling and cancellation limits; do not run a separate search per secret or publish incomplete evidence as conclusive.
+
+Keep the current project/share schema where the configured progression and algorithm versions suffice to reconstruct both policies. Imports independently recompute policy-specific evidence; do not persist a second result solely to avoid that revalidation. Increment every affected composed algorithm identity and reject incompatible pre-release V1 versions explicitly; add no legacy loader or generalized schema redesign.
+
+Presentation uses distinct accessible symbols and physical portal orientation, objective labels, and prerequisite details. SVG/PNG markers match the viewport. An optional export legend is enabled by default when semantic markers are exported. No presentation change may alter physical geometry or evidence.
+
 ## Risks / Trade-offs
 
 - Physical free-space reconstruction is algorithmically complex → Use robust orthogonal decomposition and independently test physical clearance and connectivity.
@@ -237,6 +263,6 @@ Rationale: the V1 completion claim requires independently evidenced production b
 
 ## Migration Plan
 
-This is a greenfield replacement of the starter UI. Implement incrementally: establish domain schemas and worker infrastructure, add orthogonal generation and navigation, add formal verification and the viewport, then add objectives, optimization, exports, persistence, and sharing. The product roadmap is V1 orthogonal, V2 multi-level, V3 hidden message mazes, and V4 circular/mixed geometry.
+This is a greenfield replacement of the starter UI. Implement incrementally: establish domain schemas and worker infrastructure, add orthogonal generation and navigation, add formal verification and the viewport, then add objectives, optimization, exports, persistence, and sharing. The progression-remediation task group is an additional prerequisite to the paused live-acceptance task 12.4. The product roadmap is V1 orthogonal, V2 multi-level, V3 hidden message mazes, and V4 circular/mixed geometry.
 
 Rollback is application-level: until implementation is complete, retain the existing starter as source under version control and validate production builds after each milestone. Unsupported or malformed persisted data must be rejected, not migrated silently.

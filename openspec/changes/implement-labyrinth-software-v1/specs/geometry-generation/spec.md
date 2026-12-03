@@ -252,3 +252,22 @@ The configured increment SHALL constrain physical construction dimensions and wa
 #### Scenario: Structural target is changed
 - **WHEN** the target changes while physical constraints remain fixed
 - **THEN** the resulting topology dimensions SHALL be derived from the changed target and SHALL not be represented as a difficulty score
+
+### Requirement: Base topology and typed portal augmentation
+The generator SHALL separate base topology, physical-potential connectivity, and progression-legal connectivity. A labyrinth base topology SHALL remain unicursal. Only typed secret or subgoal-dependent connectors MAY add legal connections beyond the base. Permanently inaccessible connectors are counterfactual only. Ordinary portals SHALL occupy existing base passages and SHALL NOT add branches.
+
+#### Scenario: A labyrinth contains a secret shortcut
+- **WHEN** a clearance-valid secret connection is constructed between separated parts of a labyrinth
+- **THEN** the base topology SHALL remain unicursal, the physical-potential model SHALL include the connection, and legal connectivity SHALL reflect the configured secret-availability policy
+
+#### Scenario: A dependent shortcut augments a maze mode
+- **WHEN** a subgoal-dependent shortcut is constructed in maze, labyrinth, or hybrid mode
+- **THEN** its physical connection SHALL be explicitly typed, its legal availability SHALL follow its prerequisites, and it SHALL NOT be reclassified as an ordinary base-topology branch
+
+#### Scenario: An ordinary portal is configured
+- **WHEN** an ordinary portal is placed
+- **THEN** it SHALL occupy an existing base-topology passage and SHALL NOT add physical connectivity
+
+#### Scenario: An inaccessible false shortcut is constructed
+- **WHEN** a permanently inaccessible portal has a constructed counterfactual connector
+- **THEN** that connector SHALL be represented in physical-potential connectivity, SHALL remain unavailable in legal progression connectivity, and SHALL NOT alter the labyrinth's base topology
