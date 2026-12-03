@@ -1526,7 +1526,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     ).toMatchObject({
       candidateId:
         useApplicationStore.getState().renderedCandidate?.geometry.levelId,
-      algorithmVersion: "finite-state-verifier-v5",
+      algorithmVersion: "finite-state-verifier-v6",
     });
     expect(
       useApplicationStore.getState().renderedCandidate?.structuralComplexity

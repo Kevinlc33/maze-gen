@@ -6,11 +6,11 @@ export const ORTHOGONAL_CONSTRUCTION_ALGORITHM_VERSION =
 export const PHYSICAL_NAVIGATION_ALGORITHM_VERSION = "physical-navigation-v11";
 export const TOPOLOGY_SIZING_ALGORITHM_VERSION = "topology-sizing-v10";
 export const FINITE_STATE_VERIFIER_ALGORITHM_VERSION =
-  "finite-state-verifier-v5";
+  "finite-state-verifier-v6";
 export const PROGRESSION_ANCHOR_RESOLUTION_ALGORITHM_VERSION =
   "progression-anchor-resolution-v3";
 export const PROGRESSION_SEMANTICS_ALGORITHM_VERSION =
-  "progression-semantics-v2";
+  "progression-semantics-v3";
 export const STRUCTURAL_COMPLEXITY_ALGORITHM_VERSION =
   "structural-complexity-v2";
 export const DESIGNATED_WALL_ALGORITHM_VERSION = "designated-wall-selection-v2";

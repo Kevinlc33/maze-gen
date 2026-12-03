@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { ProgressionConfigurationV1 } from "../domain/types";
 import { DEFAULT_MAZE_CONFIG } from "../config/defaults";
 import { generateIntendedTopology } from "../topology/generator";
-import { constructOrthogonalGeometry } from "../geometry/orthogonalConstruction";
+import {
+  constructOrthogonalGeometry,
+  type OrthogonalPortalAssignment,
+} from "../geometry/orthogonalConstruction";
 import type { ValidatedNavigationArtifact } from "../navigation/physicalNavigation";
 import type { IntendedTopology } from "../topology/generator";
 import { validatePhysicalCandidate } from "../navigation/physicalNavigation";
@@ -17,10 +20,13 @@ import {
 } from "./typedPortalSemantics";
 import {
   authoredMandatoryObjectiveClosure,
-  hasMandatoryClosureCompletionWitness,
+  verifyMandatoryClosureCompletionWitness,
 } from "./candidatePipeline";
 import type { ProgressionVerificationConfig } from "../verification/finiteStateVerifier";
-import { verifySolvability } from "../verification/finiteStateVerifier";
+import {
+  isFullProgressionRankingEligible,
+  verifySolvability,
+} from "../verification/finiteStateVerifier";
 import { encloseFixture } from "../geometry/enclosedFixture.test-utils";
 import type { MazeGeometry, StraightWall } from "../geometry/models";
 import { verifySingleWallToggle } from "../verification/wallToggle";
@@ -33,9 +39,7 @@ import {
 function validatedFixture(
   topologySeed: string,
   topologyMode: "maze" | "labyrinth" | "hybrid" = "maze",
-  portalAssignments: Parameters<
-    typeof constructOrthogonalGeometry
-  >[2]["portals"] = [],
+  portalAssignments: readonly OrthogonalPortalAssignment[] = [],
 ): ValidatedNavigationArtifact {
   const topology = generateIntendedTopology({
     rows: 2,
@@ -55,7 +59,7 @@ function validatedFixture(
       targetTopologyNodes: topology.nodes.length,
       seed: topologySeed,
     },
-    { portals: portalAssignments },
+    { portals: [...portalAssignments] },
   );
   if (!construction.geometry) {
     throw new Error("Independent fixture construction must succeed.");
@@ -119,6 +123,8 @@ describe("independent 13.2 progression reference fixtures", () => {
         constructionIncrementMeters: 0.5,
         targetTopologyNodes: 3,
         seed: "reachable-dependent-gate",
+        entrancePlacement: { wall: "west", position: "middle" },
+        exitPlacement: { wall: "east", position: "middle" },
       },
       {
         portals: [
@@ -145,43 +151,67 @@ describe("independent 13.2 progression reference fixtures", () => {
     expect(reachable.status).toBe("valid");
     expect(reachable.validatedNavigation).not.toBeNull();
     if (!reachable.validatedNavigation) return;
+    expect(reachable.validatedNavigation.entranceRegionId).toBe("node-0-0");
+    expect(reachable.validatedNavigation.exitRegionId).toBe("node-0-2");
+    expect(
+      reachable.validatedNavigation.connections.find(
+        (connection) => connection.portalId === "gate",
+      ),
+    ).toMatchObject({
+      fromRegionId: "node-0-1",
+      toRegionId: "node-0-2",
+    });
 
+    const keyNode = reachable.validatedNavigation.nodeMappings.find(
+      (mapping) => mapping.nodeId === "node-0-1",
+    );
+    if (!keyNode) throw new Error("Reachable key must map to a physical node.");
     const progression: ProgressionVerificationConfig = {
       progressionMode: "unordered",
       objectives: [
         {
           id: "key",
+          anchorId: "key-location",
           required: true,
-          regionId: "node-1-1",
+          regionId: "node-0-1",
           dependencies: [],
         },
       ],
       exitDependencies: ["key"],
+      provenance: {
+        schemaVersion: 1,
+        anchorMappings: [
+          {
+            anchorId: "key-location",
+            kind: "objective-location",
+            regionId: "node-0-1",
+            position: { ...keyNode.anchor },
+          },
+        ],
+      },
     };
+    const reachableVerification = verifySolvability(
+      reachable.validatedNavigation,
+      progression,
+    );
+    expect(reachableVerification.status).toBe("solvable");
     expect(
-      verifySolvability(reachable.validatedNavigation, progression).status,
-    ).toBe("solvable");
+      verifyMandatoryClosureCompletionWitness(
+        reachable.validatedNavigation,
+        progression,
+        () => false,
+        reachableVerification,
+      ),
+    ).toBe(reachableVerification);
     const gateBenefit = assessCounterfactualPortalBenefit(
       reachable.validatedNavigation,
       { id: "gate" },
       progression,
     );
-    if (
-      gateBenefit.status !== "eligible" &&
-      reachable.validatedNavigation.connections.some(
-        (connection) => connection.portalId === "gate",
-      ) === false
-    ) {
-      throw new Error(
-        `Dependent gate fixture lost its navigation portal: ${JSON.stringify({
-          portals: reachable.validatedNavigation.portals,
-          connections: reachable.validatedNavigation.connections,
-        })}`,
-      );
-    }
+    expect(gateBenefit.status).toBe("eligible");
     expect(gateBenefit).toMatchObject({
       status: "eligible",
-      reason: "finite-benefit",
+      reason: "meaningful-gate",
       unavailableDistanceMeters: null,
     });
 
@@ -264,6 +294,8 @@ describe("independent 13.2 progression reference fixtures", () => {
         constructionIncrementMeters: 0.5,
         targetTopologyNodes: 2,
         seed: "self-gated-prerequisite",
+        entrancePlacement: { wall: "west", position: "middle" },
+        exitPlacement: { wall: "east", position: "middle" },
       },
       {
         portals: [
@@ -298,6 +330,9 @@ describe("independent 13.2 progression reference fixtures", () => {
     }
     expect(validation.validatedNavigation).not.toBeNull();
     if (!validation.validatedNavigation) return;
+    expect(validation.validatedNavigation.entranceRegionId).toBe("node-0-0");
+    expect(validation.validatedNavigation.exitRegionId).toBe("node-0-1");
+    expect(validation.validatedNavigation.routeMetricStatus).toBe("complete");
     const progression: ProgressionVerificationConfig = {
       progressionMode: "unordered",
       objectives: [
@@ -312,7 +347,17 @@ describe("independent 13.2 progression reference fixtures", () => {
     };
     expect(
       verifySolvability(validation.validatedNavigation, progression).status,
-    ).not.toBe("solvable");
+    ).toBe("unsolvable");
+    expect(
+      assessCounterfactualPortalBenefit(
+        validation.validatedNavigation,
+        { id: "key-gate" },
+        progression,
+      ),
+    ).toMatchObject({
+      status: "ineligible",
+      reason: "prerequisites-not-achievable",
+    });
   });
 
   it("F13.2-02 replaces the malformed optional-X/Y case with a valid graph and exact witness", () => {
@@ -365,8 +410,10 @@ describe("independent 13.2 progression reference fixtures", () => {
         wallThicknessMeters: 1,
         minimumPassageWidthMeters: 1,
         constructionIncrementMeters: 0.5,
-        targetTopologyNodes: 16,
+        targetTopologyNodes: 4,
         seed: "optional-x-y-independent",
+        entrancePlacement: { wall: "west", position: "start" },
+        exitPlacement: { wall: "east", position: "end" },
       },
       {
         portals: [
@@ -405,6 +452,16 @@ describe("independent 13.2 progression reference fixtures", () => {
     }
     expect(validation.validatedNavigation).not.toBeNull();
     if (!validation.validatedNavigation) return;
+    expect(validation.validatedNavigation.entranceRegionId).toBe("node-0-0");
+    expect(validation.validatedNavigation.exitRegionId).toBe("node-1-1");
+    expect(
+      validation.validatedNavigation.portals
+        .map((portal) => [portal.id, [...portal.dependencies]])
+        .sort(([left], [right]) => String(left).localeCompare(String(right))),
+    ).toEqual([
+      ["x-gate", ["x"]],
+      ["y-gate", ["y"]],
+    ]);
 
     const full: ProgressionVerificationConfig = {
       progressionMode: "unordered",
@@ -417,36 +474,71 @@ describe("independent 13.2 progression reference fixtures", () => {
     };
     expect(authoredMandatoryObjectiveClosure(full)).not.toContain("x");
     expect(authoredMandatoryObjectiveClosure(full)).not.toContain("y");
-    expect(verifySolvability(validation.validatedNavigation, full).status).toBe(
-      "solvable",
+    const authoritativeProgression = JSON.stringify(full);
+    const unrestricted = verifySolvability(
+      validation.validatedNavigation,
+      full,
     );
-    const xOnly: ProgressionVerificationConfig = {
-      ...full,
-      objectives: [full.objectives[0], full.objectives[1]],
-    };
-    const yOnly: ProgressionVerificationConfig = {
-      ...full,
-      objectives: [full.objectives[0], full.objectives[2]],
-    };
-    const neither: ProgressionVerificationConfig = {
-      ...full,
-      objectives: [full.objectives[0]],
-    };
+    const xOnly = verifySolvability(validation.validatedNavigation, full, {
+      availableObjectiveActionIds: ["goal", "x"],
+    });
+    const yOnly = verifySolvability(validation.validatedNavigation, full, {
+      availableObjectiveActionIds: ["goal", "y"],
+    });
+    const neither = verifySolvability(validation.validatedNavigation, full, {
+      availableObjectiveActionIds: ["goal"],
+    });
+    expect(unrestricted.status).toBe("solvable");
+    expect(xOnly.status).toBe("solvable");
+    expect(yOnly.status).toBe("solvable");
+    expect(xOnly.provenance?.progressionFingerprint).toBe(
+      unrestricted.provenance?.progressionFingerprint,
+    );
+    expect(yOnly.provenance?.progressionFingerprint).toBe(
+      unrestricted.provenance?.progressionFingerprint,
+    );
+    expect(xOnly.provenance?.verificationConstraintsFingerprint).not.toBe(
+      unrestricted.provenance?.verificationConstraintsFingerprint,
+    );
+    expect(xOnly.provenance?.verificationConstraintsFingerprint).not.toBe(
+      yOnly.provenance?.verificationConstraintsFingerprint,
+    );
+    expect(JSON.stringify(full)).toBe(authoritativeProgression);
     expect(
-      verifySolvability(validation.validatedNavigation, xOnly).status,
-    ).toBe("solvable");
+      [xOnly, yOnly].every(
+        (result) =>
+          result.status === "solvable" &&
+          result.completedObjectiveIds.includes("goal") &&
+          result.completedObjectiveIds.length === 2,
+      ),
+    ).toBe(true);
+    if (!unrestricted.provenance)
+      throw new Error("Unrestricted completion must have provenance.");
     expect(
-      verifySolvability(validation.validatedNavigation, yOnly).status,
-    ).toBe("solvable");
+      isFullProgressionRankingEligible(xOnly, unrestricted.provenance),
+    ).toBe(false);
+    expect(neither.status).toBe("unsolvable");
     expect(
-      verifySolvability(validation.validatedNavigation, neither).status,
-    ).toBe("unsolvable");
+      verifySolvability(validation.validatedNavigation, full, {
+        availableObjectiveActionIds: ["unknown"],
+      }).status,
+    ).toBe("invalid-geometry");
     expect(
-      hasMandatoryClosureCompletionWitness(
+      verifyMandatoryClosureCompletionWitness(
         validation.validatedNavigation,
         full,
+      ).status,
+    ).toBe("unsolvable");
+    expect(
+      verifyMandatoryClosureCompletionWitness(
+        validation.validatedNavigation,
+        full,
+        () => true,
       ),
-    ).toBe(false);
+    ).toMatchObject({
+      status: "verification-incomplete",
+      reason: "cancelled",
+    });
   });
 
   it("F13.2-03 accepts ordinary placement only on the finalized canonical route", () => {
@@ -552,52 +644,76 @@ describe("independent 13.2 progression reference fixtures", () => {
     ).toBe("unresolved");
   });
 
-  it("F13.2-04 measures finite deterministic shortcut savings and prefers greater savings", () => {
-    const topology = generateIntendedTopology({
-      rows: 4,
-      columns: 4,
+  it("F13.2-04 calculates physical shortcut benefits with interacting portal restrictions", () => {
+    const topology: IntendedTopology = {
       mode: "maze",
-      seed: "physical-shortcut-savings",
-    });
-    const edgeKeys = new Set(
-      topology.edges.map((edge) => [edge.from, edge.to].sort().join("|")),
-    );
-    let secretPair: { fromRegionId: string; toRegionId: string } | null = null;
-    for (const left of topology.nodes) {
-      for (const right of topology.nodes) {
-        const adjacent =
-          Math.abs(left.row - right.row) +
-            Math.abs(left.column - right.column) ===
-          1;
-        if (adjacent && !edgeKeys.has([left.id, right.id].sort().join("|"))) {
-          secretPair = {
-            fromRegionId: left.id,
-            toRegionId: right.id,
-          };
-          break;
-        }
-      }
-      if (secretPair) break;
-    }
-    if (!secretPair)
-      throw new Error("Expected an adjacent physical shortcut pair.");
-    const dependentEdge = topology.edges.find(
-      (edge) => edge.from === "node-1-1" || edge.to === "node-1-1",
-    );
-    if (!dependentEdge) throw new Error("Expected a dependent portal edge.");
-    const chamberNode = topology.nodes.find((node) => node.id === "node-1-1");
-    if (chamberNode) chamberNode.kind = "chamber";
+      seed: "physical-shortcut-reference",
+      nodes: [
+        {
+          id: "node-0-0",
+          row: 0,
+          column: 0,
+          kind: "corridor",
+          region: "branching",
+        },
+        {
+          id: "node-0-1",
+          row: 0,
+          column: 1,
+          kind: "corridor",
+          region: "branching",
+        },
+        {
+          id: "node-0-2",
+          row: 0,
+          column: 2,
+          kind: "corridor",
+          region: "branching",
+        },
+        {
+          id: "node-1-0",
+          row: 1,
+          column: 0,
+          kind: "corridor",
+          region: "branching",
+        },
+        {
+          id: "node-1-1",
+          row: 1,
+          column: 1,
+          kind: "corridor",
+          region: "branching",
+        },
+        {
+          id: "node-1-2",
+          row: 1,
+          column: 2,
+          kind: "corridor",
+          region: "branching",
+        },
+      ],
+      edges: [
+        { id: "A-B", from: "node-0-0", to: "node-0-1", kind: "corridor" },
+        { id: "B-C", from: "node-0-1", to: "node-0-2", kind: "corridor" },
+        { id: "C-F", from: "node-0-2", to: "node-1-2", kind: "corridor" },
+        { id: "F-E", from: "node-1-2", to: "node-1-1", kind: "corridor" },
+        { id: "E-D", from: "node-1-1", to: "node-1-0", kind: "corridor" },
+        { id: "B-E", from: "node-0-1", to: "node-1-1", kind: "corridor" },
+      ],
+    };
     const construction = constructOrthogonalGeometry(
       topology,
       {
         ...DEFAULT_MAZE_CONFIG,
-        widthMeters: 40,
-        depthMeters: 40,
+        widthMeters: 30,
+        depthMeters: 20,
         wallThicknessMeters: 1,
         minimumPassageWidthMeters: 1,
         constructionIncrementMeters: 0.5,
-        targetTopologyNodes: 4,
-        seed: "physical-shortcut-savings",
+        targetTopologyNodes: 6,
+        seed: "physical-shortcut-reference",
+        entrancePlacement: { wall: "west", position: "start" },
+        exitPlacement: { wall: "east", position: "end" },
       },
       {
         portals: [
@@ -605,12 +721,12 @@ describe("independent 13.2 progression reference fixtures", () => {
             id: "secret-shortcut",
             type: "secret",
             dependencies: [],
-            fromRegionId: secretPair.fromRegionId,
-            toRegionId: secretPair.toRegionId,
+            fromRegionId: "node-0-0",
+            toRegionId: "node-1-0",
           },
           {
             id: "dependent-shortcut",
-            topologyEdgeId: dependentEdge.id,
+            topologyEdgeId: "B-E",
             type: "subgoal-dependent",
             dependencies: ["key"],
           },
@@ -638,53 +754,181 @@ describe("independent 13.2 progression reference fixtures", () => {
     if (!validation.validatedNavigation) return;
     const navigation = validation.validatedNavigation;
     expect(navigation.routeMetricStatus).toBe("complete");
-    expect(
-      navigation.routeLocations.some(
-        (location) => location.regionId === "node-1-1",
-      ),
-    ).toBe(true);
-
-    const passageDistances = navigation.routePassages
-      .map((passage) => passage.distanceMeters)
-      .sort((left, right) => left - right);
-    expect(passageDistances.length).toBeGreaterThanOrEqual(3);
-    expect(
-      passageDistances.every(
-        (distance) => Number.isFinite(distance) && distance > 0,
-      ),
-    ).toBe(true);
-
-    const secret = assessCounterfactualPortalBenefit(navigation, {
-      id: "secret-shortcut",
+    expect(navigation.entranceRegionId).toBe("node-0-0");
+    expect(navigation.exitRegionId).toBe("node-1-2");
+    const progression: ProgressionVerificationConfig = {
+      progressionMode: "unordered",
+      objectives: [
+        {
+          id: "key",
+          required: false,
+          regionId: "node-0-1",
+          dependencies: [],
+        },
+      ],
+      exitDependencies: [],
+    };
+    const routeLocations = new Map(
+      navigation.routeLocations.map((location) => [location.id, location]),
+    );
+    const physicalTravelLength = (
+      fromLocationId: string,
+      toLocationId: string,
+    ) => {
+      const travel = navigation.routeTravel.find(
+        (candidate) =>
+          candidate.fromLocationId === fromLocationId &&
+          candidate.toLocationId === toLocationId,
+      );
+      if (!travel || travel.waypoints.length < 2)
+        throw new Error("Reference route is missing intra-region waypoints.");
+      return travel.waypoints.slice(1).reduce((length, point, index) => {
+        const previous = travel.waypoints[index];
+        return length + Math.hypot(point.x - previous.x, point.y - previous.y);
+      }, 0);
+    };
+    const independentRouteLength = (regions: readonly string[]) => {
+      let distance = 0;
+      let currentRegion = regions[0];
+      let currentLocationId = `route-node:${currentRegion}`;
+      for (const nextRegion of regions.slice(1)) {
+        const connection = navigation.connections.find(
+          (candidate) =>
+            (candidate.fromRegionId === currentRegion &&
+              candidate.toRegionId === nextRegion) ||
+            (candidate.toRegionId === currentRegion &&
+              candidate.fromRegionId === nextRegion),
+        );
+        if (!connection)
+          throw new Error(
+            `Reference route has no physical connection from ${currentRegion} to ${nextRegion}.`,
+          );
+        const passage = navigation.routePassages.find(
+          (candidate) => candidate.connectionId === connection.id,
+        );
+        if (!passage)
+          throw new Error("Reference route is missing a passage witness.");
+        const enteringLocationId =
+          connection.fromRegionId === currentRegion
+            ? passage.fromLocationId
+            : passage.toLocationId;
+        const leavingLocationId =
+          connection.fromRegionId === currentRegion
+            ? passage.toLocationId
+            : passage.fromLocationId;
+        const enteringLocation = routeLocations.get(enteringLocationId);
+        const leavingLocation = routeLocations.get(leavingLocationId);
+        if (!enteringLocation || !leavingLocation)
+          throw new Error(
+            "Reference route is missing physical passage locations.",
+          );
+        distance += physicalTravelLength(currentLocationId, enteringLocationId);
+        distance += Math.hypot(
+          leavingLocation.position.x - enteringLocation.position.x,
+          leavingLocation.position.y - enteringLocation.position.y,
+        );
+        currentLocationId = leavingLocationId;
+        currentRegion = nextRegion;
+      }
+      return (
+        distance +
+        physicalTravelLength(currentLocationId, `route-node:${currentRegion}`)
+      );
+    };
+    const independentlyCalculatedUnavailableSecretDistance =
+      independentRouteLength([
+        "node-0-0",
+        "node-0-1",
+        "node-0-2",
+        "node-1-2",
+        "node-1-1",
+        "node-1-0",
+      ]);
+    const independentlyCalculatedAvailableSecretDistance =
+      independentRouteLength(["node-0-0", "node-1-0"]);
+    const secret = assessCounterfactualPortalBenefit(
+      navigation,
+      { id: "secret-shortcut" },
+      progression,
+    );
+    expect(secret).toMatchObject({
+      status: "eligible",
+      reason: "finite-benefit",
     });
-    expect(secret.status).toBe("eligible");
-    expect(secret.unavailableDistanceMeters).not.toBeNull();
-    expect(secret.availableDistanceMeters).not.toBeNull();
-    if (
-      secret.unavailableDistanceMeters === null ||
-      secret.availableDistanceMeters === null
-    )
-      return;
+    expect(secret.unavailableDistanceMeters).toBeCloseTo(
+      independentlyCalculatedUnavailableSecretDistance,
+      5,
+    );
+    expect(secret.availableDistanceMeters).toBeCloseTo(
+      independentlyCalculatedAvailableSecretDistance,
+      5,
+    );
     expect(
-      secret.unavailableDistanceMeters - secret.availableDistanceMeters,
-    ).toBeGreaterThan(1e-7);
+      assessCounterfactualPortalBenefit(
+        navigation,
+        { id: "secret-shortcut" },
+        progression,
+        { isCancelled: () => true },
+      ),
+    ).toMatchObject({ status: "incomplete", reason: "cancelled" });
+    expect(
+      assessCounterfactualPortalBenefit(
+        navigation,
+        { id: "secret-shortcut" },
+        progression,
+        { maximumStates: 1 },
+      ),
+    ).toMatchObject({ status: "incomplete", reason: "resource-limit" });
 
-    const dependent = assessCounterfactualPortalBenefit(
+    const dependentWithSecrets = assessCounterfactualPortalBenefit(
       navigation,
       { id: "dependent-shortcut" },
-      {
-        progressionMode: "unordered",
-        objectives: [
-          { id: "key", required: true, regionId: "node-0-1", dependencies: [] },
-        ],
-        exitDependencies: ["key"],
-      },
+      progression,
     );
-    expect(["eligible", "ineligible"]).toContain(dependent.status);
-    if (dependent.status === "eligible") {
-      expect(dependent.unavailableDistanceMeters).not.toBeNull();
-      expect(dependent.availableDistanceMeters).not.toBeNull();
-    }
+    const dependentWithoutSecrets = assessCounterfactualPortalBenefit(
+      navigation,
+      { id: "dependent-shortcut" },
+      progression,
+      { secretAvailabilityPolicy: "all-secrets-unavailable" },
+    );
+    const dependentUnavailableDistanceWithSecrets = Math.min(
+      independentRouteLength(["node-0-1", "node-0-2", "node-1-2", "node-1-1"]),
+      independentRouteLength(["node-0-1", "node-0-0", "node-1-0", "node-1-1"]),
+    );
+    const dependentUnavailableDistanceWithoutSecrets = independentRouteLength([
+      "node-0-1",
+      "node-0-2",
+      "node-1-2",
+      "node-1-1",
+    ]);
+    const dependentAvailableDistance = independentRouteLength([
+      "node-0-1",
+      "node-1-1",
+    ]);
+    expect(dependentWithSecrets).toMatchObject({
+      status: "eligible",
+      reason: "finite-benefit",
+    });
+    expect(dependentWithSecrets.unavailableDistanceMeters).toBeCloseTo(
+      dependentUnavailableDistanceWithSecrets,
+      5,
+    );
+    expect(dependentWithSecrets.availableDistanceMeters).toBeCloseTo(
+      dependentAvailableDistance,
+      5,
+    );
+    expect(dependentWithoutSecrets).toMatchObject({
+      status: "eligible",
+      reason: "finite-benefit",
+    });
+    expect(dependentWithoutSecrets.unavailableDistanceMeters).toBeCloseTo(
+      dependentUnavailableDistanceWithoutSecrets,
+      5,
+    );
+    expect(dependentWithoutSecrets.availableDistanceMeters).toBeCloseTo(
+      dependentAvailableDistance,
+      5,
+    );
 
     const threshold = assessCounterfactualPortalBenefit(navigation, {
       id: "missing-portal",
@@ -1051,16 +1295,16 @@ describe("independent 13.2 progression reference fixtures", () => {
           connectedRegionId: "node-0-1",
         },
       });
-      const result = verifySingleWallToggle({
+      const request = {
         designatedWallId: designatedWall.id,
         affectedConnectionId: "reference-edge-passage-1",
-        placementPreference: "automatic",
+        placementPreference: "automatic" as const,
         minimumPassageWidthMeters: 1,
         geometry: baseGeometry,
         topologyWithWall,
         topologyWithoutWall,
         progression: {
-          progressionMode: "unordered",
+          progressionMode: "unordered" as const,
           objectives: [
             {
               id: "key",
@@ -1071,11 +1315,15 @@ describe("independent 13.2 progression reference fixtures", () => {
           ],
           exitDependencies: ["key"],
         },
-        mode,
-        ...(mode === "single-wall-addition"
-          ? { wallToAdd: designatedWall }
-          : {}),
-      });
+      };
+      const result =
+        mode === "single-wall-addition"
+          ? verifySingleWallToggle({
+              ...request,
+              mode: "single-wall-addition",
+              wallToAdd: designatedWall,
+            })
+          : verifySingleWallToggle({ ...request, mode: "single-wall-removal" });
       if (!result.valid) {
         throw new Error(
           `F13.2-09 ${mode} toggle fixture failed: ${JSON.stringify({

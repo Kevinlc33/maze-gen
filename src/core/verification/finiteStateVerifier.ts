@@ -60,6 +60,8 @@ export interface VerificationOptions {
   isCancelled?: () => boolean;
   secretAvailabilityPolicy?:
     "configured-secrets-available" | "all-secrets-unavailable";
+  availableObjectiveActionIds?: readonly string[];
+  unavailablePortalIds?: readonly string[];
 }
 
 export type VerifiedRouteStep =
@@ -83,6 +85,20 @@ type SolvabilityOutcome =
   | { status: "invalid-geometry"; reason: string; exploredStates: 0 }
   | {
       status: "verification-incomplete";
+      reason: "cancelled" | "resource-limit";
+      exploredStates: number;
+    };
+
+export type ObjectiveActionReachabilityResult =
+  | {
+      status: "reachable";
+      completedObjectiveIds: readonly string[];
+      exploredStates: number;
+    }
+  | { status: "unreachable"; exploredStates: number }
+  | { status: "invalid"; reason: string }
+  | {
+      status: "incomplete";
       reason: "cancelled" | "resource-limit";
       exploredStates: number;
     };
@@ -146,6 +162,7 @@ function verificationProvenance(
   secretAvailabilityPolicy:
     | "configured-secrets-available"
     | "all-secrets-unavailable" = "configured-secrets-available",
+  options: VerificationOptions = {},
 ): VerificationProvenance {
   const configurationFingerprint = stableFingerprint(
     JSON.stringify([
@@ -280,6 +297,20 @@ function verificationProvenance(
             ]),
           );
         })();
+  const verificationConstraintsFingerprint =
+    options.availableObjectiveActionIds === undefined &&
+    options.unavailablePortalIds === undefined
+      ? null
+      : stableFingerprint(
+          JSON.stringify([
+            options.availableObjectiveActionIds === undefined
+              ? null
+              : [...options.availableObjectiveActionIds].sort(compareStrings),
+            options.unavailablePortalIds === undefined
+              ? null
+              : [...options.unavailablePortalIds].sort(compareStrings),
+          ]),
+        );
   return {
     candidateId: navigation.candidateId,
     algorithmVersion: FINITE_STATE_VERIFIER_ALGORITHM_VERSION,
@@ -287,6 +318,7 @@ function verificationProvenance(
     progressionFingerprint,
     progressionSchemaVersion: progression?.provenance?.schemaVersion ?? null,
     anchorMappingFingerprint,
+    verificationConstraintsFingerprint,
     secretAvailabilityPolicy,
   };
 }
@@ -326,6 +358,8 @@ export function isFullProgressionRankingEligible(
     actual.anchorMappingFingerprint !== null &&
     actual.anchorMappingFingerprint ===
       expectedProvenance.anchorMappingFingerprint &&
+    (actual.verificationConstraintsFingerprint ?? null) ===
+      (expectedProvenance.verificationConstraintsFingerprint ?? null) &&
     actual.secretAvailabilityPolicy ===
       expectedProvenance.secretAvailabilityPolicy &&
     actual.secretAvailabilityPolicy === "configured-secrets-available"
@@ -341,6 +375,29 @@ export function hasMatchingFullProgressionProvenance(
     result,
     verificationProvenance(navigation, progression),
   );
+}
+
+export function authoredMandatoryObjectiveClosure(
+  configuration: ProgressionVerificationConfig,
+): ReadonlySet<string> {
+  const objectives = new Map(
+    configuration.objectives.map((objective) => [objective.id, objective]),
+  );
+  const closure = new Set<string>();
+  const pending = [
+    ...configuration.objectives
+      .filter((objective) => objective.required)
+      .map((objective) => objective.id),
+    ...configuration.exitDependencies,
+  ];
+  while (pending.length > 0) {
+    const id = pending.shift()!;
+    if (closure.has(id)) continue;
+    closure.add(id);
+    const objective = objectives.get(id);
+    if (objective) pending.push(...objective.dependencies);
+  }
+  return closure;
 }
 
 function validateGraph(graph: VerificationGraph): string | null {
@@ -571,6 +628,72 @@ export function verifySolvability(
   progression: ProgressionVerificationConfig | null,
   options: VerificationOptions = {},
 ): SolvabilityResult {
+  return verifySolvabilityForObjectiveGoal(
+    navigation,
+    progression,
+    options,
+    null,
+  );
+}
+
+export function verifyObjectiveActionReachability(
+  navigation: ValidatedNavigationArtifact,
+  progression: ProgressionVerificationConfig,
+  objectiveIds: readonly string[],
+  options: VerificationOptions = {},
+): ObjectiveActionReachabilityResult {
+  const uniqueObjectiveIds = new Set(objectiveIds);
+  if (
+    uniqueObjectiveIds.size !== objectiveIds.length ||
+    uniqueObjectiveIds.size === 0
+  ) {
+    return {
+      status: "invalid",
+      reason: "Objective-action reachability requires unique objective IDs.",
+    };
+  }
+  const knownObjectiveIds = new Set(
+    progression.objectives.map((objective) => objective.id),
+  );
+  if ([...uniqueObjectiveIds].some((id) => !knownObjectiveIds.has(id))) {
+    return {
+      status: "invalid",
+      reason: "Objective-action reachability references an unknown objective.",
+    };
+  }
+
+  const result = verifySolvabilityForObjectiveGoal(
+    navigation,
+    progression,
+    options,
+    uniqueObjectiveIds,
+  );
+  if (result.status === "solvable") {
+    return {
+      status: "reachable",
+      completedObjectiveIds: result.completedObjectiveIds,
+      exploredStates: result.exploredStates,
+    };
+  }
+  if (result.status === "unsolvable") {
+    return { status: "unreachable", exploredStates: result.exploredStates };
+  }
+  if (result.status === "verification-incomplete") {
+    return {
+      status: "incomplete",
+      reason: result.reason,
+      exploredStates: result.exploredStates,
+    };
+  }
+  return { status: "invalid", reason: result.reason };
+}
+
+function verifySolvabilityForObjectiveGoal(
+  navigation: ValidatedNavigationArtifact,
+  progression: ProgressionVerificationConfig | null,
+  options: VerificationOptions,
+  objectiveGoal: ReadonlySet<string> | null,
+): SolvabilityResult {
   if (!isValidatedNavigationArtifact(navigation)) {
     return unverifiedSolvabilityResult(
       "Physical navigation was not validated from candidate geometry.",
@@ -584,6 +707,7 @@ export function verifySolvability(
     navigation,
     progression,
     secretAvailabilityPolicy,
+    options,
   );
   if (progression) {
     const anchorError = validateAnchorProvenance(navigation, progression);
@@ -599,6 +723,46 @@ export function verifySolvability(
   const portalsById = new Map(
     navigation.portals.map((portal) => [portal.id, portal]),
   );
+  const objectiveIds = new Set(
+    progressionInput.objectives.map((objective) => objective.id),
+  );
+  if (
+    options.availableObjectiveActionIds &&
+    (new Set(options.availableObjectiveActionIds).size !==
+      options.availableObjectiveActionIds.length ||
+      options.availableObjectiveActionIds.some((id) => !objectiveIds.has(id)))
+  ) {
+    return resultWithScope(
+      invalidGeometry(
+        "Objective-action availability references duplicate or unknown objectives.",
+      ),
+      scope,
+      provenance,
+    );
+  }
+  if (
+    options.unavailablePortalIds &&
+    (new Set(options.unavailablePortalIds).size !==
+      options.unavailablePortalIds.length ||
+      options.unavailablePortalIds.some((id) => !portalsById.has(id)))
+  ) {
+    return resultWithScope(
+      invalidGeometry(
+        "Portal availability references duplicate or unknown portals.",
+      ),
+      scope,
+      provenance,
+    );
+  }
+  if (objectiveGoal && [...objectiveGoal].some((id) => !objectiveIds.has(id))) {
+    return resultWithScope(
+      invalidGeometry(
+        "Objective-action reachability references an unknown objective.",
+      ),
+      scope,
+      provenance,
+    );
+  }
   const connections: VerificationConnection[] = [];
   for (const connection of navigation.connections) {
     if (connection.portalId && !portalsById.has(connection.portalId)) {
@@ -657,7 +821,7 @@ export function verifySolvability(
     secretAvailabilityPolicy,
   };
   return resultWithScope(
-    verifyValidatedGraph(graph, options),
+    verifyValidatedGraph(graph, options, objectiveGoal),
     scope,
     provenance,
   );
@@ -666,6 +830,7 @@ export function verifySolvability(
 function verifyValidatedGraph(
   graph: VerificationGraph,
   options: VerificationOptions = {},
+  objectiveGoal: ReadonlySet<string> | null = null,
 ): SolvabilityOutcome {
   const invalidReason = validateGraph(graph);
   if (invalidReason) return invalidGeometry(invalidReason);
@@ -686,6 +851,11 @@ function verifyValidatedGraph(
   const objectivesById = new Map(
     graph.objectives.map((objective) => [objective.id, objective]),
   );
+  const actionAvailability =
+    options.availableObjectiveActionIds === undefined
+      ? null
+      : new Set(options.availableObjectiveActionIds);
+  const unavailablePortalIds = new Set(options.unavailablePortalIds ?? []);
   const adjacency = new Map<string, VerificationConnection[]>();
   for (const regionId of graph.regions) adjacency.set(regionId, []);
   for (const connection of graph.connections) {
@@ -721,11 +891,12 @@ function verifyValidatedGraph(
     const completedObjectiveIds = Object.keys(
       node.state.completionFlags,
     ).filter((id) => node.state.completionFlags[id]);
-    if (
-      node.regionId === graph.exitRegionId &&
-      controller.requiredObjectivesComplete(node.state) &&
-      graph.exitDependencies.every((id) => node.state.completionFlags[id])
-    ) {
+    const completionReached = objectiveGoal
+      ? [...objectiveGoal].every((id) => node.state.completionFlags[id])
+      : node.regionId === graph.exitRegionId &&
+        controller.requiredObjectivesComplete(node.state) &&
+        graph.exitDependencies.every((id) => node.state.completionFlags[id]);
+    if (completionReached) {
       return {
         status: "solvable",
         regionPath: regionPath(nodes, node.key),
@@ -743,12 +914,13 @@ function verifyValidatedGraph(
       const completedSet = new Set(completedObjectiveIds);
       if (
         connection.portal &&
-        !evaluateDoorAccess(
-          connection.portal,
-          completedSet,
-          graph.minimumPassageWidthMeters,
-          graph.secretAvailabilityPolicy,
-        ).traversable
+        (unavailablePortalIds.has(connection.portal.id) ||
+          !evaluateDoorAccess(
+            connection.portal,
+            completedSet,
+            graph.minimumPassageWidthMeters,
+            graph.secretAvailabilityPolicy,
+          ).traversable)
       ) {
         continue;
       }
@@ -778,6 +950,7 @@ function verifyValidatedGraph(
     }
 
     for (const objectiveId of controller.availableObjectiveIds(node.state)) {
+      if (actionAvailability && !actionAvailability.has(objectiveId)) continue;
       const objective = objectivesById.get(objectiveId);
       if (objective?.regionId !== node.regionId) continue;
       const nextState = controller.completeObjective(node.state, objectiveId);

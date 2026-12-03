@@ -22,11 +22,14 @@ import {
 import { constructAllocatedGeometry } from "../geometry/allocatedConstruction";
 import { assessCounterfactualPortalBenefit } from "./typedPortalSemantics";
 import {
+  authoredMandatoryObjectiveClosure,
+  hasMatchingFullProgressionProvenance,
   isFullProgressionRankingEligible,
   verifySolvability,
   type ProgressionVerificationConfig,
   type SolvabilityResult,
 } from "../verification/finiteStateVerifier";
+export { authoredMandatoryObjectiveClosure } from "../verification/finiteStateVerifier";
 import { analyzeDifficultyMetrics } from "../optimization/difficultyMetrics";
 import {
   compareDifficultyRankEntries,
@@ -161,56 +164,30 @@ function candidateCountFor(config: MazeConfig): number {
   return 50;
 }
 
-export function authoredMandatoryObjectiveClosure(
-  configuration: ProgressionVerificationConfig,
-): ReadonlySet<string> {
-  const objectives = new Map(
-    configuration.objectives.map((objective) => [objective.id, objective]),
-  );
-  const closure = new Set<string>();
-  const pending = [
-    ...configuration.objectives
-      .filter((objective) => objective.required)
-      .map((objective) => objective.id),
-    ...configuration.exitDependencies,
-  ];
-  while (pending.length > 0) {
-    const id = pending.shift()!;
-    if (closure.has(id)) continue;
-    closure.add(id);
-    const objective = objectives.get(id);
-    if (objective) pending.push(...objective.dependencies);
-  }
-  return closure;
-}
-
-export function hasMandatoryClosureCompletionWitness(
+export function verifyMandatoryClosureCompletionWitness(
   navigation: ValidatedNavigationArtifact,
   progression: ProgressionVerificationConfig,
   isCancelled: () => boolean = () => false,
-): boolean {
+  knownFullProgressionWitness?: SolvabilityResult,
+): SolvabilityResult {
   const closure = authoredMandatoryObjectiveClosure(progression);
-  const objectives = progression.objectives
-    .filter((objective) => closure.has(objective.id))
-    .map((objective) => ({
-      ...objective,
-      dependencies: [...objective.dependencies],
-    }));
-  const restricted: ProgressionVerificationConfig = {
-    progressionMode: progression.progressionMode,
-    objectives,
-    exitDependencies: progression.exitDependencies.filter((id) =>
-      closure.has(id),
-    ),
-    orderedRequiredObjectiveIds:
-      progression.orderedRequiredObjectiveIds?.filter((id) => closure.has(id)),
-    provenance: progression.provenance,
-  };
-  const witness = verifySolvability(navigation, restricted, {
+  if (
+    closure.size === progression.objectives.length &&
+    knownFullProgressionWitness &&
+    hasMatchingFullProgressionProvenance(
+      navigation,
+      progression,
+      knownFullProgressionWitness,
+    )
+  ) {
+    // When every configured action is in the closure, this witness is already closure-only.
+    return knownFullProgressionWitness;
+  }
+  return verifySolvability(navigation, progression, {
     secretAvailabilityPolicy: "configured-secrets-available",
     isCancelled,
+    availableObjectiveActionIds: [...closure],
   });
-  return witness.status === "solvable" && witness.provenance !== null;
 }
 
 function snapshotConfiguration(
@@ -624,6 +601,11 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
         let verification = verifySolvability(
           physical.validatedNavigation,
           progression,
+          {
+            isCancelled: () =>
+              run.terminalReason === "cancelled" ||
+              run.terminalReason === "superseded",
+          },
         );
         if (verification.status === "verification-incomplete") {
           resourceLimitMessage =
@@ -699,20 +681,32 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
           );
           return;
         }
-        if (
-          progression &&
-          !hasMandatoryClosureCompletionWitness(
+        if (progression) {
+          const closureWitness = verifyMandatoryClosureCompletionWitness(
             selectedNavigation,
             progression,
             () =>
               run.terminalReason === "cancelled" ||
               run.terminalReason === "superseded",
-          )
-        ) {
-          rejectionReasons.push(
-            `Candidate ${index} has no valid completion witness restricted to the authored mandatory objective closure.`,
+            selectedVerification,
           );
-          return;
+          if (closureWitness.status === "verification-incomplete") {
+            if (
+              closureWitness.reason === "cancelled" &&
+              cancellationReason(run)
+            ) {
+              return;
+            }
+            resourceLimitMessage =
+              "Mandatory-closure solvability verification did not complete.";
+            return;
+          }
+          if (closureWitness.status !== "solvable") {
+            rejectionReasons.push(
+              `Candidate ${index} has no valid completion witness restricted to the authored mandatory objective closure.`,
+            );
+            return;
+          }
         }
         const configuredProgression =
           configuration.progressionInput.status === "configured"
@@ -828,16 +822,43 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
                     run.terminalReason === "superseded",
                 },
               );
-              if (
-                verification.status !== "solvable" ||
-                !hasMandatoryClosureCompletionWitness(
-                  physical.validatedNavigation,
-                  progression,
-                  () =>
-                    run.terminalReason === "cancelled" ||
-                    run.terminalReason === "superseded",
-                )
-              ) {
+              if (verification.status === "verification-incomplete") {
+                if (
+                  verification.reason === "cancelled" &&
+                  cancellationReason(run)
+                ) {
+                  return;
+                }
+                resourceLimitMessage =
+                  "Finalized solvability verification did not complete.";
+                return;
+              }
+              if (verification.status !== "solvable") {
+                rejectionReasons.push(
+                  `Candidate ${index} has no valid finalized matching-provenance completion witness.`,
+                );
+                return;
+              }
+              const closureWitness = verifyMandatoryClosureCompletionWitness(
+                physical.validatedNavigation,
+                progression,
+                () =>
+                  run.terminalReason === "cancelled" ||
+                  run.terminalReason === "superseded",
+                verification,
+              );
+              if (closureWitness.status === "verification-incomplete") {
+                if (
+                  closureWitness.reason === "cancelled" &&
+                  cancellationReason(run)
+                ) {
+                  return;
+                }
+                resourceLimitMessage =
+                  "Finalized mandatory-closure verification did not complete.";
+                return;
+              }
+              if (closureWitness.status !== "solvable") {
                 rejectionReasons.push(
                   `Candidate ${index} has no valid finalized matching-provenance completion witness.`,
                 );
@@ -942,6 +963,19 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
                   run.terminalReason === "superseded",
               },
             );
+            if (benefit.status === "incomplete") {
+              if (benefit.reason === "cancelled") {
+                const terminalReason = cancellationReason(run);
+                if (terminalReason) return;
+                resourceLimitMessage = "Typed portal assessment was cancelled.";
+              } else {
+                resourceLimitMessage =
+                  benefit.reason === "resource-limit"
+                    ? "Typed portal physical route assessment reached its resource limit."
+                    : "Typed portal physical route evidence is incomplete.";
+              }
+              return;
+            }
             if (benefit.status !== "eligible") {
               rejectionReasons.push(
                 `Candidate ${index} typed portal ${portal.id} has no meaningful measured benefit (${benefit.reason}).`,
@@ -1081,16 +1115,26 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
             );
             return;
           }
-          if (
-            !hasMandatoryClosureCompletionWitness(
-              togglePair?.withoutWall.navigation ??
-                physical.validatedNavigation,
-              progression,
-              () =>
-                run.terminalReason === "cancelled" ||
-                run.terminalReason === "superseded",
-            )
-          ) {
+          const closureWitness = verifyMandatoryClosureCompletionWitness(
+            togglePair?.withoutWall.navigation ?? physical.validatedNavigation,
+            progression,
+            () =>
+              run.terminalReason === "cancelled" ||
+              run.terminalReason === "superseded",
+            verification,
+          );
+          if (closureWitness.status === "verification-incomplete") {
+            if (
+              closureWitness.reason === "cancelled" &&
+              cancellationReason(run)
+            ) {
+              return;
+            }
+            resourceLimitMessage =
+              "Mandatory-closure solvability verification did not complete.";
+            return;
+          }
+          if (closureWitness.status !== "solvable") {
             rejectionReasons.push(
               `Candidate ${index} has no valid completion witness restricted to the authored mandatory objective closure.`,
             );

@@ -38,6 +38,7 @@ export interface VerificationProvenance {
   progressionFingerprint: string | null;
   progressionSchemaVersion: 1 | null;
   anchorMappingFingerprint: string | null;
+  verificationConstraintsFingerprint?: string | null;
   secretAvailabilityPolicy?:
     "configured-secrets-available" | "all-secrets-unavailable" | null;
 }
