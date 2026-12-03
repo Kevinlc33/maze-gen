@@ -87,11 +87,23 @@ export function createProjectPayload(
   snapshot: ConfigurationSnapshot,
 ): PersistencePayload {
   assertProgressionResourceBudget(snapshot.progressionInput);
+  // Modification impact evidence embeds full analysis states per entry and is
+  // always regenerated after import, so it is not persisted.
+  const persistedCandidate: RenderedCandidate = {
+    ...candidate,
+    modificationCandidates: {
+      status: "unavailable",
+      entries: [],
+      reason: candidate.progression
+        ? "Modification evidence must be regenerated after import."
+        : "Explicit progression configuration is required.",
+    },
+  };
   return {
     schemaVersion: PROJECT_SCHEMA_VERSION,
     generatorAlgorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
     snapshot,
-    candidate,
+    candidate: persistedCandidate,
   };
 }
 

@@ -12,6 +12,7 @@ import type {
 } from "./models";
 import type { IntendedTopology, TopologyEdge } from "../topology/generator";
 import { resolvePerimeterEndpoints, validateEndpoints } from "./endpoints";
+import { validatePortalAssignments } from "./portalAssignments";
 
 export { ORTHOGONAL_CONSTRUCTION_ALGORITHM_VERSION } from "../algorithmVersions";
 
@@ -330,6 +331,7 @@ export function constructOrthogonalGeometry(
       });
     }
   }
+  issues.push(...validatePortalAssignments(topology, options.portals ?? []));
 
   if (issues.length > 0) {
     return {

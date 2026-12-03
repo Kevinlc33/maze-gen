@@ -10,12 +10,12 @@ import { verifySolvability } from "./finiteStateVerifier";
 import { analyzeProgressionRoutes } from "./progressionRouteAnalysis";
 import {
   isValidatedNavigationArtifact,
-  validatePhysicalCandidate,
+  validateModificationImpactCandidate,
 } from "../navigation/physicalNavigation";
 
 vi.mock("../navigation/physicalNavigation", () => ({
   isValidatedNavigationArtifact: vi.fn(() => true),
-  validatePhysicalCandidate: vi.fn(),
+  validateModificationImpactCandidate: vi.fn(),
 }));
 
 vi.mock("./finiteStateVerifier", () => ({
@@ -160,7 +160,9 @@ beforeEach(() => {
 
 describe("physical modification adapter guards", () => {
   it("rejects a baseline portal with no validated passage association", () => {
-    vi.mocked(validatePhysicalCandidate).mockReturnValue(fakeValidation([]));
+    vi.mocked(validateModificationImpactCandidate).mockReturnValue(
+      fakeValidation([]),
+    );
 
     const result = analyzePhysicalModificationImpact(request());
 
@@ -187,7 +189,7 @@ describe("physical modification adapter guards", () => {
       },
       portalId: "existing-door",
     };
-    vi.mocked(validatePhysicalCandidate)
+    vi.mocked(validateModificationImpactCandidate)
       .mockReturnValueOnce(fakeValidation([connection]))
       .mockReturnValueOnce(
         fakeValidation([{ ...connection, portalId: undefined }]),

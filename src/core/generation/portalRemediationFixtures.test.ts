@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { ProgressionConfigurationV1 } from "../domain/types";
 import { DEFAULT_MAZE_CONFIG } from "../config/defaults";
 import { generateIntendedTopology } from "../topology/generator";
+import { constructAllocatedGeometry } from "../geometry/allocatedConstruction";
+import { allocatePhysicalGrid } from "../geometry/physicalAllocation";
 import {
   constructOrthogonalGeometry,
   type OrthogonalPortalAssignment,
@@ -12,11 +14,11 @@ import { validatePhysicalCandidate } from "../navigation/physicalNavigation";
 import {
   finalizeOrdinaryPortalMappings,
   planCandidateAnchorMappings,
+  resolveCandidateAnchorMappings,
 } from "./progressionAnchors";
 import {
   assessCounterfactualPortalBenefit,
   compareTypedPortalSavings,
-  type TypedPortalAssessment,
 } from "./typedPortalSemantics";
 import {
   authoredMandatoryObjectiveClosure,
@@ -27,9 +29,10 @@ import {
   isFullProgressionRankingEligible,
   verifySolvability,
 } from "../verification/finiteStateVerifier";
-import { encloseFixture } from "../geometry/enclosedFixture.test-utils";
-import type { MazeGeometry, StraightWall } from "../geometry/models";
+import { evaluateDoorAccess } from "../verification/doorAccess";
+import type { DoorPortal } from "../geometry/models";
 import { verifySingleWallToggle } from "../verification/wallToggle";
+import { wallForProductionConnection } from "./productionWallToggle";
 import {
   isObjectiveLocationEligible,
   planDeterministicObjectiveLocations,
@@ -64,6 +67,7 @@ function validatedFixture(
   if (!construction.geometry) {
     throw new Error("Independent fixture construction must succeed.");
   }
+
   const validation = validatePhysicalCandidate(
     topology,
     construction.geometry,
@@ -77,6 +81,23 @@ function validatedFixture(
     );
   }
   return validation.validatedNavigation;
+}
+
+function mutableDoorPortal(
+  portal: ValidatedNavigationArtifact["portals"][number],
+): DoorPortal {
+  return {
+    id: portal.id,
+    kind: "portal",
+    type: portal.type,
+    position: { x: portal.position.x, y: portal.position.y },
+    widthMeters: portal.widthMeters,
+    connectedRegionIds: [
+      portal.connectedRegionIds[0],
+      portal.connectedRegionIds[1],
+    ],
+    dependencies: [...portal.dependencies],
+  };
 }
 
 describe("independent 13.2 progression reference fixtures", () => {
@@ -701,38 +722,35 @@ describe("independent 13.2 progression reference fixtures", () => {
         { id: "B-E", from: "node-0-1", to: "node-1-1", kind: "corridor" },
       ],
     };
-    const construction = constructOrthogonalGeometry(
-      topology,
-      {
-        ...DEFAULT_MAZE_CONFIG,
-        widthMeters: 30,
-        depthMeters: 20,
-        wallThicknessMeters: 1,
-        minimumPassageWidthMeters: 1,
-        constructionIncrementMeters: 0.5,
-        targetTopologyNodes: 6,
-        seed: "physical-shortcut-reference",
-        entrancePlacement: { wall: "west", position: "start" },
-        exitPlacement: { wall: "east", position: "end" },
-      },
-      {
-        portals: [
-          {
-            id: "secret-shortcut",
-            type: "secret",
-            dependencies: [],
-            fromRegionId: "node-0-0",
-            toRegionId: "node-1-0",
-          },
-          {
-            id: "dependent-shortcut",
-            topologyEdgeId: "B-E",
-            type: "subgoal-dependent",
-            dependencies: ["key"],
-          },
-        ],
-      },
-    );
+    const geometryConfig = {
+      ...DEFAULT_MAZE_CONFIG,
+      widthMeters: 30,
+      depthMeters: 20,
+      wallThicknessMeters: 1,
+      minimumPassageWidthMeters: 1,
+      constructionIncrementMeters: 0.5,
+      targetTopologyNodes: 6,
+      seed: "physical-shortcut-reference",
+      entrancePlacement: { wall: "west" as const, position: "start" as const },
+      exitPlacement: { wall: "east" as const, position: "end" as const },
+    };
+    const construction = constructOrthogonalGeometry(topology, geometryConfig, {
+      portals: [
+        {
+          id: "secret-shortcut",
+          type: "secret",
+          dependencies: [],
+          fromRegionId: "node-0-0",
+          toRegionId: "node-1-0",
+        },
+        {
+          id: "dependent-shortcut",
+          topologyEdgeId: "B-E",
+          type: "subgoal-dependent",
+          dependencies: ["key"],
+        },
+      ],
+    });
     if (!construction.geometry)
       throw new Error(JSON.stringify(construction.issues));
     const validation = validatePhysicalCandidate(
@@ -768,14 +786,12 @@ describe("independent 13.2 progression reference fixtures", () => {
       ],
       exitDependencies: [],
     };
-    const routeLocations = new Map(
-      navigation.routeLocations.map((location) => [location.id, location]),
-    );
     const physicalTravelLength = (
+      routeNavigation: ValidatedNavigationArtifact,
       fromLocationId: string,
       toLocationId: string,
     ) => {
-      const travel = navigation.routeTravel.find(
+      const travel = routeNavigation.routeTravel.find(
         (candidate) =>
           candidate.fromLocationId === fromLocationId &&
           candidate.toLocationId === toLocationId,
@@ -787,12 +803,21 @@ describe("independent 13.2 progression reference fixtures", () => {
         return length + Math.hypot(point.x - previous.x, point.y - previous.y);
       }, 0);
     };
-    const independentRouteLength = (regions: readonly string[]) => {
+    const independentRouteLength = (
+      routeNavigation: ValidatedNavigationArtifact,
+      regions: readonly string[],
+    ) => {
+      const routeLocations = new Map(
+        routeNavigation.routeLocations.map((location) => [
+          location.id,
+          location,
+        ]),
+      );
       let distance = 0;
       let currentRegion = regions[0];
       let currentLocationId = `route-node:${currentRegion}`;
       for (const nextRegion of regions.slice(1)) {
-        const connection = navigation.connections.find(
+        const connection = routeNavigation.connections.find(
           (candidate) =>
             (candidate.fromRegionId === currentRegion &&
               candidate.toRegionId === nextRegion) ||
@@ -803,7 +828,7 @@ describe("independent 13.2 progression reference fixtures", () => {
           throw new Error(
             `Reference route has no physical connection from ${currentRegion} to ${nextRegion}.`,
           );
-        const passage = navigation.routePassages.find(
+        const passage = routeNavigation.routePassages.find(
           (candidate) => candidate.connectionId === connection.id,
         );
         if (!passage)
@@ -822,7 +847,11 @@ describe("independent 13.2 progression reference fixtures", () => {
           throw new Error(
             "Reference route is missing physical passage locations.",
           );
-        distance += physicalTravelLength(currentLocationId, enteringLocationId);
+        distance += physicalTravelLength(
+          routeNavigation,
+          currentLocationId,
+          enteringLocationId,
+        );
         distance += Math.hypot(
           leavingLocation.position.x - enteringLocation.position.x,
           leavingLocation.position.y - enteringLocation.position.y,
@@ -832,11 +861,15 @@ describe("independent 13.2 progression reference fixtures", () => {
       }
       return (
         distance +
-        physicalTravelLength(currentLocationId, `route-node:${currentRegion}`)
+        physicalTravelLength(
+          routeNavigation,
+          currentLocationId,
+          `route-node:${currentRegion}`,
+        )
       );
     };
     const independentlyCalculatedUnavailableSecretDistance =
-      independentRouteLength([
+      independentRouteLength(navigation, [
         "node-0-0",
         "node-0-1",
         "node-0-2",
@@ -845,7 +878,7 @@ describe("independent 13.2 progression reference fixtures", () => {
         "node-1-0",
       ]);
     const independentlyCalculatedAvailableSecretDistance =
-      independentRouteLength(["node-0-0", "node-1-0"]);
+      independentRouteLength(navigation, ["node-0-0", "node-1-0"]);
     const secret = assessCounterfactualPortalBenefit(
       navigation,
       { id: "secret-shortcut" },
@@ -892,16 +925,24 @@ describe("independent 13.2 progression reference fixtures", () => {
       { secretAvailabilityPolicy: "all-secrets-unavailable" },
     );
     const dependentUnavailableDistanceWithSecrets = Math.min(
-      independentRouteLength(["node-0-1", "node-0-2", "node-1-2", "node-1-1"]),
-      independentRouteLength(["node-0-1", "node-0-0", "node-1-0", "node-1-1"]),
+      independentRouteLength(navigation, [
+        "node-0-1",
+        "node-0-2",
+        "node-1-2",
+        "node-1-1",
+      ]),
+      independentRouteLength(navigation, [
+        "node-0-1",
+        "node-0-0",
+        "node-1-0",
+        "node-1-1",
+      ]),
     );
-    const dependentUnavailableDistanceWithoutSecrets = independentRouteLength([
-      "node-0-1",
-      "node-0-2",
-      "node-1-2",
-      "node-1-1",
-    ]);
-    const dependentAvailableDistance = independentRouteLength([
+    const dependentUnavailableDistanceWithoutSecrets = independentRouteLength(
+      navigation,
+      ["node-0-1", "node-0-2", "node-1-2", "node-1-1"],
+    );
+    const dependentAvailableDistance = independentRouteLength(navigation, [
       "node-0-1",
       "node-1-1",
     ]);
@@ -936,33 +977,151 @@ describe("independent 13.2 progression reference fixtures", () => {
     expect(threshold.status).toBe("ineligible");
     expect(threshold.reason).toBe("missing-navigation-passage");
 
-    const largerSavings: TypedPortalAssessment = secret;
-    const smallerSavings: TypedPortalAssessment = {
+    const competitionTopology: IntendedTopology = {
+      ...topology,
+      edges: topology.edges.filter((edge) => edge.id !== "B-E"),
+    };
+    const buildCompetitionNavigation = (
+      portalId: string,
+      fromRegionId: string,
+      toRegionId: string,
+    ): ValidatedNavigationArtifact => {
+      const candidate = constructOrthogonalGeometry(
+        competitionTopology,
+        geometryConfig,
+        {
+          portals: [
+            {
+              id: portalId,
+              type: "secret",
+              dependencies: [],
+              fromRegionId,
+              toRegionId,
+            },
+          ],
+        },
+      );
+      if (!candidate.geometry) {
+        throw new Error(
+          `Competing shortcut construction failed: ${JSON.stringify(candidate.issues)}`,
+        );
+      }
+      const validation = validatePhysicalCandidate(
+        competitionTopology,
+        candidate.geometry,
+        1,
+      );
+      if (!validation.validatedNavigation) {
+        throw new Error(
+          `Competing shortcut did not validate: ${JSON.stringify(validation.navigation.issues)}`,
+        );
+      }
+      return validation.validatedNavigation;
+    };
+    const largerShortcut = buildCompetitionNavigation(
+      "larger-shortcut",
+      "node-0-0",
+      "node-1-0",
+    );
+    const smallerShortcut = buildCompetitionNavigation(
+      "smaller-shortcut",
+      "node-0-1",
+      "node-1-1",
+    );
+    const largerAssessment = assessCounterfactualPortalBenefit(
+      largerShortcut,
+      { id: "larger-shortcut" },
+      progression,
+    );
+    const smallerAssessment = assessCounterfactualPortalBenefit(
+      smallerShortcut,
+      { id: "smaller-shortcut" },
+      progression,
+    );
+    expect(largerAssessment).toMatchObject({
       status: "eligible",
       reason: "finite-benefit",
-      unavailableDistanceMeters: secret.unavailableDistanceMeters ?? 0,
-      availableDistanceMeters: (secret.availableDistanceMeters ?? 0) + 1,
-    };
+    });
+    expect(smallerAssessment).toMatchObject({
+      status: "eligible",
+      reason: "finite-benefit",
+    });
+    const independentlyCalculatedLargerSavings =
+      independentRouteLength(largerShortcut, [
+        "node-0-0",
+        "node-0-1",
+        "node-0-2",
+        "node-1-2",
+        "node-1-1",
+        "node-1-0",
+      ]) - independentRouteLength(largerShortcut, ["node-0-0", "node-1-0"]);
+    const independentlyCalculatedSmallerSavings =
+      independentRouteLength(smallerShortcut, [
+        "node-0-1",
+        "node-0-2",
+        "node-1-2",
+        "node-1-1",
+      ]) - independentRouteLength(smallerShortcut, ["node-0-1", "node-1-1"]);
+    expect(largerAssessment.unavailableDistanceMeters).toBeCloseTo(
+      independentRouteLength(largerShortcut, [
+        "node-0-0",
+        "node-0-1",
+        "node-0-2",
+        "node-1-2",
+        "node-1-1",
+        "node-1-0",
+      ]),
+      5,
+    );
+    expect(largerAssessment.availableDistanceMeters).toBeCloseTo(
+      independentRouteLength(largerShortcut, ["node-0-0", "node-1-0"]),
+      5,
+    );
+    expect(smallerAssessment.unavailableDistanceMeters).toBeCloseTo(
+      independentRouteLength(smallerShortcut, [
+        "node-0-1",
+        "node-0-2",
+        "node-1-2",
+        "node-1-1",
+      ]),
+      5,
+    );
+    expect(smallerAssessment.availableDistanceMeters).toBeCloseTo(
+      independentRouteLength(smallerShortcut, ["node-0-1", "node-1-1"]),
+      5,
+    );
+    expect(independentlyCalculatedLargerSavings).toBeGreaterThan(
+      independentlyCalculatedSmallerSavings,
+    );
     expect(
-      compareTypedPortalSavings(largerSavings, smallerSavings),
+      compareTypedPortalSavings(largerAssessment, smallerAssessment),
     ).toBeLessThan(0);
   });
 
-  it.each(["maze", "labyrinth", "hybrid"] as const)(
-    "F13.2-05 constructs and conclusively validates typed interfaces in %s topology",
-    (mode) => {
+  it.each(
+    ["maze", "labyrinth", "hybrid"].flatMap((mode) =>
+      (["secret", "permanently-inaccessible"] as const).map((type) => ({
+        mode: mode as "maze" | "labyrinth" | "hybrid",
+        type,
+      })),
+    ),
+  )(
+    "F13.2-05 physically constructs and validates a new $type connection in $mode topology",
+    ({ mode, type }) => {
       const topology = generateIntendedTopology({
         rows: 2,
         columns: 2,
         mode,
         seed: `typed-fixture-${mode}`,
+        ...(mode === "labyrinth"
+          ? {
+              entranceNodeId: "node-0-0",
+              exitNodeId: "node-1-0",
+            }
+          : {}),
       });
-      const edge =
-        topology.edges.find(
-          (candidate) =>
-            candidate.from === "node-0-0" && candidate.to === "node-0-1",
-        ) ?? topology.edges[0];
-      if (!edge) throw new Error("Fixture requires a physical typed passage.");
+      expect(topology.generationIssue).toBeUndefined();
+      const baseEdges = topology.edges.map((edge) => ({ ...edge }));
       const progression: ProgressionConfigurationV1 = {
         schemaVersion: 1,
         mode: "unordered",
@@ -970,9 +1129,9 @@ describe("independent 13.2 progression reference fixtures", () => {
         objectives: [],
         portals: [
           {
-            id: "secret",
+            id: "typed",
             anchorId: "shortcut",
-            type: "secret",
+            type,
             dependencies: [],
           },
         ],
@@ -985,15 +1144,226 @@ describe("independent 13.2 progression reference fixtures", () => {
       );
       expect(plan.status).toBe("resolved");
       if (plan.status !== "resolved") return;
-      const navigation = validatedFixture(
-        `typed-fixture-${mode}`,
-        mode,
+      const assignment = plan.portalAssignments[0];
+      if (!assignment?.fromRegionId || !assignment.toRegionId) {
+        throw new Error(
+          "Fixture requires a newly planned physical connection.",
+        );
+      }
+      expect(assignment.topologyEdgeId).toBeUndefined();
+      expect(
+        topology.edges.some(
+          (edge) =>
+            [edge.from, edge.to].sort().join("|") ===
+            [assignment.fromRegionId, assignment.toRegionId].sort().join("|"),
+        ),
+      ).toBe(false);
+      const config = {
+        ...DEFAULT_MAZE_CONFIG,
+        widthMeters: 40,
+        depthMeters: 40,
+        wallThicknessMeters: 1,
+        minimumPassageWidthMeters: 1,
+        constructionIncrementMeters: 0.5,
+        targetTopologyNodes: topology.nodes.length,
+        seed: topology.seed,
+      };
+      const allocation = allocatePhysicalGrid(topology, config, []);
+      expect(allocation).not.toBeNull();
+      if (!allocation) return;
+      const construction = constructAllocatedGeometry(
+        topology,
+        config,
+        allocation,
         plan.portalAssignments,
       );
-      expect(navigation.regions.length).toBeGreaterThan(0);
+      expect(construction.geometry).not.toBeNull();
+      if (!construction.geometry) return;
+      const validation = validatePhysicalCandidate(
+        topology,
+        construction.geometry,
+        1,
+      );
+      expect(validation.status).toBe("valid");
+      expect(validation.validatedNavigation).not.toBeNull();
+      if (!validation.validatedNavigation) return;
+      const navigation = validation.validatedNavigation;
+      expect(topology.edges).toEqual(baseEdges);
+      expect(navigation.connections).toContainEqual(
+        expect.objectContaining({
+          portalId: "typed",
+          fromRegionId: assignment.fromRegionId,
+          toRegionId: assignment.toRegionId,
+        }),
+      );
+      expect(navigation.boundaryEvidence).toContainEqual(
+        expect.objectContaining({
+          from: assignment.fromRegionId,
+          to: assignment.toRegionId,
+          expectedTraversable: false,
+          physicallyTraversable: true,
+        }),
+      );
+      for (const edge of topology.edges) {
+        expect(
+          navigation.boundaryEvidence.find(
+            (boundary) =>
+              [boundary.from, boundary.to].sort().join("|") ===
+              [edge.from, edge.to].sort().join("|"),
+          ),
+        ).toMatchObject({
+          expectedTraversable: true,
+          physicallyTraversable: true,
+        });
+      }
+      const typedPortal = navigation.portals.find(({ id }) => id === "typed");
+      expect(typedPortal).toMatchObject({
+        type,
+        connectedRegionIds: [assignment.fromRegionId, assignment.toRegionId],
+        widthMeters: expect.any(Number),
+      });
+      if (!typedPortal) return;
+      const benefit = assessCounterfactualPortalBenefit(navigation, {
+        id: "typed",
+      });
+      expect(benefit).toMatchObject({
+        status: "eligible",
+        reason: "finite-benefit",
+      });
+      expect(benefit.unavailableDistanceMeters).toBeGreaterThan(
+        (benefit.availableDistanceMeters ?? 0) + 1e-7,
+      );
+      if (type === "permanently-inaccessible") {
+        expect(
+          evaluateDoorAccess(mutableDoorPortal(typedPortal), new Set(), 1),
+        ).toMatchObject({
+          traversable: false,
+          reason: "permanently-inaccessible",
+        });
+      }
+    },
+  );
+
+  it.each(["maze", "labyrinth", "hybrid"] as const)(
+    "constructs an achievable dependent shortcut in %s topology",
+    (mode) => {
+      const topology = generateIntendedTopology({
+        rows: 2,
+        columns: 2,
+        mode,
+        seed: `dependent-shortcut-${mode}`,
+        ...(mode === "labyrinth"
+          ? {
+              entranceNodeId: "node-0-0",
+              exitNodeId: "node-1-0",
+            }
+          : {}),
+      });
+      expect(topology.generationIssue).toBeUndefined();
+      const configuration: ProgressionConfigurationV1 = {
+        schemaVersion: 1,
+        mode: "unordered",
+        anchors: [
+          { id: "key-location", kind: "objective-location" },
+          { id: "shortcut-location", kind: "portal-location" },
+        ],
+        objectives: [
+          {
+            id: "key",
+            anchorId: "key-location",
+            required: true,
+            dependencies: [],
+          },
+        ],
+        portals: [
+          {
+            id: "dependent-shortcut",
+            anchorId: "shortcut-location",
+            type: "subgoal-dependent",
+            dependencies: ["key"],
+          },
+        ],
+        exitDependencies: [],
+      };
+      const plan = planCandidateAnchorMappings(
+        configuration,
+        topology,
+        `dependent-shortcut-${mode}`,
+      );
+      expect(plan.status).toBe("resolved");
+      if (plan.status !== "resolved") return;
+      const config = {
+        ...DEFAULT_MAZE_CONFIG,
+        widthMeters: 40,
+        depthMeters: 40,
+        wallThicknessMeters: 1,
+        minimumPassageWidthMeters: 1,
+        constructionIncrementMeters: 0.5,
+        targetTopologyNodes: topology.nodes.length,
+        seed: topology.seed,
+      };
+      const allocation = allocatePhysicalGrid(topology, config, []);
+      expect(allocation).not.toBeNull();
+      if (!allocation) return;
+      const construction = constructAllocatedGeometry(
+        topology,
+        config,
+        allocation,
+        plan.portalAssignments,
+      );
+      expect(construction.geometry).not.toBeNull();
+      if (!construction.geometry) return;
+      const validation = validatePhysicalCandidate(
+        topology,
+        construction.geometry,
+        1,
+      );
+      expect(validation.status).toBe("valid");
+      expect(validation.validatedNavigation).not.toBeNull();
+      if (!validation.validatedNavigation) return;
+      const resolution = resolveCandidateAnchorMappings(
+        configuration,
+        plan.mappings,
+        validation.validatedNavigation,
+      );
+      expect(resolution.status).toBe("resolved");
+      if (resolution.status !== "resolved") return;
+      const navigation = validation.validatedNavigation;
+      const progression: ProgressionVerificationConfig = {
+        progressionMode: resolution.progression.progressionMode,
+        objectives: resolution.progression.objectives,
+        exitDependencies: resolution.progression.exitDependencies,
+      };
+      const prerequisiteOutcome = verifySolvability(navigation, progression, {
+        unavailablePortalIds: ["dependent-shortcut"],
+      });
+      expect(prerequisiteOutcome.status).toBe("solvable");
+      const dependentPortal = navigation.portals.find(
+        ({ id }) => id === "dependent-shortcut",
+      );
+      expect(dependentPortal).toBeDefined();
+      if (!dependentPortal) return;
       expect(
-        navigation.portals.some((portal) => portal.type === "secret"),
+        evaluateDoorAccess(mutableDoorPortal(dependentPortal), new Set(), 1)
+          .traversable,
+      ).toBe(false);
+      expect(
+        evaluateDoorAccess(
+          mutableDoorPortal(dependentPortal),
+          new Set(["key"]),
+          1,
+        ).traversable,
       ).toBe(true);
+      expect(
+        assessCounterfactualPortalBenefit(
+          navigation,
+          { id: "dependent-shortcut" },
+          progression,
+        ),
+      ).toMatchObject({
+        status: "eligible",
+        reason: "finite-benefit",
+      });
     },
   );
 
@@ -1232,135 +1602,36 @@ describe("independent 13.2 progression reference fixtures", () => {
   it.each(["single-wall-addition", "single-wall-removal"] as const)(
     "F13.2-09 verifies portal interaction in %s designated-wall mode",
     (mode) => {
-      const designatedWall: StraightWall = {
-        id: "independent-designated-wall",
-        kind: "straight",
-        start: { x: 5, y: 0.5 },
-        end: { x: 5, y: 9.5 },
-        thicknessMeters: 1,
-      };
-      const topologyWithWall: IntendedTopology = {
-        mode: "maze",
-        seed: "physical-wall-toggle-reference",
-        nodes: [
-          {
-            id: "node-0-0",
-            row: 0,
-            column: 0,
-            kind: "corridor",
-            region: "branching",
-          },
-          {
-            id: "node-0-1",
-            row: 0,
-            column: 1,
-            kind: "corridor",
-            region: "branching",
-          },
-        ],
-        edges: [],
-      };
       const topologyWithoutWall: IntendedTopology = {
         mode: "maze",
-        seed: "physical-wall-toggle-reference",
-        nodes: [...topologyWithWall.nodes],
+        seed: "typed-portal-wall-toggle-reference",
+        nodes: [0, 1, 2].map((column) => ({
+          id: `node-0-${column}`,
+          row: 0,
+          column,
+          kind: "corridor" as const,
+          region: "branching" as const,
+        })),
         edges: [
           {
-            id: "reference-edge",
+            id: "edge-node-0-0-node-0-1",
             from: "node-0-0",
             to: "node-0-1",
             kind: "corridor",
           },
+          {
+            id: "edge-node-0-1-node-0-2",
+            from: "node-0-1",
+            to: "node-0-2",
+            kind: "corridor",
+          },
         ],
       };
-      const baseGeometry: MazeGeometry = encloseFixture({
-        schemaVersion: "2",
-        levelId: `portal-${mode}-fixture`,
-        boundsWidthMeters: 10,
-        boundsDepthMeters: 10,
-        walls: mode === "single-wall-removal" ? [designatedWall] : [],
-        solidRegions: [],
-        chambers: [],
-        portals: [],
-        entrance: {
-          id: "entrance",
-          kind: "entrance",
-          position: { x: 0, y: 5 },
-          connectedRegionId: "node-0-0",
-        },
-        exit: {
-          id: "exit",
-          kind: "exit",
-          position: { x: 10, y: 5 },
-          connectedRegionId: "node-0-1",
-        },
-      });
-      const request = {
-        designatedWallId: designatedWall.id,
-        affectedConnectionId: "reference-edge-passage-1",
-        placementPreference: "automatic" as const,
-        minimumPassageWidthMeters: 1,
-        geometry: baseGeometry,
-        topologyWithWall,
-        topologyWithoutWall,
-        progression: {
-          progressionMode: "unordered" as const,
-          objectives: [
-            {
-              id: "key",
-              required: true,
-              regionId: "node-0-0",
-              dependencies: [],
-            },
-          ],
-          exitDependencies: ["key"],
-        },
+      const topologyWithWall: IntendedTopology = {
+        ...topologyWithoutWall,
+        edges: [topologyWithoutWall.edges[1]],
       };
-      const result =
-        mode === "single-wall-addition"
-          ? verifySingleWallToggle({
-              ...request,
-              mode: "single-wall-addition",
-              wallToAdd: designatedWall,
-            })
-          : verifySingleWallToggle({ ...request, mode: "single-wall-removal" });
-      if (!result.valid) {
-        throw new Error(
-          `F13.2-09 ${mode} toggle fixture failed: ${JSON.stringify({
-            reason: result.reason,
-            withWall: result.withWallResult.status,
-            withoutWall: result.withoutWallResult.status,
-          })}`,
-        );
-      }
-      expect(result.valid).toBe(true);
-      expect(result.reason).toBeNull();
-      expect(result.withWallResult.status).toBe(
-        mode === "single-wall-addition" ? "unsolvable" : "unsolvable",
-      );
-      expect(result.withoutWallResult.status).toBe("solvable");
-    },
-  );
-
-  it("F13.2-08 keeps secret-free and full-candidate evidence under separate policies", () => {
-    const topology = generateIntendedTopology({
-      rows: 1,
-      columns: 3,
-      mode: "maze",
-      seed: "secret-policy-reference",
-    });
-    const directEdge = topology.edges.find(
-      (edge) => edge.from === "node-0-0" && edge.to === "node-0-1",
-    );
-    const secretEdge = topology.edges.find(
-      (edge) => edge.from === "node-0-1" && edge.to === "node-0-2",
-    );
-    expect(directEdge).toBeDefined();
-    expect(secretEdge).toBeDefined();
-    if (!directEdge || !secretEdge) return;
-    const construction = constructOrthogonalGeometry(
-      topology,
-      {
+      const config = {
         ...DEFAULT_MAZE_CONFIG,
         widthMeters: 30,
         depthMeters: 10,
@@ -1368,15 +1639,190 @@ describe("independent 13.2 progression reference fixtures", () => {
         minimumPassageWidthMeters: 1,
         constructionIncrementMeters: 0.5,
         targetTopologyNodes: 3,
+        seed: topologyWithoutWall.seed,
+        entrancePlacement: {
+          wall: "west" as const,
+          position: "middle" as const,
+        },
+        exitPlacement: { wall: "east" as const, position: "middle" as const },
+      };
+      const construction = constructOrthogonalGeometry(
+        topologyWithoutWall,
+        config,
+        {
+          portals: [
+            {
+              id: "unlockable",
+              topologyEdgeId: "edge-node-0-1-node-0-2",
+              type: "subgoal-dependent",
+              dependencies: ["key"],
+            },
+          ],
+        },
+      );
+      if (!construction.geometry) {
+        throw new Error(
+          `Typed portal toggle construction failed: ${JSON.stringify(construction.issues)}`,
+        );
+      }
+      const baselineValidation = validatePhysicalCandidate(
+        topologyWithoutWall,
+        construction.geometry,
+        config.minimumPassageWidthMeters,
+      );
+      if (!baselineValidation.validatedNavigation) {
+        throw new Error(
+          `Typed portal toggle baseline did not validate: ${JSON.stringify(baselineValidation.navigation.issues)}`,
+        );
+      }
+      const affectedConnection =
+        baselineValidation.validatedNavigation.connections.find(
+          (connection) =>
+            [connection.fromRegionId, connection.toRegionId]
+              .sort()
+              .join("|") === "node-0-0|node-0-1",
+        );
+      if (!affectedConnection) {
+        throw new Error(
+          "Typed portal toggle fixture is missing its wall passage.",
+        );
+      }
+      const designatedWall = wallForProductionConnection(
+        construction.geometry,
+        topologyWithoutWall,
+        config,
+        affectedConnection,
+      );
+      if (!designatedWall) {
+        throw new Error(
+          "Typed portal toggle fixture could not construct its wall.",
+        );
+      }
+      const originalGeometry = structuredClone(construction.geometry);
+      const withWallGeometry = {
+        ...structuredClone(construction.geometry),
+        walls: [...construction.geometry.walls, designatedWall],
+      };
+      const withoutWallGeometry = structuredClone(construction.geometry);
+      const progression = {
+        progressionMode: "unordered" as const,
+        objectives: [
+          {
+            id: "key",
+            required: true,
+            regionId: "node-0-0",
+            dependencies: [],
+          },
+        ],
+        exitDependencies: ["key"],
+      };
+      const withWallPhysical = validatePhysicalCandidate(
+        topologyWithWall,
+        withWallGeometry,
+        config.minimumPassageWidthMeters,
+      );
+      const withoutWallPhysical = validatePhysicalCandidate(
+        topologyWithoutWall,
+        withoutWallGeometry,
+        config.minimumPassageWidthMeters,
+      );
+      expect(withWallPhysical.status).toBe("valid");
+      expect(withoutWallPhysical.status).toBe("valid");
+      expect(withWallPhysical.validatedNavigation?.portals).toMatchObject([
+        { id: "unlockable", type: "subgoal-dependent" },
+      ]);
+      expect(withoutWallPhysical.validatedNavigation?.portals).toMatchObject([
+        { id: "unlockable", type: "subgoal-dependent" },
+      ]);
+
+      const request =
+        mode === "single-wall-addition"
+          ? {
+              mode,
+              designatedWallId: designatedWall.id,
+              affectedConnectionId: affectedConnection.id,
+              wallToAdd: designatedWall,
+              placementPreference: "automatic" as const,
+              minimumPassageWidthMeters: config.minimumPassageWidthMeters,
+              geometry: withoutWallGeometry,
+              topologyWithWall,
+              topologyWithoutWall,
+              progression,
+            }
+          : {
+              mode,
+              designatedWallId: designatedWall.id,
+              affectedConnectionId: affectedConnection.id,
+              placementPreference: "automatic" as const,
+              minimumPassageWidthMeters: config.minimumPassageWidthMeters,
+              geometry: withWallGeometry,
+              topologyWithWall,
+              topologyWithoutWall,
+              progression,
+            };
+      const result = verifySingleWallToggle(request);
+
+      expect(withoutWallGeometry.portals).toHaveLength(1);
+      expect(withWallGeometry.portals).toHaveLength(1);
+      expect(result.valid).toBe(true);
+      expect(result.reason).toBeNull();
+      expect(result.withWallResult.status).toBe("unsolvable");
+      expect(result.withoutWallResult.status).toBe("solvable");
+      expect(result.progressionTiming).toMatchObject({
+        status: "complete",
+        classification: "early",
+      });
+      expect(construction.geometry).toEqual(originalGeometry);
+    },
+  );
+
+  it("F13.2-08 keeps secret-free and full-candidate evidence under separate policies", () => {
+    const topology = generateIntendedTopology({
+      rows: 3,
+      columns: 3,
+      mode: "maze",
+      seed: "secret-policy-reference",
+    });
+    const adjacentPairs = topology.nodes.flatMap((node) =>
+      topology.nodes
+        .filter(
+          (other) =>
+            Math.abs(node.row - other.row) +
+              Math.abs(node.column - other.column) ===
+              1 && node.id < other.id,
+        )
+        .map((other) => [node.id, other.id]),
+    );
+    const secretPair = adjacentPairs.find(
+      (pair) =>
+        !topology.edges.some(
+          (edge) =>
+            [edge.from, edge.to].sort().join("|") ===
+            [...pair].sort().join("|"),
+        ),
+    );
+    if (!secretPair)
+      throw new Error("Fixture requires a new portal interface.");
+    const construction = constructOrthogonalGeometry(
+      topology,
+      {
+        ...DEFAULT_MAZE_CONFIG,
+        widthMeters: 60,
+        depthMeters: 60,
+        wallThicknessMeters: 1,
+        minimumPassageWidthMeters: 1,
+        constructionIncrementMeters: 0.5,
+        targetTopologyNodes: 9,
         seed: "secret-policy-reference",
       },
       {
         portals: [
           {
             id: "secret",
-            topologyEdgeId: secretEdge.id,
             type: "secret",
             dependencies: [],
+            fromRegionId: secretPair[0],
+            toRegionId: secretPair[1],
           },
         ],
       },

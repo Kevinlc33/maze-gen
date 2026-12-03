@@ -1,4 +1,7 @@
-import { buildSvgScene } from "../geometry/svgScene";
+import {
+  buildSvgScene,
+  derivePortalOrientation,
+} from "../geometry/svgScene";
 import type { MazeGeometry } from "../geometry/models";
 import type { UnitSystem } from "../domain/types";
 import { METERS_PER_UNIT, metersToLength, unitLabel } from "../geometry/units";
@@ -9,13 +12,20 @@ export interface ExportSceneOptions {
   scale?: boolean;
   chambers?: boolean;
   entranceExit?: boolean;
-  objectives?: readonly { id: string; position: { x: number; y: number } }[];
+  objectives?: readonly {
+    id: string;
+    required?: boolean;
+    orderedLabel?: string;
+    dependencies?: readonly string[];
+    position: { x: number; y: number };
+  }[];
   highlightedDoorTypes?: readonly MazeGeometry["portals"][number]["type"][];
   designatedWall?: MazeGeometry["walls"][number] | null;
   completionRoute?: readonly { x: number; y: number }[];
   candidateGeometry?: MazeGeometry | null;
   constructionIncrementMeters?: number | null;
   displayUnit?: UnitSystem;
+  legend?: boolean;
 }
 
 export const DEFAULT_PNG_PIXELS_PER_METER = 50;
@@ -72,17 +82,40 @@ export function buildExportSvg(
     )
     .join("");
   const highlightedDoorTypes = new Set(options.highlightedDoorTypes ?? []);
+  const markerSize = Math.min(scene.widthMeters, scene.depthMeters) / 80;
   const portals = scene.portals
-    .map(
-      (portal) =>
-        `<circle cx="${portal.position.x}" cy="${portal.position.y}" r="${(Math.min(scene.widthMeters, scene.depthMeters) / 80) * (highlightedDoorTypes.has(portal.type) ? 2 : 1)}" fill="#7b3fa0"><title>${portal.type} door</title></circle>`,
-    )
+    .map((portal) => {
+      const r =
+        markerSize * (highlightedDoorTypes.has(portal.type) ? 2 : 1);
+      const orientation = derivePortalOrientation(geometry, portal);
+      const details = `${portal.type} portal ${portal.id}${portal.dependencies.length ? `; prerequisites: ${portal.dependencies.join(", ")}` : ""}; opening ${orientation}`;
+      const opening =
+        orientation === "horizontal"
+          ? `<line x1="${portal.position.x - r * 1.5}" y1="${portal.position.y}" x2="${portal.position.x + r * 1.5}" y2="${portal.position.y}" stroke="#171a21" stroke-width="${r * 0.35}" vector-effect="non-scaling-stroke"/>`
+          : `<line x1="${portal.position.x}" y1="${portal.position.y - r * 1.5}" x2="${portal.position.x}" y2="${portal.position.y + r * 1.5}" stroke="#171a21" stroke-width="${r * 0.35}" vector-effect="non-scaling-stroke"/>`;
+      let shape: string;
+      if (portal.type === "secret") {
+        shape = `<polygon points="${portal.position.x},${portal.position.y - r} ${portal.position.x + r},${portal.position.y} ${portal.position.x},${portal.position.y + r} ${portal.position.x - r},${portal.position.y}" fill="#7b3fa0" stroke="#171a21" stroke-width="${r * 0.2}"/>`;
+      } else if (portal.type === "permanently-inaccessible") {
+        shape = `<rect x="${portal.position.x - r}" y="${portal.position.y - r}" width="${r * 2}" height="${r * 2}" fill="#8b1e1e" stroke="#171a21" stroke-width="${r * 0.2}"/>`;
+      } else if (portal.type === "subgoal-dependent") {
+        shape = `<polygon points="${portal.position.x},${portal.position.y - r} ${portal.position.x + r},${portal.position.y + r} ${portal.position.x - r},${portal.position.y + r}" fill="#005ea8" stroke="#171a21" stroke-width="${r * 0.2}"/>`;
+      } else {
+        shape = `<circle cx="${portal.position.x}" cy="${portal.position.y}" r="${r}" fill="#137333" stroke="#171a21" stroke-width="${r * 0.2}"/>`;
+      }
+      return `<g role="img" aria-label="${details}">${opening}${shape}<title>${details}</title></g>`;
+    })
     .join("");
   const objectives = (options.objectives ?? [])
-    .map(
-      (objective) =>
-        `<circle cx="${objective.position.x}" cy="${objective.position.y}" r="${Math.min(scene.widthMeters, scene.depthMeters) / 80}" fill="#c62828"><title>${objective.id}</title></circle>`,
-    )
+    .map((objective) => {
+      const r = markerSize * 1.5;
+      const label = `${objective.required === false ? "Optional" : "Required"} objective ${objective.id}${objective.orderedLabel ? `; ${objective.orderedLabel}` : ""}${objective.dependencies?.length ? `; prerequisites: ${objective.dependencies.join(", ")}` : ""}`;
+      const shape =
+        objective.required === false
+          ? `<polygon points="${objective.position.x},${objective.position.y - r} ${objective.position.x + r},${objective.position.y} ${objective.position.x},${objective.position.y + r} ${objective.position.x - r},${objective.position.y}" fill="#654300" stroke="#171a21" stroke-width="${r * 0.12}"/>`
+          : `<rect x="${objective.position.x - r}" y="${objective.position.y - r}" width="${r * 2}" height="${r * 2}" fill="#005ea8" stroke="#171a21" stroke-width="${r * 0.12}"/>`;
+      return `<g role="img" aria-label="${label}">${shape}<title>${label}</title></g>`;
+    })
     .join("");
   const designatedWall = options.designatedWall
     ? `<line x1="${options.designatedWall.start.x}" y1="${options.designatedWall.start.y}" x2="${options.designatedWall.end.x}" y2="${options.designatedWall.end.y}" stroke="#b10e1e" stroke-width="${options.designatedWall.thicknessMeters}" stroke-linecap="square"/>`
@@ -183,7 +216,34 @@ export function buildExportSvg(
     options.entranceExit === false
       ? ""
       : `<circle cx="${scene.entrance.position.x}" cy="${scene.entrance.position.y}" r="${Math.min(scene.widthMeters, scene.depthMeters) / 80}" fill="#137333"/><circle cx="${scene.exit.position.x}" cy="${scene.exit.position.y}" r="${Math.min(scene.widthMeters, scene.depthMeters) / 80}" fill="#b26a00"/>`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${left} ${top} ${width} ${height}" width="${width}" height="${height}" style="background:#ffffff"><rect x="${left}" y="${top}" width="${width}" height="${height}" fill="#ffffff"/>${chambers}${solids}${options.grid ? lines.join("") : ""}${walls}${scaleIndicator}${portals}${entranceExit}${objectives}${route}${designatedWall}${removedWalls}${addedWalls}${removedSolids}${addedSolids}${changedPortals}${dimensionLabels}</svg>`;
+  const semanticMarkersExported =
+    scene.portals.length > 0 || (options.objectives ?? []).length > 0;
+  const legend =
+    options.legend !== false && semanticMarkersExported
+      ? (() => {
+          const fontSize = Math.max(
+            scene.widthMeters,
+            scene.depthMeters,
+          ) / 80;
+          const legendX = left + padding * 0.15;
+          const legendY = top + padding * 0.15;
+          const entries = [
+            "Ordinary portal: circle",
+            "Secret portal: diamond",
+            "Inaccessible portal: square",
+            "Dependent portal: triangle",
+            "Required objective: square",
+            "Optional objective: diamond",
+          ];
+          return `<g role="group" aria-label="Semantic marker legend">${entries
+            .map(
+              (entry, index) =>
+                `<text x="${legendX}" y="${legendY + index * fontSize * 1.35}" fill="#171a21" font-size="${fontSize}">${entry}</text>`,
+            )
+            .join("")}</g>`;
+        })()
+      : "";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${left} ${top} ${width} ${height}" width="${width}" height="${height}" style="background:#ffffff"><rect x="${left}" y="${top}" width="${width}" height="${height}" fill="#ffffff"/>${chambers}${solids}${options.grid ? lines.join("") : ""}${walls}${scaleIndicator}${portals}${entranceExit}${objectives}${route}${designatedWall}${removedWalls}${addedWalls}${removedSolids}${addedSolids}${changedPortals}${dimensionLabels}${legend}</svg>`;
   return `<?xml version="1.0" encoding="UTF-8"?>\n${svg}`;
 }
 

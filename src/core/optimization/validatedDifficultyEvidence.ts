@@ -136,7 +136,9 @@ export function deriveValidatedCorridorGroups(
       (evidence) =>
         canonicalPair(evidence.from, evidence.to) ===
           canonicalPair(connection.fromRegionId, connection.toRegionId) &&
-        evidence.expectedTraversable &&
+        // Typed physical shortcuts are not topology passages, so only portal
+        // connections may rely on unexpected-but-physical boundary evidence.
+        (evidence.expectedTraversable || Boolean(connection.portalId)) &&
         evidence.physicallyTraversable &&
         evidence.passageWitnesses.some(
           (witness) =>

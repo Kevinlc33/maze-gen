@@ -52,7 +52,7 @@ const geometry: MazeGeometry = {
       position: { x: 4, y: 5 },
       widthMeters: 1,
       connectedRegionIds: ["a", "b"],
-      dependencies: [],
+      dependencies: ["key"],
     },
   ],
   entrance: {
@@ -135,7 +135,13 @@ describe("self-contained SVG and PNG export", () => {
       chambers: false,
       entranceExit: false,
       highlightedDoorTypes: ["secret"],
-      objectives: [{ id: "goal", position: { x: 3, y: 5 } }],
+      objectives: [{
+        id: "goal",
+        required: true,
+        orderedLabel: "Ordered step 1 of 1",
+        dependencies: ["key"],
+        position: { x: 3, y: 5 },
+      }],
       designatedWall: geometry.walls[0],
       completionRoute: [
         { x: 0, y: 5 },
@@ -149,9 +155,13 @@ describe("self-contained SVG and PNG export", () => {
     expect(svg).toContain('viewBox="-0.5 -0.5 11 11"');
     expect(svg).toContain('stroke="#475569"');
     expect(svg).toContain('stroke="#0f172a"');
-    expect(svg).toContain('cx="4" cy="5" r="0.25" fill="#7b3fa0"');
-    expect(svg).toContain("<title>secret door</title>");
-    expect(svg).toContain('cx="3" cy="5"');
+    expect(svg).toContain("secret portal secret");
+    expect(svg).toContain("opening vertical");
+    expect(svg).toContain('points="4,4.75 4.25,5 4,5.25 3.75,5"');
+    expect(svg).toContain("Required objective goal");
+    expect(svg).toContain("Ordered step 1 of 1");
+    expect(svg).toContain("prerequisites: key");
+    expect(svg).toContain('aria-label="Semantic marker legend"');
     expect(svg).toContain("<polyline");
     expect(svg).toContain('stroke="#b10e1e"');
     expect(svg).toContain("<title>Added wall</title>");
@@ -159,7 +169,7 @@ describe("self-contained SVG and PNG export", () => {
     expect(svg).toContain("<title>Added solid region: solid</title>");
     expect(svg).toContain("<title>Removed solid region: solid</title>");
     expect(svg).toContain("<title>Candidate secret door: secret</title>");
-    expect(svg).not.toContain("<polygon");
+    expect(svg).not.toContain('<polygon points="1,1 3,1 3,3"');
     expect(svg).not.toContain('fill="#137333"');
     expect(svg).not.toContain('fill="#b26a00"');
   });

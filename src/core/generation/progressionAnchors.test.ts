@@ -11,6 +11,7 @@ import { constructOrthogonalGeometry } from "../geometry/orthogonalConstruction"
 import { generateIntendedTopology } from "../topology/generator";
 import { validatePhysicalCandidate } from "../navigation/physicalNavigation";
 import {
+  enumerateTypedPortalPlacementAlternatives,
   planCandidateAnchorMappings,
   resolveCandidateAnchorMappings,
 } from "./progressionAnchors";
@@ -103,6 +104,53 @@ function physicalCandidate(candidateIndex: number) {
 }
 
 describe("candidate progression anchor resolution", () => {
+  it("bounds and deterministically enumerates dependent base gates and new shortcuts", () => {
+    const topology = generateIntendedTopology({
+      rows: 2,
+      columns: 2,
+      mode: "maze",
+      seed: "dependent-placement-alternatives",
+    });
+    const excludedEdge = topology.edges[0];
+    if (!excludedEdge) throw new Error("Expected base topology passages.");
+    const excludedPair = [excludedEdge.from, excludedEdge.to].sort().join("|");
+    const choices = enumerateTypedPortalPlacementAlternatives(
+      progression,
+      topology,
+      "gate",
+      "dependent-placement-candidate",
+      new Set(),
+      8,
+    );
+    const repeated = enumerateTypedPortalPlacementAlternatives(
+      progression,
+      topology,
+      "gate",
+      "dependent-placement-candidate",
+      new Set(),
+      8,
+    );
+
+    expect(choices).toEqual(repeated);
+    expect(choices).toHaveLength(4);
+    expect(
+      choices.some((choice) => choice.assignment.topologyEdgeId !== undefined),
+    ).toBe(true);
+    expect(
+      choices.some((choice) => choice.assignment.fromRegionId !== undefined),
+    ).toBe(true);
+    expect(
+      enumerateTypedPortalPlacementAlternatives(
+        progression,
+        topology,
+        "gate",
+        "dependent-placement-candidate",
+        new Set([excludedPair]),
+        8,
+      ).some((choice) => choice.assignment.topologyEdgeId === excludedEdge.id),
+    ).toBe(false);
+  });
+
   it("reproduces identical mappings for identical candidate inputs and varies mappings across candidates", () => {
     const first = physicalCandidate(0);
     const repeated = physicalCandidate(0);

@@ -392,6 +392,56 @@ describe("progression configuration", () => {
     ).toBe(true);
   });
 
+  it("distinguishes authored dependency cycles from candidate-specific portal deadlocks", () => {
+    const authoredCycle: ProgressionConfigurationV1 = {
+      ...validOrderedConfiguration,
+      objectives: [
+        {
+          id: "first",
+          anchorId: "shared",
+          required: true,
+          dependencies: ["second"],
+        },
+        {
+          id: "second",
+          anchorId: "shared",
+          required: true,
+          dependencies: ["first"],
+        },
+      ],
+      orderedRequiredObjectiveIds: ["first", "second"],
+      exitDependencies: ["second"],
+    };
+    const candidateSpecificGate: ProgressionConfigurationV1 = {
+      ...validOrderedConfiguration,
+      objectives: [
+        {
+          id: "key",
+          anchorId: "shared",
+          required: true,
+          dependencies: [],
+        },
+      ],
+      portals: [
+        {
+          id: "gate",
+          anchorId: "portal-anchor",
+          type: "subgoal-dependent",
+          dependencies: ["key"],
+        },
+      ],
+      orderedRequiredObjectiveIds: ["key"],
+      exitDependencies: ["key"],
+    };
+
+    expect(
+      validateProgressionConfiguration(authoredCycle).some(({ message }) =>
+        message.includes("cycle"),
+      ),
+    ).toBe(true);
+    expect(validateProgressionConfiguration(candidateSpecificGate)).toEqual([]);
+  });
+
   it("requires an exact required-objective order and respects required dependencies", () => {
     const missingSequence = {
       ...validOrderedConfiguration,

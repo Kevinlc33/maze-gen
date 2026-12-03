@@ -33,7 +33,7 @@ function createReferenceCase(
         to: "node-0-1",
         kind: "corridor" as const,
       },
-      ...(!disconnectedExit
+      ...(!disconnectedExit && portalType !== "permanently-inaccessible"
         ? [
             {
               id: "to-exit",

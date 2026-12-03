@@ -516,6 +516,12 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
           return;
         }
         const result = outcome.result;
+        if (result.portalPlacementFailure === "resource-limit") {
+          resourceLimitMessage =
+            result.issues[0] ??
+            "Typed portal placement exhausted its resource budget.";
+          return;
+        }
         run.candidateCounts.screened += 1;
         run.candidateStatus = "screened";
         report(

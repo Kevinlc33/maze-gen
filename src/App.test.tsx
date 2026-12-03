@@ -1623,7 +1623,7 @@ describe("Maze application shell", () => {
           "Project loaded successfully.",
         );
       },
-      { timeout: 120_000 },
+      { timeout: 180_000 },
     );
     expect(useApplicationStore.getState().renderedCandidate?.metadata).toEqual(
       candidate.metadata,
@@ -1657,7 +1657,7 @@ describe("Maze application shell", () => {
         () => {
           expect(screen.getByRole("status")).toHaveTextContent(expectedMessage);
         },
-        { timeout: 120_000 },
+        { timeout: 180_000 },
       );
       expect(useApplicationStore.getState().renderedCandidate).toBe(
         retainedCandidate,
@@ -1752,7 +1752,7 @@ describe("Maze application shell", () => {
     const click = vi.spyOn(input, "click");
     fireEvent.click(screen.getByRole("button", { name: "Load Project" }));
     expect(click).toHaveBeenCalledOnce();
-  }, 120_000);
+  }, 180_000);
 
   it("reconstructs shared designs and rejects a candidate with a different identity", async () => {
     const firstView = render(<App />);

@@ -27,6 +27,7 @@ import type {
   WorkerRequest,
   WorkerResponse,
 } from "../workers/jobScheduler";
+import type { ProgressionConfigurationV1 } from "../domain/types";
 import { createCandidatePipeline } from "./candidatePipeline";
 import {
   assignChambersToTopology,
@@ -34,6 +35,11 @@ import {
   type CandidateBuildPayload,
   type CandidateBuildResult,
 } from "./candidateWorker";
+import { enumerateTypedPortalPlacementAlternatives } from "./progressionAnchors";
+import {
+  assessCounterfactualPortalBenefit,
+  compareTypedPortalSavings,
+} from "./typedPortalSemantics";
 import {
   selectProductionWallToggle,
   wallForProductionConnection,
@@ -1672,6 +1678,118 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     ).toMatch(/^[a-f0-9]{16}$/);
   });
 
+  it("selects the highest independently validated shortcut benefit within the deterministic placement bound", () => {
+    const snapshot = useConfigurationStore.getState().snapshotPending();
+    const progressionConfiguration: ProgressionConfigurationV1 = {
+      schemaVersion: 1,
+      mode: "unordered",
+      anchors: [{ id: "secret-anchor", kind: "portal-location" }],
+      objectives: [],
+      portals: [
+        {
+          id: "secret-shortcut",
+          anchorId: "secret-anchor",
+          type: "secret",
+          dependencies: [],
+        },
+      ],
+      exitDependencies: [],
+    };
+    const configuration: ConfigurationSnapshot = {
+      ...snapshot,
+      config: { ...snapshot.config, seed: "placement-savings-ranking" },
+      progressionInput: {
+        status: "configured",
+        configuration: progressionConfiguration,
+      },
+    };
+    const dimensions = deriveTopologyDimensions(configuration);
+    if (dimensions.status !== "selected")
+      throw new Error("Expected physical allocation for portal ranking.");
+    const payload: CandidateBuildPayload = {
+      configuration,
+      candidateIndex: 0,
+      rows: dimensions.rows,
+      columns: dimensions.columns,
+      allocation: dimensions.allocation,
+      totalCandidates: 1,
+    };
+    const result = builtCandidate(payload);
+    if (!result.geometry) {
+      throw new Error(
+        `Expected an eligible physical shortcut: ${JSON.stringify(result.issues)}`,
+      );
+    }
+    const progression = {
+      progressionMode: "unordered" as const,
+      objectives: [],
+      exitDependencies: [],
+    };
+    const alternatives = enumerateTypedPortalPlacementAlternatives(
+      progressionConfiguration,
+      result.topology,
+      "secret-shortcut",
+      result.seed,
+      new Set(),
+      8,
+    );
+    const evaluated = alternatives.flatMap((alternative) => {
+      const construction = constructAllocatedGeometry(
+        result.topology,
+        configuration.config,
+        dimensions.allocation,
+        [alternative.assignment],
+      );
+      if (!construction.geometry) return [];
+      const physical = validatePhysicalCandidate(
+        result.topology,
+        construction.geometry,
+        configuration.config.minimumPassageWidthMeters,
+      );
+      if (!physical.validatedNavigation) return [];
+      const assessment = assessCounterfactualPortalBenefit(
+        physical.validatedNavigation,
+        { id: "secret-shortcut" },
+        progression,
+      );
+      return assessment.status === "eligible"
+        ? [{ alternative, assessment }]
+        : [];
+    });
+    const expected = [...evaluated].sort(
+      (left, right) =>
+        compareTypedPortalSavings(left.assessment, right.assessment) ||
+        (left.alternative.mapping.passageId <
+        right.alternative.mapping.passageId
+          ? -1
+          : left.alternative.mapping.passageId >
+              right.alternative.mapping.passageId
+            ? 1
+            : 0),
+    )[0];
+    if (!expected)
+      throw new Error(
+        "Reference alternatives did not contain an eligible route.",
+      );
+    const selected = result.anchorMappings.find(
+      (mapping) =>
+        mapping.kind === "portal-location" &&
+        mapping.portalId === "secret-shortcut",
+    );
+
+    expect(alternatives.length).toBeLessThanOrEqual(8);
+    expect(
+      new Set(
+        evaluated.map(
+          ({ assessment }) =>
+            (assessment.unavailableDistanceMeters ?? 0) -
+            (assessment.availableDistanceMeters ?? 0),
+        ),
+      ).size,
+    ).toBeGreaterThan(1);
+    expect(selected).toEqual(expected.alternative.mapping);
+  });
+
   it("ranks only fully verified candidates by difficulty score and candidate-ID tie-break", async () => {
     const harness = makeHarness(2);
     const snapshot = useConfigurationStore.getState().snapshotPending();
@@ -1888,7 +2006,7 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
     });
   });
 
-  it("rejects a physically valid candidate whose required objective is spatially deadlocked behind its own gate", async () => {
+  it("filters spatially deadlocked dependent portal placements before construction", () => {
     const snapshot = useConfigurationStore.getState().snapshotPending();
     const progressionConfiguration = {
       schemaVersion: 1 as const,
@@ -1915,13 +2033,8 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
       ],
       exitDependencies: ["goal"],
     };
-    let deadlockedCandidate: CandidateBuildResult | null = null;
-    let deadlockedSnapshot: ConfigurationSnapshot | null = null;
-    for (
-      let seedIndex = 0;
-      seedIndex < 96 && !deadlockedCandidate;
-      seedIndex += 1
-    ) {
+    const candidates: CandidateBuildResult[] = [];
+    for (let seedIndex = 0; seedIndex < 4; seedIndex += 1) {
       const configuration: ConfigurationSnapshot = {
         ...snapshot,
         config: {
@@ -1945,32 +2058,28 @@ describe("production candidate pipeline", { timeout: 120_000 }, () => {
         allocation: dimensions.allocation,
         totalCandidates: 1,
       };
-      const candidate = builtCandidate(payload);
-      if (requiredObjectiveIsBehindItsGate(candidate)) {
-        deadlockedCandidate = candidate;
-        deadlockedSnapshot = configuration;
+      candidates.push(builtCandidate(payload));
+    }
+
+    expect(
+      candidates.every(
+        (candidate) => !requiredObjectiveIsBehindItsGate(candidate),
+      ),
+    ).toBe(true);
+    expect(
+      candidates.some((candidate) => candidate.geometry !== null),
+      JSON.stringify(
+        candidates.map(({ issues, portalPlacementFailure }) => ({
+          issues,
+          portalPlacementFailure,
+        })),
+      ),
+    ).toBe(true);
+    for (const candidate of candidates) {
+      if (candidate.geometry === null) {
+        expect(candidate.portalPlacementFailure).toBe("no-eligible-placement");
       }
     }
-    if (!deadlockedCandidate || !deadlockedSnapshot) {
-      throw new Error(
-        "Expected the deterministic seed fixtures to include a spatial deadlock.",
-      );
-    }
-
-    const harness = makeHarness(1);
-    const job = harness.pipeline.generate(deadlockedSnapshot);
-    const request = harness.workers[0].requests[0];
-    if (!request)
-      throw new Error("The spatial deadlock fixture should be scheduled.");
-    harness.workers[0].complete(request, deadlockedCandidate);
-
-    const outcome = await job;
-
-    expect(outcome).toMatchObject({ status: "no-qualifying-candidate" });
-    expect(
-      outcome.status === "no-qualifying-candidate" ? outcome.message : "",
-    ).toContain("No candidate qualified");
-    expect(harness.published).toHaveLength(0);
   });
 
   it("rejects a candidate with an unresolved anchor and continues with another candidate", async () => {

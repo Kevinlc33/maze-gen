@@ -205,20 +205,24 @@ describe("read-only maze viewport", () => {
         }}
       />,
     );
-    expect(screen.getByText("secret door").parentElement).toHaveAttribute(
-      "cx",
-      "4",
-    );
+    const secretPortal = screen
+      .getByRole("img", { name: /secret portal door.*opening/ });
+    expect(secretPortal.querySelector("polygon")).toBeInTheDocument();
     expect(document.querySelector("polygon")).toHaveAttribute(
       "points",
       "1,1 3,1 3,3",
     );
-    const door = screen.getByText("secret door").parentElement!;
-    const radius = door.getAttribute("r");
+    const door = screen
+      .getByRole("img", { name: /secret portal door.*opening/ });
+    const originalPoints = door.querySelector("polygon")?.getAttribute("points");
     fireEvent.click(screen.getByLabelText("Secret doors"));
-    expect(Number(door.getAttribute("r"))).toBe(Number(radius) * 2);
+    expect(door.querySelector("polygon")?.getAttribute("points")).not.toBe(
+      originalPoints,
+    );
     fireEvent.click(screen.getByLabelText("Chambers"));
-    expect(document.querySelector("polygon")).not.toBeInTheDocument();
+    expect(
+      document.querySelector('[points="1,1 3,1 3,3"]'),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Entrance and exit"));
     expect(screen.queryByText("Entrance")).not.toBeInTheDocument();
     expect(screen.queryByText("Exit")).not.toBeInTheDocument();
@@ -289,10 +293,15 @@ describe("read-only maze viewport", () => {
         ]}
       />,
     );
-    const door = screen.getByText("subgoal-dependent door").parentElement!;
-    const radius = Number(door.getAttribute("r"));
+    const door = screen
+      .getByRole("img", {
+        name: /subgoal-dependent portal locked.*prerequisites: key/,
+      });
+    const originalPoints = door.querySelector("polygon")?.getAttribute("points");
     fireEvent.click(screen.getByLabelText("Restricted doors"));
-    expect(Number(door.getAttribute("r"))).toBe(radius * 2);
+    expect(door.querySelector("polygon")?.getAttribute("points")).not.toBe(
+      originalPoints,
+    );
     fireEvent.click(screen.getByLabelText("Difficulty candidates"));
     expect(
       screen
@@ -574,7 +583,7 @@ describe("read-only maze viewport", () => {
         candidateOverlays={[{ id: "candidate", geometry: candidateGeometry }]}
       />,
     );
-    expect(screen.getByText("Required objective: key")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Required objective key" })).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Completion route"));
     expect(
       screen
@@ -604,7 +613,7 @@ describe("read-only maze viewport", () => {
     ).toHaveLength(1);
     fireEvent.click(screen.getByLabelText("Objectives"));
     expect(
-      screen.queryByText("Required objective: key"),
+      screen.queryByRole("img", { name: "Required objective key" }),
     ).not.toBeInTheDocument();
     expect(geometry).toEqual(before);
   });
@@ -636,9 +645,13 @@ describe("read-only maze viewport", () => {
       "fill",
       "none",
     );
-    expect(
-      screen.getByText("Optional objective: optional").parentElement,
-    ).toHaveAttribute("fill", "#654300");
+    const optional = screen.getByRole("img", {
+      name: "Optional objective optional",
+    });
+    expect(optional.querySelector("polygon")).toHaveAttribute(
+      "fill",
+      "#654300",
+    );
   });
 
   it("exports an empty route when a formerly verified route becomes unavailable", () => {

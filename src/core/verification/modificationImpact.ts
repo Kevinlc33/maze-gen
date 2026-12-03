@@ -7,7 +7,7 @@ import {
 } from "../optimization/difficultyMetrics";
 import { buildValidatedDifficultyEvidence } from "../optimization/validatedDifficultyEvidence";
 import {
-  validatePhysicalCandidate,
+  validateModificationImpactCandidate,
   type PhysicalCandidateValidation,
   type ValidatedNavigationArtifact,
 } from "../navigation/physicalNavigation";
@@ -451,7 +451,7 @@ function analyzeState(
 ): ModificationStateImpact {
   const physicalValidation =
     prevalidated ??
-    validatePhysicalCandidate(
+    validateModificationImpactCandidate(
       topology,
       geometry,
       request.minimumPassageWidthMeters,
@@ -593,7 +593,7 @@ export function analyzePhysicalModificationImpact(
     };
 
   const baselineGeometry = cloneGeometry(request.geometry);
-  const baselineValidation = validatePhysicalCandidate(
+  const baselineValidation = validateModificationImpactCandidate(
     request.topology,
     baselineGeometry,
     request.minimumPassageWidthMeters,

@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_MAZE_CONFIG } from "../../src/core/config/defaults";
-import type { DoorType } from "../../src/core/domain/types";
+import type {
+  DoorType,
+  ProgressionConfigurationV1,
+} from "../../src/core/domain/types";
 import type { MazeGeometry } from "../../src/core/geometry/models";
 import {
   constructOrthogonalGeometry,
@@ -16,7 +19,10 @@ import {
   verifySolvability,
   type ProgressionVerificationConfig,
 } from "../../src/core/verification/finiteStateVerifier";
-import { assessCounterfactualPortalBenefit } from "../../src/core/generation/typedPortalSemantics";
+import {
+  assessCounterfactualPortalBenefit,
+  type TypedPortalAssessment,
+} from "../../src/core/generation/typedPortalSemantics";
 import { validateProgressionConfiguration } from "../../src/core/config/progressionConfiguration";
 
 interface ReferenceCase {
@@ -46,8 +52,7 @@ interface ReferenceCase {
   orderedRequiredObjectiveIds: string[];
   exitDependencies: string[];
   secretAvailabilityPolicy:
-    | "configured-secrets-available"
-    | "all-secrets-unavailable";
+    "configured-secrets-available" | "all-secrets-unavailable";
   availableObjectiveActionIds?: string[] | null;
   unavailablePortalIds?: string[];
   maximumStates?: number;
@@ -150,18 +155,16 @@ function makeCases(): ReferenceCase[] {
       secretAvailabilityPolicy: "configured-secrets-available",
     },
     {
-      id: "dependent-self-gate-invalid",
+      id: "dependent-spatial-self-gate",
       locations: baseLocations,
       edges: [
-        ...baseEdges,
-        { id: "E4", a: "L0", b: "L2", distance: 10, portal: "gate" },
+        ...baseEdges.filter((edge) => edge.id !== "E0"),
+        { id: "E4", a: "L0", b: "L1", distance: 10, portal: "gate" },
       ],
       objectives: [
-        { id: "A", location: "L1", required: true, dependencies: ["A"] },
+        { id: "A", location: "L1", required: true, dependencies: [] },
       ],
-      portals: [
-        { id: "gate", type: "subgoal-dependent", dependencies: ["A"] },
-      ],
+      portals: [{ id: "gate", type: "subgoal-dependent", dependencies: ["A"] }],
       entrance: "L0",
       exit: "L3",
       progressionMode: "unordered",
@@ -200,9 +203,7 @@ function makeCases(): ReferenceCase[] {
       objectives: [
         { id: "A", location: "L1", required: true, dependencies: [] },
       ],
-      portals: [
-        { id: "secret", type: "secret", dependencies: [] },
-      ],
+      portals: [{ id: "secret", type: "secret", dependencies: [] }],
       entrance: "L0",
       exit: "L3",
       progressionMode: "unordered",
@@ -220,9 +221,7 @@ function makeCases(): ReferenceCase[] {
       objectives: [
         { id: "A", location: "L1", required: true, dependencies: [] },
       ],
-      portals: [
-        { id: "secret", type: "secret", dependencies: [] },
-      ],
+      portals: [{ id: "secret", type: "secret", dependencies: [] }],
       entrance: "L0",
       exit: "L3",
       progressionMode: "unordered",
@@ -261,9 +260,7 @@ function makeCases(): ReferenceCase[] {
         baseEdges[2],
       ],
       objectives: [],
-      portals: [
-        { id: "ordinary", type: "ordinary", dependencies: [] },
-      ],
+      portals: [{ id: "ordinary", type: "ordinary", dependencies: [] }],
       entrance: "L0",
       exit: "L3",
       progressionMode: "unordered",
@@ -300,53 +297,68 @@ function createProductionFixture(reference: ReferenceCase): {
       ? `node-${Math.floor(index / 2)}-${index % 2}`
       : `node-0-${index}`;
   const locationToNode = new Map(
-    reference.locations.map((location, index) =>
-      [
-        location.id,
-        nodeForIndex(index),
-      ] as const,
+    reference.locations.map(
+      (location, index) => [location.id, nodeForIndex(index)] as const,
     ),
   );
+  const typedConnectorEdgeIds = new Set(
+    reference.portals
+      .filter((portal) => portal.type !== "ordinary")
+      .flatMap((portal) =>
+        reference.edges
+          .filter((edge) => edge.portal === portal.id)
+          .map((edge) => edge.id),
+      ),
+  );
+  const topologyEdges = reference.edges
+    .filter((edge) => !typedConnectorEdgeIds.has(edge.id))
+    .map((edge) => ({
+      id: edge.id,
+      from: locationToNode.get(edge.a)!,
+      to: locationToNode.get(edge.b)!,
+      kind: "corridor" as const,
+    }));
   const topology: IntendedTopology = {
     mode: "maze",
     seed: reference.id,
     nodes: reference.locations.map((_location, index) => ({
       id: nodeForIndex(index),
-      row: reference.locations.length === 4
-        ? Math.floor(index / 2)
-        : 0,
+      row: reference.locations.length === 4 ? Math.floor(index / 2) : 0,
       column: reference.locations.length === 4 ? index % 2 : index,
       kind: "corridor",
       region: "branching",
     })),
-    edges: reference.edges.map((edge) => ({
-      id: edge.id,
-      from: locationToNode.get(edge.a)!,
-      to: locationToNode.get(edge.b)!,
-      kind: "corridor",
-    })),
+    edges: topologyEdges,
   };
 
   const portalAssignments: OrthogonalPortalAssignment[] =
     reference.portals.flatMap((portal) => {
-      const edge = reference.edges.find((candidate) => candidate.portal === portal.id);
+      const edge = reference.edges.find(
+        (candidate) => candidate.portal === portal.id,
+      );
       if (!edge) return [];
-      const baseEdge = topology.edges.find((candidate) => candidate.id === edge.id);
+      const baseEdge = topology.edges.find(
+        (candidate) => candidate.id === edge.id,
+      );
       if (baseEdge) {
-        return [{
+        return [
+          {
+            id: portal.id,
+            topologyEdgeId: baseEdge.id,
+            type: portal.type,
+            dependencies: [...portal.dependencies],
+          },
+        ];
+      }
+      return [
+        {
           id: portal.id,
-          topologyEdgeId: baseEdge.id,
+          fromRegionId: locationToNode.get(edge.a)!,
+          toRegionId: locationToNode.get(edge.b)!,
           type: portal.type,
           dependencies: [...portal.dependencies],
-        }];
-      }
-      return [{
-        id: portal.id,
-        fromRegionId: locationToNode.get(edge.a)!,
-        toRegionId: locationToNode.get(edge.b)!,
-        type: portal.type,
-        dependencies: [...portal.dependencies],
-      }];
+        },
+      ];
     });
   const construction = constructOrthogonalGeometry(
     topology,
@@ -422,32 +434,97 @@ function hasAuthoredObjectiveCycle(reference: ReferenceCase): boolean {
   return reference.objectives.some((objective) => visit(objective.id));
 }
 
-function assertsConfigInvalidCycle(reference: ReferenceCase): boolean {
-  if (!hasAuthoredObjectiveCycle(reference)) return false;
-  const result = validateProgressionConfiguration({
+function progressionConfigurationForReference(
+  reference: ReferenceCase,
+): ProgressionConfigurationV1 {
+  return {
     schemaVersion: 1,
     mode: reference.progressionMode,
-    anchors: reference.objectives.map((objective) => ({
-      id: `${objective.id}-anchor`,
-      kind: "objective-location",
-    })),
+    anchors: [
+      ...reference.objectives.map((objective) => ({
+        id: `${objective.id}-anchor`,
+        kind: "objective-location" as const,
+      })),
+      ...reference.portals.map((portal) => ({
+        id: `${portal.id}-anchor`,
+        kind: "portal-location" as const,
+      })),
+    ],
     objectives: reference.objectives.map((objective) => ({
       id: objective.id,
       anchorId: `${objective.id}-anchor`,
       required: objective.required,
-      dependencies: objective.dependencies,
+      dependencies: [...objective.dependencies],
     })),
     portals: reference.portals.map((portal) => ({
       id: portal.id,
       anchorId: `${portal.id}-anchor`,
       type: portal.type,
-      dependencies: portal.dependencies,
+      dependencies: [...portal.dependencies],
     })),
-    exitDependencies: reference.exitDependencies,
-  });
+    exitDependencies: [...reference.exitDependencies],
+    ...(reference.progressionMode === "ordered"
+      ? {
+          orderedRequiredObjectiveIds: [
+            ...reference.orderedRequiredObjectiveIds,
+          ],
+        }
+      : {}),
+  };
+}
+
+function assertsConfigInvalidCycle(reference: ReferenceCase): boolean {
+  if (!hasAuthoredObjectiveCycle(reference)) return false;
+  const result = validateProgressionConfiguration(
+    progressionConfigurationForReference(reference),
+  );
   return result.some((issue) =>
-      issue.message.includes("cannot contain a cycle"),
-    );
+    issue.message.includes("cannot contain a cycle"),
+  );
+}
+
+function assertsConfigValidWithoutAuthoredCycle(
+  reference: ReferenceCase,
+): boolean {
+  return (
+    !hasAuthoredObjectiveCycle(reference) &&
+    validateProgressionConfiguration(
+      progressionConfigurationForReference(reference),
+    ).length === 0
+  );
+}
+
+function sameNullableDistance(
+  expected: number | null | undefined,
+  actual: number | null | undefined,
+): boolean {
+  if (expected === undefined) return true;
+  if (expected === null) return actual === null;
+  return (
+    actual !== null &&
+    actual !== undefined &&
+    Number.isFinite(actual) &&
+    Math.abs(expected - actual) <= 1e-6
+  );
+}
+
+function counterfactualDistancesMatch(
+  expected: {
+    unavailableDistanceMeters?: number | null;
+    availableDistanceMeters?: number | null;
+  },
+  actual: TypedPortalAssessment,
+): boolean {
+  return (
+    sameNullableDistance(
+      expected.unavailableDistanceMeters,
+      actual.unavailableDistanceMeters,
+    ) &&
+    sameNullableDistance(
+      expected.availableDistanceMeters,
+      actual.availableDistanceMeters,
+    )
+  );
 }
 
 function assertFixtureEquivalence(
@@ -457,7 +534,9 @@ function assertFixtureEquivalence(
     geometry: MazeGeometry;
     progression: ProgressionVerificationConfig;
   },
-  navigation: NonNullable<ReturnType<typeof validatePhysicalCandidate>["validatedNavigation"]>,
+  navigation: NonNullable<
+    ReturnType<typeof validatePhysicalCandidate>["validatedNavigation"]
+  >,
 ): void {
   const locationGrid = (index: number): string => {
     if (reference.locations.length === 4) {
@@ -465,18 +544,49 @@ function assertFixtureEquivalence(
     }
     return `node-0-${index}`;
   };
+  const locationNode = (locationId: string): string => {
+    const index = reference.locations.findIndex(
+      (location) => location.id === locationId,
+    );
+    if (index < 0) throw new Error(`Unknown reference location ${locationId}`);
+    return locationGrid(index);
+  };
   const entranceIndex = reference.locations.findIndex(
     (location) => location.id === reference.entrance,
   );
   const exitIndex = reference.locations.findIndex(
     (location) => location.id === reference.exit,
   );
-  expect(navigation.entranceRegionId).toBe(
-    locationGrid(entranceIndex),
-  );
-  expect(navigation.exitRegionId).toBe(
-    locationGrid(exitIndex),
-  );
+  const expectedBasePairs = reference.edges
+    .filter((edge) => {
+      const portal = reference.portals.find(
+        (candidate) => candidate.id === edge.portal,
+      );
+      return !portal || portal.type === "ordinary";
+    })
+    .map((edge) =>
+      [locationNode(edge.a), locationNode(edge.b)].sort().join("|"),
+    )
+    .sort();
+  const actualBasePairs = fixture.topology.edges
+    .map((edge) => [edge.from, edge.to].sort().join("|"))
+    .sort();
+  expect(actualBasePairs).toEqual(expectedBasePairs);
+  const expectedPhysicalConnections = reference.edges
+    .map(
+      (edge) =>
+        `${[locationNode(edge.a), locationNode(edge.b)].sort().join("|")}|${edge.portal ?? ""}`,
+    )
+    .sort();
+  const actualPhysicalConnections = navigation.connections
+    .map(
+      (connection) =>
+        `${[connection.fromRegionId, connection.toRegionId].sort().join("|")}|${connection.portalId ?? ""}`,
+    )
+    .sort();
+  expect(actualPhysicalConnections).toEqual(expectedPhysicalConnections);
+  expect(navigation.entranceRegionId).toBe(locationGrid(entranceIndex));
+  expect(navigation.exitRegionId).toBe(locationGrid(exitIndex));
   for (const objective of reference.objectives) {
     const locationIndex = reference.locations.findIndex(
       (location) => location.id === objective.location,
@@ -489,9 +599,7 @@ function assertFixtureEquivalence(
     expect([...productionObjective!.dependencies].sort()).toEqual(
       [...objective.dependencies].sort(),
     );
-    expect(productionObjective?.regionId).toBe(
-      locationGrid(locationIndex),
-    );
+    expect(productionObjective?.regionId).toBe(locationGrid(locationIndex));
   }
   for (const portal of reference.portals) {
     const productionPortal = navigation.portals.find(
@@ -499,11 +607,15 @@ function assertFixtureEquivalence(
     );
     if (!productionPortal) {
       throw new Error(
-        `Missing expected portal ${portal.id}\n${JSON.stringify({
-          geometryPortals: fixture.geometry.portals,
-          navigationPortals: navigation.portals,
-          topologyEdges: fixture.topology.edges,
-        }, null, 2)}`,
+        `Missing expected portal ${portal.id}\n${JSON.stringify(
+          {
+            geometryPortals: fixture.geometry.portals,
+            navigationPortals: navigation.portals,
+            topologyEdges: fixture.topology.edges,
+          },
+          null,
+          2,
+        )}`,
       );
     }
     expect(productionPortal?.type).toBe(portal.type);
@@ -524,9 +636,7 @@ describe("Package A independent NetworkX differential validation", () => {
       join(process.cwd(), ".venv-math", "bin", "python"),
       process.env.PYTHON ?? "",
     ].filter(Boolean);
-    return candidates.find((candidate) =>
-      existsSync(candidate),
-    ) ?? "python";
+    return candidates.find((candidate) => existsSync(candidate)) ?? "python";
   }
 
   it("matches a bounded batch oracle across explicit progression and portal cases", () => {
@@ -544,7 +654,12 @@ describe("Package A independent NetworkX differential validation", () => {
         result: { status: string };
         counterfactual: Array<{
           portalId: string;
-          assessment: { status: string; reason: string };
+          assessment: {
+            status: string;
+            reason: string;
+            unavailableDistanceMeters?: number | null;
+            availableDistanceMeters?: number | null;
+          };
         }>;
       }>;
     };
@@ -553,7 +668,12 @@ describe("Package A independent NetworkX differential validation", () => {
       const output = execFileSync(
         python,
         [
-          join(process.cwd(), "tools", "package_a_reference", "reference_solver.py"),
+          join(
+            process.cwd(),
+            "tools",
+            "package_a_reference",
+            "reference_solver.py",
+          ),
           "--input",
           inputPath,
         ],
@@ -577,6 +697,12 @@ describe("Package A independent NetworkX differential validation", () => {
     for (const oracle of report.results) {
       const reference = cases.find((item) => item.id === oracle.id);
       if (!reference) throw new Error(`Missing reference case ${oracle.id}`);
+      if (reference.id === "authored-cycle-invalid") {
+        expect(assertsConfigInvalidCycle(reference)).toBe(true);
+      }
+      if (reference.id === "dependent-spatial-self-gate") {
+        expect(assertsConfigValidWithoutAuthoredCycle(reference)).toBe(true);
+      }
       const fixture = createProductionFixture(reference);
       const validation = validatePhysicalCandidate(
         fixture.topology,
@@ -612,9 +738,7 @@ describe("Package A independent NetworkX differential validation", () => {
         if (
           production.status !== "invalid-geometry" &&
           !assertsConfigInvalidCycle(reference) &&
-          !String(oracle.result.reason ?? "").includes(
-            "dependency cycle",
-          )
+          !String(oracle.result.reason ?? "").includes("dependency cycle")
         ) {
           mismatches.push({
             caseId: reference.id,
@@ -623,7 +747,10 @@ describe("Package A independent NetworkX differential validation", () => {
             production: production.status,
           });
         }
-      } else if (validation.status === "valid" && validation.validatedNavigation) {
+      } else if (
+        validation.status === "valid" &&
+        validation.validatedNavigation
+      ) {
         assertFixtureEquivalence(
           reference,
           fixture,
@@ -643,13 +770,11 @@ describe("Package A independent NetworkX differential validation", () => {
         const expected = oracleStatusToProductionStatus(oracle.result.status);
         if (
           production.status !== expected &&
-          !(oracle.result.status === "invalid" &&
-            (
-              assertsConfigInvalidCycle(reference) ||
-              String(oracle.result.reason ?? "").includes(
-                "dependency cycle",
-              )
-            ))
+          !(
+            oracle.result.status === "invalid" &&
+            (assertsConfigInvalidCycle(reference) ||
+              String(oracle.result.reason ?? "").includes("dependency cycle"))
+          )
         ) {
           mismatches.push({
             caseId: reference.id,
@@ -693,44 +818,25 @@ describe("Package A independent NetworkX differential validation", () => {
                 production: assessment,
               });
             } else {
-              const oracleAssessment = portalResult.assessment as {
-                unavailableDistanceMeters: number | null;
-                availableDistanceMeters: number | null;
-              };
-              if (
-                oracleAssessment.unavailableDistanceMeters !== null &&
-                assessment.unavailableDistanceMeters !== null &&
-                Math.abs(
-                  oracleAssessment.unavailableDistanceMeters -
-                  assessment.unavailableDistanceMeters,
-                ) > 1e-6
-              ) {
+                if (
+                  !counterfactualDistancesMatch(
+                    portalResult.assessment,
+                    assessment,
+                  )
+                ) {
                 mismatches.push({
                   caseId: reference.id,
                   kind: "counterfactual",
-                  oracle: oracleAssessment,
-                  production: assessment,
-                });
-              }
-              if (
-                oracleAssessment.availableDistanceMeters !== null &&
-                assessment.availableDistanceMeters !== null &&
-                Math.abs(
-                  oracleAssessment.availableDistanceMeters -
-                  assessment.availableDistanceMeters,
-                ) > 1e-6
-              ) {
-                mismatches.push({
-                  caseId: reference.id,
-                  kind: "counterfactual",
-                  oracle: oracleAssessment,
+                    oracle: portalResult.assessment,
                   production: assessment,
                 });
               }
             }
           } else if (portalResult.assessment.status === "invalid") {
-            if (assessment.status !== "ineligible" &&
-                assessment.status !== "incomplete") {
+            if (
+              assessment.status !== "ineligible" &&
+              assessment.status !== "incomplete"
+            ) {
               mismatches.push({
                 caseId: reference.id,
                 kind: "counterfactual",
@@ -796,7 +902,12 @@ describe("Package A independent NetworkX differential validation", () => {
         result: { status: string };
         counterfactual: Array<{
           portalId: string;
-          assessment: { status: string; reason: string };
+          assessment: {
+            status: string;
+            reason: string;
+            unavailableDistanceMeters?: number | null;
+            availableDistanceMeters?: number | null;
+          };
         }>;
       }>;
     };
@@ -804,7 +915,12 @@ describe("Package A independent NetworkX differential validation", () => {
       const output = execFileSync(
         findPython(),
         [
-          join(process.cwd(), "tools", "package_a_reference", "reference_solver.py"),
+          join(
+            process.cwd(),
+            "tools",
+            "package_a_reference",
+            "reference_solver.py",
+          ),
           "--seed",
           "20261202",
           "--count",
@@ -841,6 +957,12 @@ describe("Package A independent NetworkX differential validation", () => {
           production: "missing corpus case",
         });
         continue;
+      }
+      if (reference.id === "authored-cycle-invalid") {
+        expect(assertsConfigInvalidCycle(reference)).toBe(true);
+      }
+      if (reference.id === "dependent-spatial-self-gate") {
+        expect(assertsConfigValidWithoutAuthoredCycle(reference)).toBe(true);
       }
       oracleDistribution[oracle.result.status] =
         (oracleDistribution[oracle.result.status] ?? 0) + 1;
@@ -890,16 +1012,13 @@ describe("Package A independent NetworkX differential validation", () => {
       );
       productionDistribution[production.status] =
         (productionDistribution[production.status] ?? 0) + 1;
-      const expected =
-        oracleStatusToProductionStatus(oracle.result.status);
+      const expected = oracleStatusToProductionStatus(oracle.result.status);
       if (
         production.status !== expected &&
         !(
           oracle.result.status === "invalid" &&
-          (
-            assertsConfigInvalidCycle(reference) ||
-            String(oracle.result.reason ?? "").includes("dependency cycle")
-          )
+          (assertsConfigInvalidCycle(reference) ||
+            String(oracle.result.reason ?? "").includes("dependency cycle"))
         )
       ) {
         mismatches.push({
@@ -949,14 +1068,21 @@ describe("Package A independent NetworkX differential validation", () => {
             production: assessment,
           });
         } else if (
+          portalResult.assessment.status === "eligible" &&
+          assessment.status === "eligible" &&
+          !counterfactualDistancesMatch(portalResult.assessment, assessment)
+        ) {
+          mismatches.push({
+            caseId: reference.id,
+            kind: "counterfactual",
+            oracle: portalResult.assessment,
+            production: assessment,
+          });
+        } else if (
           portalResult.assessment.status !== "eligible" &&
-          (
-            assessment.status !== portalResult.assessment.status ||
-            (
-              assessment.status !== "incomplete" &&
-              assessment.reason !== portalResult.assessment.reason
-            )
-          )
+          (assessment.status !== portalResult.assessment.status ||
+            (assessment.status !== "incomplete" &&
+              assessment.reason !== portalResult.assessment.reason))
         ) {
           mismatches.push({
             caseId: reference.id,

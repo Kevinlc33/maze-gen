@@ -137,6 +137,10 @@ export interface PhysicalCandidateValidation {
   connectivityMismatches: ConnectivityMismatch[];
 }
 
+interface PhysicalNavigationOptions {
+  allowTypedPortalsOnBasePassages?: boolean;
+}
+
 export interface ValidatedNavigationArtifact {
   readonly [validatedNavigationBrand]: true;
   readonly candidateId: string;
@@ -1547,6 +1551,7 @@ function topologyPortalValidation(
   xCoordinates: number[],
   yCoordinates: number[],
   cells: GridCell[][],
+  allowTypedPortalsOnBasePassages: boolean,
 ): PortalValidation {
   const [firstRegionId, secondRegionId] = portal.connectedRegionIds;
   const regionId = componentAt(
@@ -1584,6 +1589,27 @@ function topologyPortalValidation(
       canonicalEdge(boundary.from, boundary.to) ===
       canonicalEdge(firstRegionId, secondRegionId),
   );
+  const isBasePassage = topology.edges.some(
+    (edge) =>
+      canonicalEdge(edge.from, edge.to) ===
+      canonicalEdge(firstRegionId, secondRegionId),
+  );
+  if (
+    (portal.type === "ordinary" && !isBasePassage) ||
+    ((portal.type === "secret" || portal.type === "permanently-inaccessible") &&
+      isBasePassage &&
+      !allowTypedPortalsOnBasePassages)
+  ) {
+    return {
+      portalId: portal.id,
+      valid: false,
+      regionId,
+      message:
+        portal.type === "ordinary"
+          ? "Ordinary portals must occupy an existing base-topology passage."
+          : "Secret and permanently inaccessible portals must create a new physical connection.",
+    };
+  }
   const passage = matchingBoundary?.passageWitnesses.find((witness) => {
     return portalFitsWitness(portal, witness, geometry);
   });
@@ -1632,6 +1658,22 @@ export function reconstructPhysicalNavigation(
   minimumPassageWidthMeters: number,
   maximumDecompositionCells = 250_000,
   topology?: IntendedTopology,
+): PhysicalNavigation {
+  return reconstructPhysicalNavigationWithOptions(
+    geometry,
+    minimumPassageWidthMeters,
+    maximumDecompositionCells,
+    topology,
+    {},
+  );
+}
+
+function reconstructPhysicalNavigationWithOptions(
+  geometry: MazeGeometry,
+  minimumPassageWidthMeters: number,
+  maximumDecompositionCells = 250_000,
+  topology?: IntendedTopology,
+  options: PhysicalNavigationOptions = {},
 ): PhysicalNavigation {
   const issues: NavigationIssue[] = [];
   if (
@@ -2516,6 +2558,7 @@ export function reconstructPhysicalNavigation(
           xCoordinates,
           yCoordinates,
           cells,
+          options.allowTypedPortalsOnBasePassages ?? false,
         )
       : portalValidation(
           portal,
@@ -2556,17 +2599,19 @@ export function reconstructPhysicalNavigation(
   return navigation;
 }
 
-export function validatePhysicalCandidate(
+function validatePhysicalCandidateWithOptions(
   topology: IntendedTopology,
   geometry: MazeGeometry,
   minimumPassageWidthMeters: number,
   maximumDecompositionCells = 250_000,
+  options: PhysicalNavigationOptions = {},
 ): PhysicalCandidateValidation {
-  const navigation = reconstructPhysicalNavigation(
+  const navigation = reconstructPhysicalNavigationWithOptions(
     geometry,
     minimumPassageWidthMeters,
     maximumDecompositionCells,
     topology,
+    options,
   );
   const exhausted = navigation.issues.some(
     (issue) => issue.code === "resource-limit",
@@ -2612,6 +2657,36 @@ export function validatePhysicalCandidate(
     boundaryEvidence: navigation.boundaryEvidence,
     connectivityMismatches,
   };
+}
+
+export function validatePhysicalCandidate(
+  topology: IntendedTopology,
+  geometry: MazeGeometry,
+  minimumPassageWidthMeters: number,
+  maximumDecompositionCells = 250_000,
+): PhysicalCandidateValidation {
+  return validatePhysicalCandidateWithOptions(
+    topology,
+    geometry,
+    minimumPassageWidthMeters,
+    maximumDecompositionCells,
+    {},
+  );
+}
+
+export function validateModificationImpactCandidate(
+  topology: IntendedTopology,
+  geometry: MazeGeometry,
+  minimumPassageWidthMeters: number,
+  maximumDecompositionCells = 250_000,
+): PhysicalCandidateValidation {
+  return validatePhysicalCandidateWithOptions(
+    topology,
+    geometry,
+    minimumPassageWidthMeters,
+    maximumDecompositionCells,
+    { allowTypedPortalsOnBasePassages: true },
+  );
 }
 
 interface RouteLocation {

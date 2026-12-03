@@ -75,20 +75,18 @@ describe("objective progression state", () => {
             (_, index) => ({
               id: `o${index}`,
               required: requiredFlags[index],
-              dependencies:
-                index === 0 ? [] : index === 2 ? ["o0"] : [],
+              dependencies: index === 0 ? [] : index === 2 ? ["o0"] : [],
             }),
           );
-          const controller = new ProgressionController(
-            "unordered",
-            objectives,
-          );
+          const controller = new ProgressionController("unordered", objectives);
           let state = controller.createInitialState();
           const completed = new Set<string>();
 
           for (const objective of objectives) {
-            if (!completed.has(objective.id) &&
-                objective.dependencies.every((id) => completed.has(id))) {
+            if (
+              !completed.has(objective.id) &&
+              objective.dependencies.every((id) => completed.has(id))
+            ) {
               const available = controller.availableObjectiveIds(state);
               expect(available).toContain(objective.id);
               state = controller.completeObjective(state, objective.id);

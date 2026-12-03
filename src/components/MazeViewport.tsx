@@ -1,6 +1,9 @@
 import { useEffect, useId, useState } from "react";
 import type { MazeGeometry, Wall } from "../core/geometry/models";
-import { buildSvgScene } from "../core/geometry/svgScene";
+import {
+  buildSvgScene,
+  derivePortalOrientation,
+} from "../core/geometry/svgScene";
 import type { CompletionRouteResult } from "../core/verification/verifiedCompletionRoute";
 import type { UnitSystem } from "../core/domain/types";
 import {
@@ -15,6 +18,8 @@ interface MazeViewportProps {
   objectives?: readonly {
     id: string;
     required: boolean;
+    orderedLabel?: string;
+    dependencies?: readonly string[];
     position: { x: number; y: number };
   }[];
   designatedWall?: Wall | null;
@@ -49,6 +54,7 @@ export function MazeViewport({
   const [entranceExit, setEntranceExit] = useState(true);
   const [chambers, setChambers] = useState(true);
   const [objectiveMarkers, setObjectiveMarkers] = useState(true);
+  const [legend, setLegend] = useState(true);
   const [secretDoors, setSecretDoors] = useState(false);
   const [restrictedDoors, setRestrictedDoors] = useState(false);
   const [showDesignatedWall, setShowDesignatedWall] = useState(false);
@@ -126,6 +132,7 @@ export function MazeViewport({
       chambers,
       entranceExit,
       objectives: objectiveMarkers ? objectives : [],
+      legend,
       highlightedDoorTypes: [
         ...(secretDoors ? (["secret"] as const) : []),
         ...(restrictedDoors
@@ -155,6 +162,7 @@ export function MazeViewport({
     secretDoors,
     restrictedDoors,
     objectiveMarkers,
+    legend,
     objectives,
     designatedWall,
     showDesignatedWall,
@@ -275,6 +283,14 @@ export function MazeViewport({
         <label>
           <input
             type="checkbox"
+            checked={legend}
+            onChange={(event) => setLegend(event.currentTarget.checked)}
+          />{" "}
+          Semantic marker legend
+        </label>
+        <label>
+          <input
+            type="checkbox"
             checked={secretDoors}
             onChange={(event) => setSecretDoors(event.currentTarget.checked)}
           />{" "}
@@ -338,6 +354,42 @@ export function MazeViewport({
           </label>
         )}
       </div>
+      {legend && (
+        <section aria-label="Semantic marker legend">
+          <details>
+            <summary>Semantic marker legend and details</summary>
+            <ul>
+              <li>Ordinary portal: circle</li>
+              <li>Secret portal: diamond</li>
+              <li>Permanently inaccessible portal: square</li>
+              <li>Subgoal-dependent portal: triangle</li>
+              <li>Required objective: square</li>
+              <li>Optional objective: diamond</li>
+            </ul>
+            {geometry.portals.map((portal) => (
+              <p key={portal.id}>
+                {portal.type} portal {portal.id}: opening{" "}
+                {derivePortalOrientation(geometry, portal)}
+                {portal.dependencies.length
+                  ? `; prerequisites: ${portal.dependencies.join(", ")}`
+                  : "; no prerequisites"}
+              </p>
+            ))}
+            {objectives.map((objective) => (
+              <p key={objective.id}>
+                {objective.required ? "Required" : "Optional"} objective{" "}
+                {objective.id}
+                {objective.orderedLabel
+                  ? `: ${objective.orderedLabel}`
+                  : ""}
+                {objective.dependencies?.length
+                  ? `; prerequisites: ${objective.dependencies.join(", ")}`
+                  : ""}
+              </p>
+            ))}
+          </details>
+        </section>
+      )}
       <svg
         role="img"
         aria-label="Read-only maze viewport"
@@ -439,25 +491,80 @@ export function MazeViewport({
             strokeLinecap="square"
           />
         ))}
-        {scene.portals.map((portal) => (
-          <circle
-            key={portal.id}
-            cx={portal.position.x}
-            cy={portal.position.y}
-            r={
-              markerSize *
-              ((portal.type === "secret" && secretDoors) ||
-              ((portal.type === "permanently-inaccessible" ||
-                portal.type === "subgoal-dependent") &&
-                restrictedDoors)
-                ? 2
-                : 1)
-            }
-            fill="#7b3fa0"
-          >
-            <title>{portal.type} door</title>
-          </circle>
-        ))}
+        {scene.portals.map((portal) => {
+          const r =
+            markerSize *
+            ((portal.type === "secret" && secretDoors) ||
+            ((portal.type === "permanently-inaccessible" ||
+              portal.type === "subgoal-dependent") &&
+              restrictedDoors)
+              ? 2
+              : 1);
+          const orientation = derivePortalOrientation(geometry, portal);
+          const details = `${portal.type} portal ${portal.id}${portal.dependencies.length ? `; prerequisites: ${portal.dependencies.join(", ")}` : "; no prerequisites"}; opening ${orientation}`;
+          const opening =
+            orientation === "horizontal" ? (
+              <line
+                x1={portal.position.x - r * 1.5}
+                y1={portal.position.y}
+                x2={portal.position.x + r * 1.5}
+                y2={portal.position.y}
+                stroke="#171a21"
+                strokeWidth={r * 0.35}
+                vectorEffect="non-scaling-stroke"
+              />
+            ) : (
+              <line
+                x1={portal.position.x}
+                y1={portal.position.y - r * 1.5}
+                x2={portal.position.x}
+                y2={portal.position.y + r * 1.5}
+                stroke="#171a21"
+                strokeWidth={r * 0.35}
+                vectorEffect="non-scaling-stroke"
+              />
+            );
+          return (
+            <g key={portal.id} role="img" aria-label={details}>
+              {opening}
+              {portal.type === "secret" ? (
+                <polygon
+                  points={`${portal.position.x},${portal.position.y - r} ${portal.position.x + r},${portal.position.y} ${portal.position.x},${portal.position.y + r} ${portal.position.x - r},${portal.position.y}`}
+                  fill="#7b3fa0"
+                  stroke="#171a21"
+                  strokeWidth={r * 0.2}
+                />
+              ) : portal.type === "permanently-inaccessible" ? (
+                <rect
+                  x={portal.position.x - r}
+                  y={portal.position.y - r}
+                  width={r * 2}
+                  height={r * 2}
+                  fill="#8b1e1e"
+                  stroke="#171a21"
+                  strokeWidth={r * 0.2}
+                />
+              ) : portal.type === "subgoal-dependent" ? (
+                <polygon
+                  points={`${portal.position.x},${portal.position.y - r} ${portal.position.x + r},${portal.position.y + r} ${portal.position.x - r},${portal.position.y + r}`}
+                  fill="#005ea8"
+                  stroke="#171a21"
+                  strokeWidth={r * 0.2}
+                />
+              ) : (
+                <circle
+                  cx={portal.position.x}
+                  cy={portal.position.y}
+                  r={r}
+                  fill="#137333"
+                  stroke="#171a21"
+                  strokeWidth={r * 0.2}
+                />
+              )}
+              <title>{details}</title>
+            </g>
+          );
+        })}
         {entranceExit && (
           <>
             <circle
@@ -479,20 +586,37 @@ export function MazeViewport({
           </>
         )}
         {objectiveMarkers &&
-          objectives.map((objective) => (
-            <circle
-              key={objective.id}
-              cx={objective.position.x}
-              cy={objective.position.y}
-              r={markerSize * 1.5}
-              fill={objective.required ? "#005ea8" : "#654300"}
-            >
-              <title>
-                {objective.required ? "Required" : "Optional"} objective:{" "}
-                {objective.id}
-              </title>
-            </circle>
-          ))}
+          objectives.map((objective) => {
+            const r = markerSize * 1.5;
+            const label = `${objective.required ? "Required" : "Optional"} objective ${objective.id}${objective.orderedLabel ? `; ${objective.orderedLabel}` : ""}${objective.dependencies?.length ? `; prerequisites: ${objective.dependencies.join(", ")}` : ""}`;
+            return (
+              <g
+                key={objective.id}
+                role="img"
+                aria-label={label}
+              >
+                {objective.required ? (
+                  <rect
+                    x={objective.position.x - r}
+                    y={objective.position.y - r}
+                    width={r * 2}
+                    height={r * 2}
+                    fill="#005ea8"
+                    stroke="#171a21"
+                    strokeWidth={r * 0.12}
+                  />
+                ) : (
+                  <polygon
+                    points={`${objective.position.x},${objective.position.y - r} ${objective.position.x + r},${objective.position.y} ${objective.position.x},${objective.position.y + r} ${objective.position.x - r},${objective.position.y}`}
+                    fill="#654300"
+                    stroke="#171a21"
+                    strokeWidth={r * 0.12}
+                  />
+                )}
+                <title>{label}</title>
+              </g>
+            );
+          })}
         {showDesignatedWall && designatedScene && (
           <g role="group" aria-label="Designated wall overlay">
             <line

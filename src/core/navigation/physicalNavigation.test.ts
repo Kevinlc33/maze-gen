@@ -12,6 +12,7 @@ import { buildVerifiedCompletionRoute } from "../verification/verifiedCompletion
 import {
   compareIntendedTopologyToPhysicalGeometry,
   reconstructPhysicalNavigation,
+  validateModificationImpactCandidate,
   validatePhysicalCandidate,
 } from "./physicalNavigation";
 
@@ -1363,6 +1364,99 @@ describe("physical navigation reconstruction", () => {
         toRegionId: "node-0-1",
       }),
     );
+  });
+
+  it.each(["secret", "permanently-inaccessible"] as const)(
+    "rejects a %s portal assigned to an existing base passage",
+    (type) => {
+      const topology = referenceTwoCellTopology(true);
+      const geometry = referenceGeometry([]);
+      geometry.boundsWidthMeters = 20;
+      geometry.entrance.position = { x: 5, y: 5 };
+      geometry.entrance.connectedRegionId = "node-0-0";
+      geometry.exit.position = { x: 15, y: 5 };
+      geometry.exit.connectedRegionId = "node-0-1";
+      geometry.portals = [
+        {
+          id: "misassigned-typed-portal",
+          kind: "portal",
+          type,
+          position: { x: 10, y: 5 },
+          widthMeters: 1,
+          connectedRegionIds: ["node-0-0", "node-0-1"],
+          dependencies: [],
+        },
+      ];
+
+      const validation = validatePhysicalCandidate(
+        topology,
+        encloseFixture(geometry),
+        1,
+      );
+
+      expect(validation.navigation.portalValidations[0]).toMatchObject({
+        valid: false,
+        portalId: "misassigned-typed-portal",
+      });
+      expect(validation.navigation.issues).toContainEqual(
+        expect.objectContaining({
+          code: "invalid-portal",
+          entityId: "misassigned-typed-portal",
+        }),
+      );
+      const modificationValidation = validateModificationImpactCandidate(
+        topology,
+        encloseFixture(geometry),
+        1,
+      );
+      expect(modificationValidation.eligibleForVerification).toBe(true);
+      expect(
+        modificationValidation.navigation.portalValidations[0],
+      ).toMatchObject({
+        valid: true,
+        portalId: "misassigned-typed-portal",
+      });
+    },
+  );
+
+  it("rejects an ordinary portal that physically adds a non-base connection", () => {
+    const topology = referenceTwoCellTopology(false);
+    const construction = constructOrthogonalGeometry(
+      topology,
+      {
+        ...DEFAULT_MAZE_CONFIG,
+        widthMeters: 20,
+        depthMeters: 10,
+        wallThicknessMeters: 1,
+        minimumPassageWidthMeters: 1,
+      },
+      {
+        portals: [
+          {
+            id: "added-connection",
+            type: "secret",
+            dependencies: [],
+            fromRegionId: "node-0-0",
+            toRegionId: "node-0-1",
+          },
+        ],
+      },
+    );
+    if (!construction.geometry) {
+      throw new Error("Expected an open typed portal construction.");
+    }
+    construction.geometry.portals[0].type = "ordinary";
+
+    const validation = validatePhysicalCandidate(
+      topology,
+      construction.geometry,
+      1,
+    );
+
+    expect(validation.navigation.portalValidations[0]).toMatchObject({
+      valid: false,
+      portalId: "added-connection",
+    });
   });
 
   it("does not allow a caller-built graph to enter production verification", () => {

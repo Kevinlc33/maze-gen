@@ -602,14 +602,25 @@ function validateAnchorProvenance(
       ({ id, portalId }) =>
         id === mapping.connectionId && portalId === mapping.portalId,
     );
-    const evidence = navigation.boundaryEvidence.find(
-      ({ edgeId }) => edgeId === mapping.passageId,
-    );
+    // Typed physical shortcuts are not intended topology passages; their
+    // evidence is the physical boundary between the connection endpoints.
+    const typedShortcut = mapping.passageId.startsWith("typed-");
+    const evidence = typedShortcut
+      ? connection &&
+        navigation.boundaryEvidence.find(
+          ({ from, to }) =>
+            (from === connection.fromRegionId &&
+              to === connection.toRegionId) ||
+            (from === connection.toRegionId && to === connection.fromRegionId),
+        )
+      : navigation.boundaryEvidence.find(
+          ({ edgeId }) => edgeId === mapping.passageId,
+        );
     if (
       !portal ||
       !connection ||
       !evidence ||
-      !evidence.expectedTraversable ||
+      (!typedShortcut && !evidence.expectedTraversable) ||
       !evidence.physicallyTraversable ||
       !Number.isFinite(mapping.position.x) ||
       !Number.isFinite(mapping.position.y) ||

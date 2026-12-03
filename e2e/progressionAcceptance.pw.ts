@@ -138,17 +138,18 @@ test('progression controls enforce aggregate budgets before allocation', async (
 
 test('all portal types map deterministically to a generated physical candidate', async ({
   page,
-}) => {
-  test.setTimeout(180_000)
+}, testInfo) => {
+  test.setTimeout(1_800_000)
   await page.goto('/')
-  await page.getByLabel('Design width').fill('60')
+  await page.getByLabel('Design width').fill('40')
+  await page.getByLabel('Design depth').fill('40')
   await page.getByLabel('Seed mode').selectOption('fixed')
-  await page.getByLabel('Fixed seed').fill('v1-door-types-browser-acceptance')
-  await page.getByLabel('Minimum topology nodes').fill('16')
+  await page.getByLabel('Fixed seed').fill('maze-default')
+  await page.getByLabel('Minimum topology nodes').fill('300')
   await page
     .getByLabel('Generation strategy')
     .selectOption('optimize-preferences')
-  await page.getByLabel('Optimization effort').selectOption('fast')
+  await page.getByLabel('Optimization effort').selectOption('balanced')
   await page.getByRole('button', { name: 'Configure progression' }).click()
   await page.getByLabel('Required objective count').fill('1')
   for (const type of [
@@ -167,13 +168,18 @@ test('all portal types map deterministically to a generated physical candidate',
       'Portal: portal-subgoal-dependent-1 depends on objective-required-1',
     )
     .check()
+  const firstStart = Date.now()
   await page.getByRole('button', { name: 'Generate', exact: true }).click()
   await expect(page.locator('p.job-status')).toContainText(
     'Generation complete',
     {
-      timeout: 60_000,
+      timeout: 840_000,
     },
   )
+  testInfo.annotations.push({
+    type: 'first-generation-ms',
+    description: String(Date.now() - firstStart),
+  })
 
   await expect(
     page.locator('dl[aria-label="Achieved structural metrics"]'),
@@ -228,11 +234,16 @@ test('all portal types map deterministically to a generated physical candidate',
     ).size,
   ).toBe(4)
 
+  const secondStart = Date.now()
   await page.getByRole('button', { name: 'Generate', exact: true }).click()
   await expect(page.locator('p.job-status')).toContainText(
     'Generation complete',
-    { timeout: 60_000 },
+    { timeout: 840_000 },
   )
+  testInfo.annotations.push({
+    type: 'second-generation-ms',
+    description: String(Date.now() - secondStart),
+  })
   const secondProject = JSON.parse(await saveProject(page)) as SavedProject
   expect(secondProject.candidate.metadata.id).toBe(
     firstProject.candidate.metadata.id,

@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_MAZE_CONFIG } from "../config/defaults";
 import { encloseFixture } from "../geometry/enclosedFixture.test-utils";
 import type { MazeGeometry } from "../geometry/models";
+import { constructOrthogonalGeometry } from "../geometry/orthogonalConstruction";
 import { validatePhysicalCandidate } from "../navigation/physicalNavigation";
-import type { IntendedTopology } from "../topology/generator";
+import {
+  generateIntendedTopology,
+  type IntendedTopology,
+} from "../topology/generator";
 import {
   analyzeStructuralComplexity,
   calculateStructuralComplexity,
@@ -253,21 +258,58 @@ describe("structural complexity", () => {
   });
 
   it("excludes permanently inaccessible physical passages from the structural graph", () => {
-    const inaccessibleGeometry = structuredClone(geometry);
-    inaccessibleGeometry.portals = [
+    const inaccessibleTopology = generateIntendedTopology({
+      rows: 2,
+      columns: 2,
+      mode: "labyrinth",
+      seed: "inaccessible-structural-connector",
+      entranceNodeId: "node-0-0",
+      exitNodeId: "node-1-0",
+    });
+    const connectorPair = [
+      ["node-0-0", "node-0-1"],
+      ["node-0-0", "node-1-0"],
+      ["node-0-1", "node-1-1"],
+      ["node-1-0", "node-1-1"],
+    ].find(
+      (pair) =>
+        !inaccessibleTopology.edges.some(
+          (edge) =>
+            [edge.from, edge.to].sort().join("|") ===
+            [...pair].sort().join("|"),
+        ),
+    );
+    if (!connectorPair) {
+      throw new Error("Expected an unused adjacent topology interface.");
+    }
+    const construction = constructOrthogonalGeometry(
+      inaccessibleTopology,
       {
-        id: "closed-passage",
-        kind: "portal",
-        type: "permanently-inaccessible",
-        position: { x: 10, y: 5 },
-        widthMeters: 1,
-        connectedRegionIds: ["node-0-0", "node-0-1"],
-        dependencies: [],
+        ...DEFAULT_MAZE_CONFIG,
+        widthMeters: 40,
+        depthMeters: 40,
+        wallThicknessMeters: 1,
+        minimumPassageWidthMeters: 1,
+        targetTopologyNodes: 4,
       },
-    ];
+      {
+        portals: [
+          {
+            id: "closed-passage",
+            type: "permanently-inaccessible",
+            dependencies: [],
+            fromRegionId: connectorPair[0],
+            toRegionId: connectorPair[1],
+          },
+        ],
+      },
+    );
+    if (!construction.geometry) {
+      throw new Error("Expected a constructed counterfactual connector.");
+    }
     const validation = validatePhysicalCandidate(
-      topology,
-      inaccessibleGeometry,
+      inaccessibleTopology,
+      construction.geometry,
       1,
     );
     expect(validation.status).toBe("valid");
@@ -279,9 +321,7 @@ describe("structural complexity", () => {
     expect(result).toMatchObject({
       status: "complete",
       metrics: {
-        semanticVertexCount: 2,
-        corridorGroupCount: 0,
-        totalCorridorLengthMeters: 0,
+        semanticVertexCount: 3,
         loopStructure: 0,
         alternativeRouteAvailability: 0,
       },

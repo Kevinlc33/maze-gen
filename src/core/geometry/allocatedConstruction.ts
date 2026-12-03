@@ -8,6 +8,7 @@ import type {
 import type { MazeGeometry, StraightWall } from "./models";
 import type { PhysicalAllocation } from "./physicalAllocation";
 import { GEOMETRY_EPSILON_METERS as EPSILON } from "./precision";
+import { validatePortalAssignments } from "./portalAssignments";
 
 interface Rectangle {
   minX: number;
@@ -67,6 +68,85 @@ function occupiedWithin(
   return regions;
 }
 
+type GridCell = { row: number; column: number };
+
+function allocatedInterfacePosition(
+  allocation: PhysicalAllocation,
+  first: GridCell,
+  second: GridCell,
+): Point2D {
+  const rooms = new Map(allocation.chambers.map((room) => [room.nodeId, room]));
+  const firstId = allocation.gridNodeIds[first.row]?.[first.column];
+  const secondId = allocation.gridNodeIds[second.row]?.[second.column];
+  const roomId =
+    firstId && rooms.has(firstId)
+      ? firstId
+      : secondId && rooms.has(secondId)
+        ? secondId
+        : null;
+  const room = roomId ? rooms.get(roomId) : undefined;
+  if (first.row === second.row) {
+    const roomIsFirst = roomId === firstId;
+    const roomColumn = roomIsFirst ? first.column : second.column;
+    const otherColumn = roomIsFirst ? second.column : first.column;
+    return {
+      x: room
+        ? roomColumn < otherColumn
+          ? room.maxX
+          : room.minX
+        : allocation.columnBoundaries[Math.max(first.column, second.column)],
+      y: allocation.rowCenters[first.row],
+    };
+  }
+  const roomIsFirst = roomId === firstId;
+  const roomRow = roomIsFirst ? first.row : second.row;
+  const otherRow = roomIsFirst ? second.row : first.row;
+  return {
+    x: allocation.columnCenters[first.column],
+    y: room
+      ? roomRow < otherRow
+        ? room.maxY
+        : room.minY
+      : allocation.rowBoundaries[Math.max(first.row, second.row)],
+  };
+}
+
+/**
+ * Finds the first row-major pair of physically adjacent allocated cells that
+ * joins two ordinary corridor regions. Allocated cell ownership is
+ * authoritative; node row/column anchors are not. Chamber boundaries are only
+ * opened by contracted topology passages, so a chamber never hosts a typed
+ * shortcut opening.
+ */
+export function findAllocatedPortalInterface(
+  allocation: PhysicalAllocation,
+  fromRegionId: string,
+  toRegionId: string,
+): { first: GridCell; second: GridCell } | null {
+  if (
+    allocation.chambers.some(
+      ({ nodeId }) => nodeId === fromRegionId || nodeId === toRegionId,
+    )
+  )
+    return null;
+  for (let row = 0; row < allocation.gridNodeIds.length; row += 1) {
+    const cells = allocation.gridNodeIds[row] ?? [];
+    for (let column = 0; column < cells.length; column += 1) {
+      if (cells[column] !== fromRegionId) continue;
+      for (const [dr, dc] of [
+        [-1, 0],
+        [1, 0],
+        [0, -1],
+        [0, 1],
+      ] as const) {
+        const second = { row: row + dr, column: column + dc };
+        if (allocation.gridNodeIds[second.row]?.[second.column] === toRegionId)
+          return { first: { row, column }, second };
+      }
+    }
+  }
+  return null;
+}
 export function constructAllocatedGeometry(
   topology: IntendedTopology,
   config: MazeConfig,
@@ -89,6 +169,20 @@ export function constructAllocatedGeometry(
   });
   const invalid = (message: string): OrthogonalConstructionResult =>
     result(null, [{ code: "invalid-topology", message }]);
+  const portalAssignmentIssues = validatePortalAssignments(
+    topology,
+    portalAssignments,
+  );
+  if (portalAssignmentIssues.length > 0) {
+    return result(
+      null,
+      portalAssignmentIssues.map(({ code, message, entityId }) => ({
+        code,
+        message,
+        entityId,
+      })),
+    );
+  }
   const rows = allocation.rowCenters.length;
   const columns = allocation.columnCenters.length;
   const nodes = new Map(topology.nodes.map((node) => [node.id, node]));
@@ -167,41 +261,7 @@ export function constructAllocatedGeometry(
   const interfacePosition = (
     first: { row: number; column: number },
     second: { row: number; column: number },
-  ) => {
-    const firstId = allocation.gridNodeIds[first.row]?.[first.column];
-    const secondId = allocation.gridNodeIds[second.row]?.[second.column];
-    const roomId =
-      firstId && rooms.has(firstId)
-        ? firstId
-        : secondId && rooms.has(secondId)
-          ? secondId
-          : null;
-    const room = roomId ? rooms.get(roomId) : undefined;
-    if (first.row === second.row) {
-      const roomIsFirst = roomId === firstId;
-      const roomColumn = roomIsFirst ? first.column : second.column;
-      const otherColumn = roomIsFirst ? second.column : first.column;
-      return {
-        x: room
-          ? roomColumn < otherColumn
-            ? room.maxX
-            : room.minX
-          : allocation.columnBoundaries[Math.max(first.column, second.column)],
-        y: allocation.rowCenters[first.row],
-      };
-    }
-    const roomIsFirst = roomId === firstId;
-    const roomRow = roomIsFirst ? first.row : second.row;
-    const otherRow = roomIsFirst ? second.row : first.row;
-    return {
-      x: allocation.columnCenters[first.column],
-      y: room
-        ? roomRow < otherRow
-          ? room.maxY
-          : room.minY
-        : allocation.rowBoundaries[Math.max(first.row, second.row)],
-    };
-  };
+  ) => allocatedInterfacePosition(allocation, first, second);
   const endpointPlacement = allocation.endpointPlacement;
   const entranceId = endpointPlacement.resolved.entrance.nodeId;
   const exitId = endpointPlacement.resolved.exit.nodeId;
@@ -322,11 +382,7 @@ export function constructAllocatedGeometry(
     if (!assignment.fromRegionId || !assignment.toRegionId) continue;
     const from = nodes.get(assignment.fromRegionId);
     const to = nodes.get(assignment.toRegionId);
-    if (
-      !from ||
-      !to ||
-      Math.abs(from.row - to.row) + Math.abs(from.column - to.column) !== 1
-    ) {
+    if (!from || !to) {
       return invalid(
         "A typed portal must join an adjacent allocated topology pair.",
       );
@@ -340,35 +396,11 @@ export function constructAllocatedGeometry(
       );
     }
     usedTypedPairs.add(pairKey);
-    let interfaceCells: {
-      first: { row: number; column: number };
-      second: { row: number; column: number };
-    } | null = null;
-    for (let row = 0; row < rows && !interfaceCells; row += 1) {
-      for (let column = 0; column < columns && !interfaceCells; column += 1) {
-        if (allocation.gridNodeIds[row]?.[column] !== assignment.fromRegionId)
-          continue;
-        for (const [dr, dc] of [
-          [-1, 0],
-          [1, 0],
-          [0, -1],
-          [0, 1],
-        ] as const) {
-          const nextRow = row + dr;
-          const nextColumn = column + dc;
-          if (
-            allocation.gridNodeIds[nextRow]?.[nextColumn] ===
-            assignment.toRegionId
-          ) {
-            interfaceCells = {
-              first: { row, column },
-              second: { row: nextRow, column: nextColumn },
-            };
-            break;
-          }
-        }
-      }
-    }
+    const interfaceCells = findAllocatedPortalInterface(
+      allocation,
+      assignment.fromRegionId,
+      assignment.toRegionId,
+    );
     if (!interfaceCells) {
       return invalid("A typed portal pair has no allocated cell interface.");
     }
@@ -376,7 +408,8 @@ export function constructAllocatedGeometry(
       interfaceCells.first,
       interfaceCells.second,
     );
-    const portalWidth = from.row === to.row ? widthY : widthX;
+    const sharesRow = interfaceCells.first.row === interfaceCells.second.row;
+    const portalWidth = sharesRow ? widthY : widthX;
     const firstCenter = allocation.nodeCentersById[assignment.fromRegionId];
     const secondCenter = allocation.nodeCentersById[assignment.toRegionId];
     if (!firstCenter || !secondCenter) {
@@ -387,7 +420,7 @@ export function constructAllocatedGeometry(
       ...corridor(position, secondCenter),
     );
     portalOpenings.push(
-      from.row === to.row
+      sharesRow
         ? {
             axis: "vertical",
             coordinate: position.x,
@@ -727,34 +760,20 @@ export function constructAllocatedGeometry(
               x: allocation.columnCenters[from.column],
               y: allocation.rowBoundaries[Math.max(from.row, to.row)],
             };
-      portalWidth = from.row === to.row ? widthY : widthX;
+      portalWidth = (
+        edge.interface
+          ? edge.interface.first.row === edge.interface.second.row
+          : from.row === to.row
+      )
+        ? widthY
+        : widthX;
       usedEdges.add(edge.id);
     } else {
-      let interfaceCells: {
-        first: { row: number; column: number };
-        second: { row: number; column: number };
-      } | null = null;
-      for (let row = 0; row < rows && !interfaceCells; row += 1) {
-        for (let column = 0; column < columns && !interfaceCells; column += 1) {
-          if (allocation.gridNodeIds[row]?.[column] !== fromId) continue;
-          for (const [dr, dc] of [
-            [-1, 0],
-            [1, 0],
-            [0, -1],
-            [0, 1],
-          ] as const) {
-            const nextRow = row + dr;
-            const nextColumn = column + dc;
-            if (allocation.gridNodeIds[nextRow]?.[nextColumn] === toId) {
-              interfaceCells = {
-                first: { row, column },
-                second: { row: nextRow, column: nextColumn },
-              };
-              break;
-            }
-          }
-        }
-      }
+      const interfaceCells = findAllocatedPortalInterface(
+        allocation,
+        fromId!,
+        toId!,
+      );
       if (!interfaceCells) {
         return result(null, [
           {
@@ -765,7 +784,10 @@ export function constructAllocatedGeometry(
         ]);
       }
       position = interfacePosition(interfaceCells.first, interfaceCells.second);
-      portalWidth = from.row === to.row ? widthY : widthX;
+      portalWidth =
+        interfaceCells.first.row === interfaceCells.second.row
+          ? widthY
+          : widthX;
     }
     portals.push({
       id: assignment.id,

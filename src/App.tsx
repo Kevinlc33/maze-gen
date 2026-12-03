@@ -545,7 +545,31 @@ function App() {
           ...exportPresentation,
           objectives:
             exportPresentation.objectives ??
-            renderedCandidate.objectiveLocations,
+            renderedCandidate.objectiveLocations.map((objective) => {
+              const configured =
+                renderedSnapshot?.progressionInput.status === "configured"
+                  ? renderedSnapshot.progressionInput.configuration.objectives.find(
+                      ({ id }) => id === objective.id,
+                    )
+                  : undefined;
+              const orderedSequence =
+                renderedSnapshot?.progressionInput.status === "configured" &&
+                renderedSnapshot.progressionInput.configuration.mode === "ordered"
+                  ? renderedSnapshot.progressionInput.configuration.orderedRequiredObjectiveIds ??
+                    renderedSnapshot.progressionInput.configuration.objectives
+                      .filter(({ required }) => required)
+                      .map(({ id }) => id)
+                  : null;
+              const sequenceIndex = orderedSequence?.indexOf(objective.id) ?? -1;
+              return {
+                ...objective,
+                dependencies: configured?.dependencies ?? [],
+                orderedLabel:
+                  sequenceIndex >= 0
+                    ? `Ordered step ${sequenceIndex + 1} of ${orderedSequence?.length ?? 0}`
+                    : undefined,
+              };
+            }),
           constructionIncrementMeters:
             renderedSnapshot?.config.constructionIncrementMeters ?? null,
           displayUnit: renderedSnapshot?.config.units ?? "m",
@@ -573,7 +597,31 @@ function App() {
           ...exportPresentation,
           objectives:
             exportPresentation.objectives ??
-            renderedCandidate.objectiveLocations,
+            renderedCandidate.objectiveLocations.map((objective) => {
+              const configured =
+                renderedSnapshot?.progressionInput.status === "configured"
+                  ? renderedSnapshot.progressionInput.configuration.objectives.find(
+                      ({ id }) => id === objective.id,
+                    )
+                  : undefined;
+              const orderedSequence =
+                renderedSnapshot?.progressionInput.status === "configured" &&
+                renderedSnapshot.progressionInput.configuration.mode === "ordered"
+                  ? renderedSnapshot.progressionInput.configuration.orderedRequiredObjectiveIds ??
+                    renderedSnapshot.progressionInput.configuration.objectives
+                      .filter(({ required }) => required)
+                      .map(({ id }) => id)
+                  : null;
+              const sequenceIndex = orderedSequence?.indexOf(objective.id) ?? -1;
+              return {
+                ...objective,
+                dependencies: configured?.dependencies ?? [],
+                orderedLabel:
+                  sequenceIndex >= 0
+                    ? `Ordered step ${sequenceIndex + 1} of ${orderedSequence?.length ?? 0}`
+                    : undefined,
+              };
+            }),
           constructionIncrementMeters:
             renderedSnapshot?.config.constructionIncrementMeters ?? null,
           displayUnit: renderedSnapshot?.config.units ?? "m",
@@ -1968,7 +2016,32 @@ function App() {
                 constructionIncrementMeters={
                   renderedSnapshot?.config.constructionIncrementMeters ?? null
                 }
-                objectives={renderedCandidate.objectiveLocations}
+                objectives={renderedCandidate.objectiveLocations.map((objective) => {
+                  const configured =
+                    renderedSnapshot?.progressionInput.status === "configured"
+                      ? renderedSnapshot.progressionInput.configuration.objectives.find(
+                          ({ id }) => id === objective.id,
+                        )
+                      : undefined;
+                  const orderedSequence =
+                    renderedSnapshot?.progressionInput.status === "configured" &&
+                    renderedSnapshot.progressionInput.configuration.mode === "ordered"
+                      ? renderedSnapshot.progressionInput.configuration.orderedRequiredObjectiveIds ??
+                        renderedSnapshot.progressionInput.configuration.objectives
+                          .filter(({ required }) => required)
+                          .map(({ id }) => id)
+                      : null;
+                  const sequenceIndex =
+                    orderedSequence?.indexOf(objective.id) ?? -1;
+                  return {
+                    ...objective,
+                    dependencies: configured?.dependencies ?? [],
+                    orderedLabel:
+                      sequenceIndex >= 0
+                        ? `Ordered step ${sequenceIndex + 1} of ${orderedSequence?.length ?? 0}`
+                        : undefined,
+                  };
+                })}
                 designatedWall={renderedCandidate.togglePair?.wall}
                 completionRoute={renderedCandidate.completionRoute}
                 candidateOverlays={candidateOverlays}

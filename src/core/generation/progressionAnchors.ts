@@ -84,6 +84,13 @@ export interface OrdinaryPortalFinalizationFailure {
   reason: "ordinary-not-on-canonical-route";
 }
 
+export interface TypedPortalPlacementAlternative {
+  mapping: Extract<CandidateAnchorMapping, { kind: "portal-location" }>;
+  assignment: OrthogonalPortalAssignment;
+}
+
+const MAX_DEPENDENT_BASE_GATE_ALTERNATIVES = 32;
+
 export function finalizeOrdinaryPortalMappings(
   configuration: ProgressionConfigurationV1,
   plannedMappings: readonly CandidateAnchorMapping[],
@@ -210,6 +217,187 @@ function sameIds(left: readonly string[], right: readonly string[]): boolean {
   return JSON.stringify(sortedIds(left)) === JSON.stringify(sortedIds(right));
 }
 
+function canonicalNodePair(
+  first: string,
+  second: string,
+): readonly [string, string] {
+  return compareOrdinal(first, second) <= 0 ? [first, second] : [second, first];
+}
+
+function nodePairKey(first: string, second: string): string {
+  return canonicalNodePair(first, second).join("|");
+}
+
+function adjacentTopologyPairs(
+  topology: IntendedTopology,
+): Array<readonly [string, string]> {
+  const pairs = new Map<string, readonly [string, string]>();
+  const addPair = (
+    first: string | null | undefined,
+    second: string | null | undefined,
+  ) => {
+    if (!first || !second || first === second) return;
+    const pair = canonicalNodePair(first, second);
+    pairs.set(pair.join("|"), pair);
+  };
+
+  if (topology.gridNodeIds) {
+    for (let row = 0; row < topology.gridNodeIds.length; row += 1) {
+      const current = topology.gridNodeIds[row] ?? [];
+      for (let column = 0; column < current.length; column += 1) {
+        addPair(current[column], current[column + 1]);
+        addPair(current[column], topology.gridNodeIds[row + 1]?.[column]);
+      }
+    }
+  } else {
+    for (const from of topology.nodes) {
+      for (const to of topology.nodes) {
+        if (
+          Math.abs(from.row - to.row) + Math.abs(from.column - to.column) ===
+          1
+        ) {
+          addPair(from.id, to.id);
+        }
+      }
+    }
+  }
+  return [...pairs.entries()]
+    .sort(([left], [right]) => compareOrdinal(left, right))
+    .map(([, pair]) => pair);
+}
+
+function rotateBySeed(
+  values: readonly string[],
+  seed: string,
+  anchorId: string,
+  kind: string,
+): string[] {
+  if (values.length < 2) return [...values];
+  const start = selectIndex(seed, anchorId, kind, values.length);
+  return [...values.slice(start), ...values.slice(0, start)];
+}
+
+export function enumerateTypedPortalPlacementAlternatives(
+  configuration: ProgressionConfigurationV1,
+  topology: IntendedTopology,
+  portalId: string,
+  candidateSeed: string,
+  excludedPassagePairs: ReadonlySet<string>,
+  maximumAlternatives: number,
+  isPlaceableShortcut: (
+    fromRegionId: string,
+    toRegionId: string,
+  ) => boolean = () => true,
+): readonly TypedPortalPlacementAlternative[] {
+  if (!Number.isSafeInteger(maximumAlternatives) || maximumAlternatives < 1) {
+    throw new RangeError(
+      "Maximum portal placement alternatives must be positive.",
+    );
+  }
+  const portal = configuration.portals.find(
+    (candidate) => candidate.id === portalId,
+  );
+  const anchor = portal
+    ? configuration.anchors.find(
+        (candidate) => candidate.id === portal.anchorId,
+      )
+    : undefined;
+  if (!portal || !anchor || portal.type === "ordinary") return [];
+
+  const basePairs = new Set(
+    topology.edges.map((edge) => nodePairKey(edge.from, edge.to)),
+  );
+  const base = topology.edges
+    .filter(
+      (edge) => !excludedPassagePairs.has(nodePairKey(edge.from, edge.to)),
+    )
+    .map((edge) => ({
+      mapping: {
+        anchorId: anchor.id,
+        kind: "portal-location" as const,
+        portalId: portal.id,
+        passageId: edge.id,
+        fromRegionId: edge.from,
+        toRegionId: edge.to,
+      },
+      assignment: {
+        id: portal.id,
+        topologyEdgeId: edge.id,
+        type: portal.type,
+        dependencies: [...portal.dependencies],
+      },
+      pair: nodePairKey(edge.from, edge.to),
+    }));
+  const shortcuts = adjacentTopologyPairs(topology)
+    .filter(([fromRegionId, toRegionId]) => {
+      const pair = nodePairKey(fromRegionId, toRegionId);
+      return !basePairs.has(pair) && !excludedPassagePairs.has(pair);
+    })
+    .map(([fromRegionId, toRegionId]) => ({
+      mapping: {
+        anchorId: anchor.id,
+        kind: "portal-location" as const,
+        portalId: portal.id,
+        passageId: `typed-${portal.id}`,
+        fromRegionId,
+        toRegionId,
+      },
+      assignment: {
+        id: portal.id,
+        fromRegionId,
+        toRegionId,
+        type: portal.type,
+        dependencies: [...portal.dependencies],
+      },
+      pair: nodePairKey(fromRegionId, toRegionId),
+    }));
+
+  const orderedBase = rotateBySeed(
+    base.map(({ pair }) => pair),
+    candidateSeed,
+    portal.id,
+    "base-gate",
+  );
+  const orderedShortcuts = rotateBySeed(
+    shortcuts.map(({ pair }) => pair),
+    candidateSeed,
+    portal.id,
+    "physical-shortcut",
+  );
+  const baseByPair = new Map(
+    base.map((candidate) => [candidate.pair, candidate]),
+  );
+  const shortcutByPair = new Map(
+    shortcuts.map((candidate) => [candidate.pair, candidate]),
+  );
+  const placeableShortcuts = orderedShortcuts.filter((pair) => {
+    const candidate = shortcutByPair.get(pair);
+    return (
+      candidate !== undefined &&
+      isPlaceableShortcut(
+        candidate.assignment.fromRegionId,
+        candidate.assignment.toRegionId,
+      )
+    );
+  });
+  let selectedPairs: string[];
+  if (portal.type === "subgoal-dependent") {
+    selectedPairs = [
+      ...orderedBase.slice(0, MAX_DEPENDENT_BASE_GATE_ALTERNATIVES),
+      ...placeableShortcuts.slice(0, maximumAlternatives),
+    ];
+  } else {
+    selectedPairs = placeableShortcuts.slice(0, maximumAlternatives);
+  }
+
+  return selectedPairs.flatMap((pair) => {
+    const candidate = baseByPair.get(pair) ?? shortcutByPair.get(pair);
+    return candidate
+      ? [{ mapping: candidate.mapping, assignment: candidate.assignment }]
+      : [];
+  });
+}
+
 export function planCandidateAnchorMappings(
   configuration: ProgressionConfigurationV1,
   topology: IntendedTopology,
@@ -223,9 +411,6 @@ export function planCandidateAnchorMappings(
       compareOrdinal(left.kind, right.kind),
   );
   const edges = [...topology.edges].sort((left, right) =>
-    compareOrdinal(left.id, right.id),
-  );
-  const nodes = [...topology.nodes].sort((left, right) =>
     compareOrdinal(left.id, right.id),
   );
   const mappings: CandidateAnchorMapping[] = [];
@@ -335,27 +520,14 @@ export function planCandidateAnchorMappings(
     }
 
     const basePairs = new Set(
-      edges.map((edge) => [edge.from, edge.to].sort(compareOrdinal).join("|")),
+      edges.map((edge) => nodePairKey(edge.from, edge.to)),
     );
-    const missingPairs = nodes
-      .flatMap((from) =>
-        nodes
-          .filter(
-            (to) =>
-              Math.abs(from.row - to.row) +
-                Math.abs(from.column - to.column) ===
-              1,
-          )
-          .map((to) => [from.id, to.id].sort(compareOrdinal).join("|")),
-      )
-      .map((pair) => pair)
-      .filter(
-        (pair, index, pairs) =>
-          pairs.indexOf(pair) === index &&
-          !basePairs.has(pair) &&
-          !usedPortalPairs.has(pair),
-      )
-      .sort(compareOrdinal);
+    const missingPairs = adjacentTopologyPairs(topology).filter(
+      ([fromRegionId, toRegionId]) => {
+        const pair = nodePairKey(fromRegionId, toRegionId);
+        return !basePairs.has(pair) && !usedPortalPairs.has(pair);
+      },
+    );
     if (missingPairs.length === 0) {
       return {
         status: "unresolved",
@@ -369,9 +541,8 @@ export function planCandidateAnchorMappings(
       portal.type,
       missingPairs.length,
     );
-    const pair = missingPairs[startIndex];
-    const [fromRegionId, toRegionId] = pair.split("|");
-    usedPortalPairs.add(pair);
+    const [fromRegionId, toRegionId] = missingPairs[startIndex];
+    usedPortalPairs.add(nodePairKey(fromRegionId, toRegionId));
     mappings.push({
       anchorId: anchor.id,
       kind: anchor.kind,
