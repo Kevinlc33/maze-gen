@@ -199,7 +199,7 @@
   - Current affected identities: `orthogonal-construction-v13`, `typed-portal-placement-v3`, `finite-state-verifier-v7`, and `difficulty-evidence-adapter-v2`; the composed candidate version now includes the adapter identity. Metric formulas and normalization are unchanged.
   - Save/load regression: project serialization omits modification impact entries; production revalidation regenerates them from saved geometry and preserves candidate ID/index. Chamber-reserved boundaries and pairs without an allocated cell interface remain ineligible for V1 typed shortcut placement.
 
-> Historical status before Section 13 is retained above and is not the current ledger. Current closeout status: 13.1–13.7 and 13.9 are complete; 13.8, 12.4, and 12.5 remain open. Section 9 tasks remain deferred to V4. The 13.2 fixture package and Package A evidence remain as recorded; Packages B–D remain suspended pending task 12.4. These counts do not constitute release acceptance.
+> Historical status before Section 13 is retained above and is not the current ledger. Current closeout status: 13.1–13.9 are complete; 12.4 and 12.5 remain open. Section 9 tasks remain deferred to V4. The 13.2 fixture package and Package A evidence remain as recorded; Packages B–D remain suspended pending task 12.4. These counts do not constitute release acceptance.
 
 ## Dependency Graph and Review Gates
 

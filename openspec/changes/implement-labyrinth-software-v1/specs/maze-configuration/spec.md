@@ -361,4 +361,14 @@ Invalid or incomplete authored progression configuration SHALL be rejected befor
 #### Scenario: Progression is absent
 
 - **WHEN** no progression configuration is supplied
-- **THEN** the job SHALL retain the approved navigation-only verification behavior without implying that invalid or incomplete progression is absent
+- **THEN** Generate Once SHALL retain navigation-only verification scope
+
+#### Scenario: Optimization normalizes absent progression
+
+- **WHEN** Optimize for Preferences is submitted with absent progression
+- **THEN** the immutable optimization snapshot SHALL contain an explicitly configured empty ordered or unordered `ProgressionConfigurationV1`, SHALL perform full-progression verification, and SHALL NOT rank navigation-only candidates
+
+#### Scenario: Invalid progression is not normalized
+
+- **WHEN** authored progression is invalid or incomplete
+- **THEN** the application SHALL reject it before candidate work and SHALL NOT fall back to absent progression or to an empty full-progression configuration

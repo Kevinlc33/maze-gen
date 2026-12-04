@@ -111,7 +111,12 @@ The application SHALL provide Copy Share Link and Copy Share Text controls for r
 #### Scenario: Share text is copied
 
 - **WHEN** the user copies share text
-- **THEN** the text SHALL accurately describe the maze dimensions, topology, geometry, subgoals, and verified result
+- **THEN** the text SHALL accurately describe the maze dimensions, topology, geometry, challenge summary, submitted generation strategy, applicable optimization effort, verification scope, evaluated wall-toggle state, and verified difficulty when that evidence is available
+
+#### Scenario: Share text lacks evidence
+
+- **WHEN** Generate Once is used with absent progression, or difficulty evidence is unavailable
+- **THEN** the text SHALL report navigation-only or unavailable evidence explicitly and SHALL NOT substitute pending settings, an invented score, or a strategy that was not submitted
 
 ### Requirement: Export output remains non-destructive
 

@@ -889,15 +889,56 @@ export function createShareText(
   const unit = snapshot.config.units;
   const width = metersToLength(candidate.geometry.boundsWidthMeters, unit);
   const depth = metersToLength(candidate.geometry.boundsDepthMeters, unit);
-  const objectives =
-    snapshot.progressionInput.status === "configured"
-      ? snapshot.progressionInput.configuration.objectives.filter(
-          (objective) => objective.required,
-        ).length
-      : 0;
   const topology = snapshot.config.topology;
   const verified = candidate.metadata.verificationStatus;
-  return `Maze and Labyrinth Studio - ${width.toPrecision(7)} ${unitLabel(unit)} x ${depth.toPrecision(7)} ${unitLabel(unit)}; ${topology} / orthogonal; ${objectives} required subgoals; ${candidate.topology.nodes.length} topology nodes; verification: ${verified}. ${shareUrl}`;
+  const verificationScope = candidate.metadata.verificationScope;
+  const strategy = snapshot.config.strategy;
+  const progression =
+    snapshot.progressionInput.status === "configured"
+      ? snapshot.progressionInput.configuration
+      : null;
+  const requiredObjectives = progression
+    ? progression.objectives.filter((objective) => objective.required).length
+    : 0;
+  const optionalObjectives = progression
+    ? progression.objectives.filter((objective) => !objective.required).length
+    : 0;
+  const progressionSummary =
+    snapshot.progressionInput.status === "absent"
+      ? "progression absent"
+      : snapshot.progressionInput.status === "invalid"
+        ? "progression invalid"
+        : `${requiredObjectives} required / ${optionalObjectives} optional objectives`;
+  const portalCount = progression?.portals.length ?? 0;
+  const challengeSummary =
+    snapshot.progressionInput.status === "configured"
+      ? `${progressionSummary}; ${portalCount} portals`
+      : `${progressionSummary}; no portal configuration`;
+
+  let optimizationSummary =
+    strategy === "optimize-preferences"
+      ? `strategy: optimize-preferences; effort: ${snapshot.config.effort}`
+      : "strategy: generate-once";
+  if (candidate.difficulty) {
+    optimizationSummary += `; verified difficulty: ${candidate.difficulty.score.score.toPrecision(
+      7,
+    )} (${candidate.difficulty.scope === "wall-removed" ? "wall-removed evaluated state" : "selected state"})`;
+  } else {
+    optimizationSummary += "; verified difficulty: unavailable";
+  }
+
+  let wallToggleSummary = "wall-toggle: none";
+  if (candidate.togglePair) {
+    if (snapshot.config.solvabilityMode === "single-wall-addition") {
+      wallToggleSummary = `wall-toggle: evaluated wall-absent state (${candidate.togglePair.withoutWall.verification.status}); wall-present counterpart (${candidate.togglePair.withWall.verification.status})`;
+    } else if (snapshot.config.solvabilityMode === "single-wall-removal") {
+      wallToggleSummary = `wall-toggle: evaluated wall-present state (${candidate.togglePair.withWall.verification.status}); wall-removed counterpart (${candidate.togglePair.withoutWall.verification.status})`;
+    } else {
+      wallToggleSummary = "wall-toggle: verified pair available";
+    }
+  }
+
+  return `Maze and Labyrinth Studio - ${width.toPrecision(7)} ${unitLabel(unit)} x ${depth.toPrecision(7)} ${unitLabel(unit)}; ${topology} / orthogonal; ${challengeSummary}; ${candidate.topology.nodes.length} topology nodes; verification: ${verified} (${verificationScope}); ${optimizationSummary}; ${wallToggleSummary}. ${shareUrl}`;
 }
 
 export function downloadTextFile(

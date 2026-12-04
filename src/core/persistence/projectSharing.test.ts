@@ -193,6 +193,106 @@ describe("project JSON and share payload persistence", () => {
     expect(text).toContain("40");
     expect(text).toContain("1 topology nodes");
     expect(text).toContain("navigation-reachable");
+    expect(text).toContain("strategy: generate-once");
+    expect(text).toContain(
+      "verification: navigation-reachable (navigation-reachability)",
+    );
+    expect(text).toContain("verified difficulty: unavailable");
+    expect(text).toContain("wall-toggle: none");
+  });
+
+  it("describes optimized share text with applicable effort and verified difficulty", () => {
+    const optimizedSnapshot = {
+      ...snapshot,
+      config: Object.freeze({
+        ...snapshot.config,
+        strategy: "optimize-preferences" as const,
+        effort: "thorough" as const,
+      }),
+    };
+    const optimizedCandidate = {
+      ...candidate,
+      metadata: {
+        ...candidate.metadata,
+        verificationStatus: "solvable",
+        verificationScope: "full-progression",
+      },
+      difficulty: {
+        scope: "selected" as const,
+        score: {
+          status: "scored" as const,
+          score: 0.625,
+        },
+      },
+    } as unknown as RenderedCandidate;
+
+    const text = createShareText(
+      optimizedCandidate,
+      optimizedSnapshot,
+      "https://example.test/#maze=optimized",
+    );
+
+    expect(text).toContain("strategy: optimize-preferences");
+    expect(text).toContain("effort: thorough");
+    expect(text).toContain("verified difficulty: 0.6250000 (selected state)");
+    expect(text).toContain("verification: solvable (full-progression)");
+  });
+
+  it("uses unavailable difficulty without inventing a pending or placeholder score", () => {
+    const optimizedSnapshot = {
+      ...snapshot,
+      config: Object.freeze({
+        ...snapshot.config,
+        strategy: "optimize-preferences" as const,
+      }),
+    };
+    const text = createShareText(
+      {
+        ...candidate,
+        difficulty: null,
+      } as RenderedCandidate,
+      optimizedSnapshot,
+      "https://example.test/#maze=unavailable",
+    );
+
+    expect(text).toContain("strategy: optimize-preferences");
+    expect(text).toContain("verified difficulty: unavailable");
+  });
+
+  it("identifies the wall-toggle state that was actually evaluated", () => {
+    const toggleSnapshot = {
+      ...snapshot,
+      config: Object.freeze({
+        ...snapshot.config,
+        solvabilityMode: "single-wall-addition" as const,
+      }),
+    };
+    const toggleCandidate = {
+      ...candidate,
+      togglePair: {
+        withWall: {
+          verification: { status: "unsolvable" },
+        },
+        withoutWall: {
+          verification: { status: "solvable" },
+        },
+      },
+      difficulty: {
+        scope: "wall-removed" as const,
+        score: { status: "scored" as const, score: 0.5 },
+      },
+    } as unknown as RenderedCandidate;
+
+    const text = createShareText(
+      toggleCandidate,
+      toggleSnapshot,
+      "https://example.test/#maze=toggle",
+    );
+
+    expect(text).toContain(
+      "wall-toggle: evaluated wall-absent state (solvable); wall-present counterpart (unsolvable)",
+    );
+    expect(text).toContain("0.5000000 (wall-removed evaluated state)");
   });
 
   it("rejects incompatible versions and curved project geometry", () => {

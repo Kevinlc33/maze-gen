@@ -13,6 +13,7 @@
 - Acceptance status: **Pending product-owner approval**
 - Task 12.5 remains deferred
 - User-reported Batch 4 live checks: **8/8 passed**. Build and browser provenance were not supplied in this update; the report does not constitute overall 12.4 approval.
+- F-99 and F-100 were independently accepted after the Batch 4 review. Their historical failure evidence is preserved below and in the result log; acceptance of those findings does not approve task 12.4 by itself.
 - Workspace HEAD advanced from the stated starting baseline `5a95dca` to `4a86092` during this shared acceptance session. The source commit corresponding to each later live batch is not established; rows labeled with the initial baseline must not be treated as verified build provenance without reconciliation.
 - After reverting my project-persistence attempt and regression test, `npm run build` passed on current HEAD `4a86092`; `git diff --check` passed. No source diffs from that attempt remain.
 - Automated baseline reported: `7ed26d0`; the exact build provenance of the recorded runs has not been independently established.

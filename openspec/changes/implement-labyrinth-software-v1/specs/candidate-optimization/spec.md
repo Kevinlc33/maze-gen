@@ -32,6 +32,18 @@ Optimize for Preferences SHALL normalize absent progression input to an explicit
 - **WHEN** Optimize for Preferences is selected with a valid explicitly configured empty progression
 - **THEN** candidates SHALL receive full-progression verification and only candidates with matching provenance SHALL rank
 
+### Requirement: Progression normalization isolation
+
+Absent and invalid progression SHALL remain distinct. Invalid progression SHALL be rejected before candidate work.
+
+#### Scenario: Generate Once keeps absent progression navigation-only
+- **WHEN** Generate Once is submitted with absent progression
+- **THEN** the job SHALL remain navigation-only and SHALL NOT rewrite absent progression as a configured empty progression
+
+#### Scenario: Invalid progression does not fall back
+- **WHEN** progression is invalid
+- **THEN** generation SHALL reject it and SHALL NOT fall back to navigation-only or empty-progression behavior
+
 ### Requirement: Three-tier candidate evaluation
 Candidate evaluation SHALL screen topology first, construct and verify physical candidates second, and calculate full difficulty and rank candidates third.
 
