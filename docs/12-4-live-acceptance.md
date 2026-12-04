@@ -12,6 +12,21 @@
 - Browser identification: recorded separately for every batch
 - Acceptance status: **Pending product-owner approval**
 - Task 12.5 remains deferred
+- Automated baseline: `7ed26d0`
+- Automated verification: 528/528 Vitest tests passed across 46/46 files; 11/11 Chrome tests passed; Vitest coverage was 89.64% statements, 83.60% branches, 95.68% functions, and 90.62% lines. The unchanged 100% per-file thresholds remain unmet and 12.5 remains deferred.
+
+## Automated verification reconciliation
+
+The following 12.4 areas are already demonstrated by the completed automated and recorded Chrome evidence. Do not repeat them unless the product owner wants a new visual spot check:
+
+- Fixed-seed representative progression and all four portal types; stable candidate, geometry, configuration, anchor, and verification identity.
+- 32-objective, 128-portal, and 512-dependency boundaries, including over-budget rejection.
+- Wall-addition/wall-removal states, designated-wall overlays, completion-route/difficulty overlays, and unavailable navigation-only overlays.
+- Project save/load, valid import, tampered physical import rejection with prior-state preservation, share-link reconstruction, and import/share identity.
+- SVG and PNG export fidelity, 25/50 px/m decoding and 600 px layout behavior.
+- Large-job cancellation, 580 ms measured cancel/responsiveness behavior, 13.5 s recorded generation, and 4.3 m all-portal workflow.
+
+Remaining product-owner checks are visual/subjective or were not measured in the automated evidence: the complete 12.4 geometry matrix, entrance/exit and chamber visual inspection, 100 px/m PNG visual review, live 160 m x 80 m cancellation/Optimize timing, and explicit approval.
 
 ## Known limitations
 
@@ -19,6 +34,8 @@
 - Curved, polar, mixed, multi-level, and hidden-message work remains outside V1.
 
 ## Batch 1 - Core generation and representative geometry
+
+Automated fixture coverage does not replace this live visual matrix. Preserve the prior successful PO cases below and do not rerun them unless scope changes.
 
 Use fixed seed `maze-default` unless a case explicitly says otherwise. Record the resolved seed, topology mode, dimensions, minimum nodes, chamber settings, measured corridor width/range, achieved node count, actual result status, and whether the last rendered candidate remained unchanged on a pending or failed submission.
 
@@ -54,6 +71,8 @@ Accept only if rendered geometry is continuous, the perimeter and openings are i
 
 ## Batch 2 - Typed progression and portal workflows
 
+Automated exhaustive boundary and production-portal evidence is complete; reuse it without rerunning the full matrix. The remaining live checks are representative visual/product-owner confirmation only.
+
 Reuse the completed 10.7 automated evidence for exhaustive resource-budget boundaries. Live-test representative cases using the Configure progression dialog:
 
 1. Generate with unordered required objectives and inspect objective and dependency behavior.
@@ -66,6 +85,8 @@ Record whether stable IDs, deterministic placements, and selected-candidate prog
 
 ## Batch 3 - Verification, overlays, and truthful outcomes
 
+Automated Chrome evidence is complete for selected-candidate metrics, completion and difficulty overlays, wall toggles, and navigation-only unavailable evidence. Live-check visual truthfulness and preserve previously accepted nonblocking limitations.
+
 For a successful candidate:
 
 1. Inspect all achieved structural metrics and distinguish them from configured targets.
@@ -75,6 +96,8 @@ For a successful candidate:
 5. Verify an unavailable/incomplete result is labeled truthfully and is not presented as proven solvable.
 
 ## Batch 4 - Transactional import, sharing, and export
+
+Automated evidence is complete for valid/tampered project round trips, share reconstruction, and SVG/PNG export. Repeat only representative live checks not already product-owner reviewed; do not rerun the exhaustive automated matrix.
 
 Reuse the completed automated evidence for exhaustive valid, tampered, stale, malformed, unsupported, and physically inconsistent import variants.
 
@@ -114,8 +137,10 @@ Performance observations:
 | 2.1-simple-100 | Chrome / build `5a95dca`; Windows, Node 24.22.3, npm 11.19.1 | `maze-default`; 40 m x 40 m; Maze; 100-node minimum; ordered; 2 required/0 optional; no objective dependencies; all four portal types; exit depends on required-2 | Explicit conclusive unsolvable result: "No candidate passed physical navigation validation and formal solvability verification. Candidate 0 was exhaustively verified as unsolvable." No candidate rendered. Rerun with higher resolution and isolated objective/portal counts required. | Held — resolution/graph isolation pending | Kevinlc33 / 2026-12-02 |
 | 2.1-isolation-300 | Chrome / build `5a95dca`; Windows, Node 24.22.3, npm 11.19.1 | Random resolved seed `77b7820b3309f869514a140aeb0aa88c`; 40 m x 39 m actual; Maze; 300-node minimum; Optimize for Preferences/Balanced; ordered; 2 required/0 optional; no portals; exit dependencies observed on both required objectives | Candidate `candidate-10-06a6ab77c28cf501`; achieved 361 nodes; corridor 1-1 m; verification `solvable (full-progression)`; composite difficulty 0.6019971693414783; candidate modification analysis explicitly incomplete due resource limit. Random seed differed from the requested fixed seed. Rapidly changing progress heading text also produced distracting flicker. | Pass with documented nonblocking limitations | Kevinlc33 / 2026-12-02 |
 | 3 |  |  |  |  |  |
-| 4 |  |  |  |  |  |
-| 5 |  |  |  |  |  |
+| 2 automated / remaining PO | Chrome / build `7ed26d0`; Windows | `maze-default`; 40 m x 40 m; Maze; 300-node minimum; optimize-preferences/balanced; all four portal types; subgoal-dependent prerequisite `objective-required-1`; fixed-seed other portal/import fixtures as listed above | Automated boundary and browser evidence passed: 32-objective/128-portal/512-dependency rejection, all-portal mapping, candidate/geometry/progression identity, wall-toggle round trips, unavailable evidence, project/share. | Automated pass; representative live PO confirmation and explicit PO result remain | Pending |
+| 3 automated / remaining PO | Chrome / build `7ed26d0`; Windows | selected-candidate representative cases | Automated selected-candidate metrics, route/difficulty overlays, designated-wall overlay, and navigation-only unavailable states passed. | Automated pass; live visual truthfulness review remains | Pending |
+| 4 automated / remaining PO | Chrome / build `7ed26d0`; Windows | fixed-seed project/share/export fixtures | Automated save/load, valid/tampered import, share reconstruction, SVG/PNG export, and 600 px layout passed. | Automated pass; remaining PO visual export/import spot checks remain | Pending |
+| 5 | Chrome / build `7ed26d0`; Windows | representative fixed-seed generation, typed progression, export/share/cancellation | Automated Chrome acceptance passed; current stable Chrome product-owner smoke and live build/browser details remain separate from this automated reconciliation. | Manual PO pending | Pending |
 
 ## Product-owner decision
 
