@@ -35,7 +35,10 @@ import {
   type CandidateBuildPayload,
   type CandidateBuildResult,
 } from "./candidateWorker";
-import { enumerateTypedPortalPlacementAlternatives } from "./progressionAnchors";
+import {
+  enumerateTypedPortalPlacementAlternatives,
+  planCandidateAnchorMappings,
+} from "./progressionAnchors";
 import {
   assessCounterfactualPortalBenefit,
   compareTypedPortalSavings,
@@ -708,6 +711,73 @@ describe("production candidate pipeline", { timeout: 20_000 }, () => {
           expect(withoutWall[key][0]).toBe(original);
         }
       }
+    },
+  );
+
+  it.each(["subgoal-dependent", "permanently-inaccessible"] as const)(
+    "round-trips an objective and %s portal",
+    async (type) => {
+      setSmallCandidateConfiguration();
+      const snapshot = useConfigurationStore.getState().snapshotPending();
+      const submitted: ConfigurationSnapshot = {
+        ...snapshot,
+        config: {
+          ...snapshot.config,
+          widthMeters: 8,
+          depthMeters: 8,
+          wallThicknessMeters: 0.5,
+          uniformCorridorWidthMeters: 1,
+          constructionIncrementMeters: 0.5,
+          seedMode: "fixed",
+          seed: "spatial-deadlock-0",
+          strategy: "generate-once",
+        },
+        progressionInput: {
+          status: "configured",
+          configuration: {
+            schemaVersion: 1,
+            mode: "unordered",
+            anchors: [
+              { id: "goal-anchor", kind: "objective-location" },
+              { id: "gate-anchor", kind: "portal-location" },
+            ],
+            objectives: [
+              {
+                id: "goal",
+                anchorId: "goal-anchor",
+                required: true,
+                dependencies: [],
+              },
+            ],
+            portals: [
+              {
+                id: "gate",
+                anchorId: "gate-anchor",
+                type,
+                dependencies: type === "subgoal-dependent" ? ["goal"] : [],
+              },
+            ],
+            exitDependencies: ["goal"],
+          },
+        },
+      };
+      const harness = makeHarness(1);
+      const job = harness.pipeline.generate(submitted);
+      completeRequest(harness.workers[0]);
+      const outcome = await job;
+      if (outcome.status !== "complete")
+        throw new Error(JSON.stringify(outcome));
+      const decoded = parseProjectJson(
+        serializeProjectJson(outcome.candidate, outcome.configuration),
+      );
+      if (!decoded.candidate) throw new Error("Missing candidate");
+      const loaded = await revalidateProjectCandidate(
+        decoded.candidate,
+        decoded.snapshot,
+      );
+      expect(loaded.metadata.id).toBe(outcome.candidate.metadata.id);
+      expect(loaded.geometry).toEqual(outcome.candidate.geometry);
+      expect(loaded.progression).toEqual(outcome.candidate.progression);
     },
   );
 
@@ -1712,6 +1782,16 @@ describe("production candidate pipeline", { timeout: 20_000 }, () => {
     expect(
       outcome.candidate.verification.provenance?.progressionFingerprint,
     ).toMatch(/^[a-f0-9]{16}$/);
+    const saved = parseProjectJson(
+      serializeProjectJson(outcome.candidate, outcome.configuration),
+    );
+    if (!saved.candidate) throw new Error("Expected persisted candidate");
+    const restored = await revalidateProjectCandidate(
+      saved.candidate,
+      saved.snapshot,
+    );
+    expect(restored.geometry).toEqual(outcome.candidate.geometry);
+    expect(restored.progression).toEqual(outcome.candidate.progression);
   });
 
   it("selects the highest independently validated shortcut benefit within the deterministic placement bound", () => {
@@ -2828,6 +2908,188 @@ describe("production candidate pipeline", { timeout: 20_000 }, () => {
     );
     expect(loaded.geometry.levelId).toBe(generated.candidate.geometry.levelId);
   });
+
+  it.each([
+    "standard-solvable",
+    "single-wall-addition",
+    "single-wall-removal",
+  ] as const)(
+    "round-trips a production candidate with typed portals in %s",
+    async (mode) => {
+      setSmallCandidateConfiguration();
+      const snapshot = useConfigurationStore.getState().snapshotPending();
+      const submitted: ConfigurationSnapshot = {
+        ...snapshot,
+        config: {
+          ...snapshot.config,
+          widthMeters: 8,
+          depthMeters: 8,
+          seedMode: "fixed",
+          seed: "placement-savings-ranking",
+          strategy: "generate-once",
+          solvabilityMode: mode,
+          wallThicknessMeters: 0.5,
+          uniformCorridorWidthMeters: 1,
+          constructionIncrementMeters: 0.5,
+        },
+        progressionInput: {
+          status: "configured",
+          configuration: {
+            schemaVersion: 1,
+            mode: "unordered",
+            anchors: [
+              { id: "door-anchor", kind: "portal-location" },
+              { id: "secret-anchor", kind: "portal-location" },
+            ],
+            objectives: [],
+            portals: [
+              {
+                id: "door",
+                anchorId: "door-anchor",
+                type: "ordinary",
+                dependencies: [],
+              },
+              {
+                id: "secret-shortcut",
+                anchorId: "secret-anchor",
+                type: "secret",
+                dependencies: [],
+              },
+            ],
+            exitDependencies: [],
+          },
+        },
+      };
+      const harness = makeHarness(1);
+      const job = harness.pipeline.generate(submitted);
+      completeRequest(harness.workers[0]);
+      const generated = await job;
+      expect(generated.status).toBe("complete");
+      if (generated.status !== "complete")
+        throw new Error(JSON.stringify(generated));
+      const built = builtCandidate(harness.workers[0].requests[0].payload);
+      if (
+        submitted.progressionInput.status !== "configured" ||
+        !built.geometry
+      ) {
+        throw new Error("Expected planned portal fixture");
+      }
+      const planned = planCandidateAnchorMappings(
+        submitted.progressionInput.configuration,
+        built.topology,
+        built.seed,
+        built.geometry.endpointPlacement?.resolved.entrance.nodeId,
+        built.geometry.endpointPlacement?.resolved.exit.nodeId,
+      );
+      if (planned.status !== "resolved")
+        throw new Error("Expected anchor plan");
+      expect(
+        planned.mappings.find(
+          (mapping) => mapping.anchorId === "secret-anchor",
+        ),
+      ).toMatchObject({ fromRegionId: "node-3-3", toRegionId: "node-4-3" });
+      expect(
+        built.anchorMappings.find(
+          (mapping) => mapping.anchorId === "secret-anchor",
+        ),
+      ).toMatchObject({ fromRegionId: "node-2-0", toRegionId: "node-3-0" });
+      expect(
+        planned.mappings.find((mapping) => mapping.anchorId === "door-anchor"),
+      ).toMatchObject({ passageId: "edge-node-4-1-node-4-2" });
+      expect(
+        generated.candidate.progression?.provenance?.anchorMappings.find(
+          (mapping) => mapping.anchorId === "door-anchor",
+        ),
+      ).toMatchObject({ passageId: "edge-node-0-0-node-0-1" });
+      const saved = serializeProjectJson(
+        generated.candidate,
+        generated.configuration,
+      );
+      const decoded = parseProjectJson(saved);
+      if (!decoded.candidate) throw new Error("Missing candidate");
+      const loaded = await revalidateProjectCandidate(
+        decoded.candidate,
+        decoded.snapshot,
+      );
+      expect(loaded.metadata.id).toBe(generated.candidate.metadata.id);
+      expect(loaded.geometry).toEqual(generated.candidate.geometry);
+      expect(loaded.secretFreeVerification).toEqual(
+        generated.candidate.secretFreeVerification,
+      );
+      expect(loaded.progression).toEqual(generated.candidate.progression);
+
+      useConfigurationStore.getState().setPending({
+        widthMeters: 12,
+        seedMode: "fixed",
+        seed: "different-project",
+        solvabilityMode: "standard-solvable",
+      });
+      const secondHarness = makeHarness(1);
+      const secondJob = secondHarness.pipeline.generate(
+        useConfigurationStore.getState().snapshotPending(),
+      );
+      completeRequest(secondHarness.workers[0]);
+      const second = await secondJob;
+      if (second.status !== "complete") throw new Error(JSON.stringify(second));
+      expect(second.candidate.metadata.id).not.toBe(
+        generated.candidate.metadata.id,
+      );
+      const retainedCandidate =
+        useApplicationStore.getState().renderedCandidate;
+      const retainedSnapshot =
+        useConfigurationStore.getState().renderedSnapshot;
+      const retainedPending = useConfigurationStore.getState().pending;
+
+      const invalidIdentity = structuredClone(decoded.candidate);
+      invalidIdentity.metadata.id = "tampered-candidate";
+      await expect(
+        revalidateProjectCandidate(invalidIdentity, decoded.snapshot),
+      ).rejects.toThrow();
+
+      const invalidMapping = structuredClone(decoded.candidate);
+      const portalMapping =
+        invalidMapping.progression?.provenance?.anchorMappings.find(
+          (mapping) => mapping.kind === "portal-location",
+        );
+      if (!portalMapping || portalMapping.kind !== "portal-location") {
+        throw new Error("Expected persisted portal mapping");
+      }
+      if (!invalidMapping.progression?.provenance) {
+        throw new Error("Expected persisted progression provenance");
+      }
+      invalidMapping.progression = {
+        ...invalidMapping.progression,
+        provenance: {
+          ...invalidMapping.progression.provenance,
+          anchorMappings:
+            invalidMapping.progression.provenance.anchorMappings.map(
+              (mapping) =>
+                mapping === portalMapping
+                  ? { ...mapping, passageId: "tampered-passage" }
+                  : mapping,
+            ),
+        },
+      };
+      await expect(
+        revalidateProjectCandidate(invalidMapping, decoded.snapshot),
+      ).rejects.toThrow();
+      expect(useApplicationStore.getState().renderedCandidate).toBe(
+        retainedCandidate,
+      );
+      expect(useConfigurationStore.getState().renderedSnapshot).toBe(
+        retainedSnapshot,
+      );
+      expect(useConfigurationStore.getState().pending).toBe(retainedPending);
+
+      const restored = await revalidateProjectCandidate(
+        decoded.candidate,
+        decoded.snapshot,
+      );
+      expect(restored.metadata).toEqual(generated.candidate.metadata);
+      expect(restored.geometry).toEqual(generated.candidate.geometry);
+      expect(decoded.snapshot).toEqual(generated.configuration);
+    },
+  );
 
   it("reports an explicit build failure when enabled chambers cannot be assigned", () => {
     const snapshot = useConfigurationStore.getState().snapshotPending();

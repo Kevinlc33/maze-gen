@@ -154,9 +154,20 @@ describe("self-contained SVG and PNG export", () => {
       constructionIncrementMeters: 0.5,
     });
 
-    expect(svg).toContain('viewBox="-0.5 -0.5 11 11"');
+    const viewBox = svg
+      .match(/viewBox="([^"]+)"/)?.[1]
+      ?.split(" ")
+      .map(Number);
+    expect(viewBox?.[0]).toBeLessThan(-0.5);
+    expect(viewBox?.[1]).toBeLessThan(-0.5);
+    expect(viewBox?.[2]).toBeGreaterThan(11);
+    expect(viewBox?.[3]).toBeGreaterThan(11);
     expect(svg).toContain('stroke="#475569"');
     expect(svg).toContain('stroke="#0f172a"');
+    expect(svg).toContain(
+      'aria-label="Grid coordinates in m; origin at bottom-left"',
+    );
+    expect(svg).toContain('<g role="group" aria-label="Grid coordinates');
     expect(svg).toContain("secret portal secret");
     expect(svg).toContain("opening vertical");
     expect(svg).toContain('points="4,4.75 4.25,5 4,5.25 3.75,5"');
@@ -174,6 +185,59 @@ describe("self-contained SVG and PNG export", () => {
     expect(svg).not.toContain('<polygon points="1,1 3,1 3,3"');
     expect(svg).not.toContain('fill="#137333"');
     expect(svg).not.toContain('fill="#b26a00"');
+  });
+
+  it("exports bottom-left coordinates on all four sides using actual geometry bounds", () => {
+    const boundedGeometry = {
+      ...geometry,
+      boundsWidthMeters: 7.5,
+      boundsDepthMeters: 3.5,
+      walls: [],
+      solidRegions: [],
+      chambers: [],
+      portals: [],
+      entrance: {
+        ...geometry.entrance,
+        position: { x: 0, y: 1.75 },
+      },
+      exit: {
+        ...geometry.exit,
+        position: { x: 7.5, y: 1.75 },
+      },
+    };
+    const svg = buildExportSvg(boundedGeometry, {
+      grid: true,
+      constructionIncrementMeters: 0.5,
+      displayUnit: "ft",
+    });
+    const document = new DOMParser().parseFromString(svg, "image/svg+xml");
+    const xBottom = document.querySelectorAll(
+      '[data-coordinate-side="bottom"]',
+    );
+    const yLeft = document.querySelectorAll('[data-coordinate-side="left"]');
+    const yAtZero = document.querySelector(
+      '[data-coordinate-side="left"][y="3.5"]',
+    );
+    const yAtDepth = document.querySelector(
+      '[data-coordinate-side="left"][y="0"]',
+    );
+
+    expect(xBottom[0]?.textContent).toBe("0 ft");
+    expect(xBottom[xBottom.length - 1]?.textContent).toBe("24.6062992126 ft");
+    expect(yLeft).toHaveLength(
+      document.querySelectorAll('[data-coordinate-side="right"]').length,
+    );
+    expect(yAtZero?.textContent).toBe("0 ft");
+    expect(yAtDepth?.textContent).toBe("11.4829396325 ft");
+    expect(svg).toContain('x1="0" y1="3.5"');
+    expect(svg).toContain('x1="0" y1="3"');
+  });
+
+  it("omits coordinate annotations when the grid overlay is disabled", () => {
+    const svg = buildExportSvg(geometry, { displayUnit: "ft" });
+
+    expect(svg).not.toContain("Grid coordinates");
+    expect(svg).not.toContain("data-coordinate-axis");
   });
 
   it("uses one display-unit grid interval when construction increments are absent", () => {
@@ -243,6 +307,47 @@ describe("self-contained SVG and PNG export", () => {
     expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledOnce();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:png");
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:source");
+  });
+
+  it("uses the same full-geometry coordinate scene for PNG and SVG at matching resolution", async () => {
+    const blobs: Blob[] = [];
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      blobs.push(blob);
+      return `blob:${blobs.length}`;
+    });
+    URL.revokeObjectURL = vi.fn();
+    HTMLAnchorElement.prototype.click = vi.fn();
+    const imageFactory = mockImageLoad("load");
+    const drawImage = vi.fn();
+    mockCanvasContext({ drawImage } as unknown as CanvasRenderingContext2D);
+    HTMLCanvasElement.prototype.toBlob = vi.fn((callback) =>
+      callback(new Blob(["png"], { type: "image/png" })),
+    );
+    const options = {
+      grid: true,
+      constructionIncrementMeters: 0.5,
+      displayUnit: "ft" as const,
+    };
+
+    await exportPngFile(geometry, "maze.png", 50, options);
+
+    const pngSource = await blobs[0].text();
+    const svg = buildExportSvg(geometry, options);
+    expect(pngSource).toBe(svg);
+    expect(imageFactory).toHaveBeenCalledOnce();
+    const [, , , width, height] = drawImage.mock.calls[0] as [
+      HTMLImageElement,
+      number,
+      number,
+      number,
+      number,
+    ];
+    const viewBox = svg
+      .match(/viewBox="([^"]+)"/)?.[1]
+      ?.split(" ")
+      .map(Number);
+    expect(width).toBe(Math.round(viewBox![2] * 50));
+    expect(height).toBe(Math.round(viewBox![3] * 50));
   });
 
   it.each([Number.NaN, 0, 1001])(

@@ -2,8 +2,12 @@ import { CANDIDATE_GENERATOR_ALGORITHM_VERSION } from "../algorithmVersions";
 import type { ConfigurationSnapshot } from "../config/configurationStore";
 import { deriveCandidateId, deriveCandidateSeed } from "../config/seed";
 import type { CandidateAnchorMapping } from "../domain/types";
-import { type VerifiedCandidate } from "../generation/candidatePipeline";
+import {
+  type VerifiedCandidate,
+  verifyMandatoryClosureCompletionWitness,
+} from "../generation/candidatePipeline";
 import { buildProductionModificationCandidates } from "../generation/productionModificationCandidates";
+import { assessCounterfactualPortalBenefit } from "../generation/typedPortalSemantics";
 import {
   planCandidateAnchorMappings,
   resolveCandidateAnchorMappings,
@@ -189,39 +193,6 @@ export async function revalidateProjectCandidate(
     throw new Error("The project base geometry has inconsistent provenance.");
   }
 
-  let plannedMappings: readonly CandidateAnchorMapping[] = [];
-  let progression: ProgressionVerificationConfig | null = null;
-  if (snapshot.progressionInput.status === "configured") {
-    const planning = planCandidateAnchorMappings(
-      snapshot.progressionInput.configuration,
-      baseTopology,
-      metadata.seed,
-    );
-    if (planning.status !== "resolved") {
-      throw new Error(
-        `Project progression anchor ${planning.anchorId} could not be reconstructed: ${planning.reason}.`,
-      );
-    }
-    plannedMappings = planning.mappings;
-  } else if (snapshot.progressionInput.status === "invalid") {
-    throw new Error("The project progression configuration is invalid.");
-  }
-
-  if (
-    deriveCandidateId(
-      snapshot,
-      metadata.candidateIndex,
-      CANDIDATE_GENERATOR_ALGORITHM_VERSION,
-      plannedMappings,
-      baseGeometry.solidRegions,
-      baseGeometry.endpointPlacement,
-    ) !== metadata.id
-  ) {
-    throw new Error(
-      "The project candidate identity does not match its inputs.",
-    );
-  }
-
   const basePhysical = validatePhysicalCandidate(
     baseTopology,
     baseGeometry,
@@ -239,12 +210,67 @@ export async function revalidateProjectCandidate(
         "The persisted physical geometry failed independent validation.",
     );
   }
+  const baseNavigation = basePhysical.validatedNavigation;
 
+  let mappings: readonly CandidateAnchorMapping[] = [];
+  let progression: ProgressionVerificationConfig | null = null;
   if (snapshot.progressionInput.status === "configured") {
+    const configuration = snapshot.progressionInput.configuration;
+    const planning = planCandidateAnchorMappings(
+      configuration,
+      baseTopology,
+      metadata.seed,
+      baseGeometry.endpointPlacement?.resolved.entrance.nodeId ?? null,
+      baseGeometry.endpointPlacement?.resolved.exit.nodeId ?? null,
+    );
+    if (planning.status !== "resolved") {
+      throw new Error(
+        `Project progression anchor ${planning.anchorId} could not be reconstructed: ${planning.reason}.`,
+      );
+    }
+    if (baseNavigation.portals.length !== configuration.portals.length) {
+      throw new Error(
+        "The project portal configuration does not match its physical geometry.",
+      );
+    }
+    const portalMappings: CandidateAnchorMapping[] = configuration.portals.map(
+      (portal) => {
+        const connections = baseNavigation.connections.filter(
+          (connection) => connection.portalId === portal.id,
+        );
+        if (connections.length !== 1) {
+          throw new Error(
+            `Project portal ${portal.id} has no unique physical connection.`,
+          );
+        }
+        const connection = connections[0];
+        const edge = baseTopology.edges.find(
+          ({ from, to }) =>
+            (from === connection.fromRegionId &&
+              to === connection.toRegionId) ||
+            (to === connection.fromRegionId && from === connection.toRegionId),
+        );
+        const pair = [connection.fromRegionId, connection.toRegionId].sort();
+        return {
+          anchorId: portal.anchorId,
+          kind: "portal-location",
+          portalId: portal.id,
+          passageId: edge?.id ?? `typed-${portal.id}`,
+          fromRegionId: edge?.from ?? pair[0],
+          toRegionId: edge?.to ?? pair[1],
+        };
+      },
+    );
+    mappings = [
+      ...planning.mappings.filter(
+        (mapping) => mapping.kind === "objective-location",
+      ),
+      ...portalMappings,
+    ];
     const resolution = resolveCandidateAnchorMappings(
-      snapshot.progressionInput.configuration,
-      plannedMappings,
-      basePhysical.validatedNavigation,
+      configuration,
+      mappings,
+      baseNavigation,
     );
     if (resolution.status !== "resolved") {
       throw new Error(
@@ -252,6 +278,28 @@ export async function revalidateProjectCandidate(
       );
     }
     progression = resolution.progression;
+  } else if (snapshot.progressionInput.status === "invalid") {
+    throw new Error("The project progression configuration is invalid.");
+  } else if (baseNavigation.portals.length > 0) {
+    throw new Error(
+      "The project has physical portals without configured progression.",
+    );
+  }
+  assertEvidenceMatches("progression", candidate.progression, progression);
+
+  if (
+    deriveCandidateId(
+      snapshot,
+      metadata.candidateIndex,
+      CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+      mappings,
+      baseGeometry.solidRegions,
+      baseGeometry.endpointPlacement,
+    ) !== metadata.id
+  ) {
+    throw new Error(
+      "The project candidate identity does not match its inputs.",
+    );
   }
 
   const baseVerification = verifySolvability(
@@ -309,6 +357,103 @@ export async function revalidateProjectCandidate(
   const selectedNavigation =
     selectedState?.navigation ?? basePhysical.validatedNavigation;
   const verification = selectedState?.verification ?? baseVerification;
+
+  let secretFreeVerification: VerifiedCandidate["secretFreeVerification"] =
+    null;
+  if (progression) {
+    const solvableNavigation =
+      togglePair?.withoutWall.navigation ?? basePhysical.validatedNavigation;
+    const solvableVerification =
+      togglePair?.withoutWall.verification ?? baseVerification;
+    const closure = verifyMandatoryClosureCompletionWitness(
+      solvableNavigation,
+      progression,
+      () => false,
+      solvableVerification,
+    );
+    if (closure.status === "verification-incomplete") {
+      throw new Error(
+        `Project mandatory-closure verification is incomplete: ${closure.reason}.`,
+      );
+    }
+    if (closure.status !== "solvable") {
+      throw new Error(
+        "The project has no mandatory-closure completion witness.",
+      );
+    }
+    if (
+      solvableNavigation.portals.some((portal) => portal.type === "ordinary")
+    ) {
+      const route = buildVerifiedCompletionRoute(
+        solvableNavigation,
+        progression,
+      );
+      if (route.status !== "complete") {
+        throw new Error(
+          `The project canonical completion route is ${route.reason}.`,
+        );
+      }
+      const routeConnections = new Set(
+        route.steps.flatMap((step) =>
+          step.kind === "passage" ? [step.connectionId] : [],
+        ),
+      );
+      for (const portal of solvableNavigation.portals) {
+        if (
+          portal.type === "ordinary" &&
+          !solvableNavigation.connections.some(
+            (connection) =>
+              connection.portalId === portal.id &&
+              routeConnections.has(connection.id),
+          )
+        ) {
+          throw new Error(
+            `Project ordinary portal ${portal.id} is not on the canonical completion route.`,
+          );
+        }
+      }
+    }
+    if (solvableNavigation.portals.some((portal) => portal.type === "secret")) {
+      secretFreeVerification = verifySolvability(
+        solvableNavigation,
+        progression,
+        {
+          secretAvailabilityPolicy: "all-secrets-unavailable",
+        },
+      );
+      if (secretFreeVerification.status === "verification-incomplete") {
+        throw new Error(
+          `Project secret-free verification is incomplete: ${secretFreeVerification.reason}.`,
+        );
+      }
+      if (
+        secretFreeVerification.status !== "solvable" ||
+        !secretFreeVerification.provenance
+      ) {
+        throw new Error(
+          "The project is not conclusively solvable with secrets unavailable.",
+        );
+      }
+    }
+    for (const portal of solvableNavigation.portals) {
+      if (portal.type === "ordinary") continue;
+      const benefit = assessCounterfactualPortalBenefit(
+        solvableNavigation,
+        portal,
+        progression,
+      );
+      if (benefit.status === "incomplete") {
+        throw new Error(
+          `Project portal ${portal.id} semantic assessment is incomplete: ${benefit.reason}.`,
+        );
+      }
+      if (benefit.status !== "eligible") {
+        throw new Error(
+          `Project portal ${portal.id} has no validated semantic benefit: ${benefit.reason}.`,
+        );
+      }
+    }
+  }
 
   if (
     selectedGeometry !== candidate.geometry &&
@@ -431,6 +576,7 @@ export async function revalidateProjectCandidate(
     structuralComplexity,
     togglePair,
     difficulty,
+    secretFreeVerification,
     progression,
     objectiveLocations,
     completionRoute,
@@ -449,11 +595,13 @@ export async function revalidateProjectCandidate(
     candidate.verification,
     reconstructed.verification,
   );
-  assertEvidenceMatches(
-    "progression",
-    candidate.progression,
-    reconstructed.progression,
-  );
+  if (candidate.secretFreeVerification !== undefined) {
+    assertEvidenceMatches(
+      "secret-free verification",
+      candidate.secretFreeVerification,
+      reconstructed.secretFreeVerification,
+    );
+  }
   assertEvidenceMatches(
     "structural",
     candidate.structuralComplexity,

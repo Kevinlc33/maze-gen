@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import {
@@ -27,7 +33,16 @@ import { exportPngFile, exportSvgFile } from "./core/persistence/svgExport";
 import { useApplicationStore } from "./core/state/applicationStore";
 import type { BrowserPipelineOptions } from "./core/generation/browserPipeline";
 import type { ConfigurationSnapshot } from "./core/config/configurationStore";
-import type { VerifiedCandidate } from "./core/generation/candidatePipeline";
+import {
+  createCandidatePipeline,
+  type VerifiedCandidate,
+} from "./core/generation/candidatePipeline";
+import {
+  buildCandidate,
+  type CandidateBuildPayload,
+  type CandidateBuildResult,
+} from "./core/generation/candidateWorker";
+import type { WorkerPort } from "./core/workers/jobScheduler";
 import type { RenderedCandidate } from "./core/generation/browserPipelineProtocol";
 import type { PhysicalModificationImpactResult } from "./core/verification/modificationImpact";
 import type { ModificationCandidateEntry } from "./core/generation/productionModificationCandidates";
@@ -1669,6 +1684,180 @@ describe("Maze application shell", { timeout: 10_000 }, () => {
     });
   });
 
+  it.each([
+    "standard-solvable",
+    "single-wall-addition",
+    "single-wall-removal",
+  ] as const)(
+    "restores a production portal project after generating another design and rejects tampering atomically in %s",
+    async (mode) => {
+      const persistence = await vi.importActual<
+        typeof import("./core/persistence/projectSharing")
+      >("./core/persistence/projectSharing");
+      vi.mocked(parseProjectJson).mockImplementation(
+        persistence.parseProjectJson,
+      );
+      vi.mocked(revalidateProjectCandidate).mockImplementation(
+        persistence.revalidateProjectCandidate,
+      );
+      const generateProduction = async (snapshot: ConfigurationSnapshot) => {
+        const pipeline = createCandidatePipeline({
+          createWorker: () => {
+            const worker: WorkerPort<
+              CandidateBuildPayload,
+              CandidateBuildResult
+            > = {
+              onmessage: null,
+              onerror: null,
+              terminate: () => undefined,
+              postMessage: (request) => {
+                queueMicrotask(() =>
+                  worker.onmessage?.({
+                    data: {
+                      type: "complete",
+                      jobId: request.jobId,
+                      revision: request.revision,
+                      result: buildCandidate(request.payload, () => undefined),
+                    },
+                  }),
+                );
+              },
+            };
+            return worker;
+          },
+          maximumWorkers: 1,
+          candidateCount: 1,
+          onPublish: () => undefined,
+          onIncomplete: () => undefined,
+        });
+        const outcome = await pipeline.generate(snapshot);
+        if (outcome.status !== "complete")
+          throw new Error(JSON.stringify(outcome));
+        return outcome.candidate;
+      };
+      useConfigurationStore.setState({
+        pending: {
+          ...DEFAULT_MAZE_CONFIG,
+          widthMeters: 8,
+          depthMeters: 8,
+          wallThicknessMeters: 0.5,
+          uniformCorridorWidthMeters: 1,
+          constructionIncrementMeters: 0.5,
+          targetTopologyNodes: 4,
+          seedMode: "fixed",
+          seed: "placement-savings-ranking",
+          solvabilityMode: mode,
+        },
+        chambers: [],
+        progressionInput: {
+          status: "configured",
+          configuration: {
+            schemaVersion: 1,
+            mode: "unordered",
+            anchors: [
+              { id: "door-anchor", kind: "portal-location" },
+              { id: "secret-anchor", kind: "portal-location" },
+            ],
+            objectives: [],
+            portals: [
+              {
+                id: "door",
+                anchorId: "door-anchor",
+                type: "ordinary",
+                dependencies: [],
+              },
+              {
+                id: "secret-shortcut",
+                anchorId: "secret-anchor",
+                type: "secret",
+                dependencies: [],
+              },
+            ],
+            exitDependencies: [],
+          },
+        },
+      });
+      const snapshotA = useConfigurationStore.getState().snapshotPending();
+      const candidateA = await generateProduction(snapshotA);
+      pipelineTestHooks.candidate = candidateA;
+      render(<App />);
+      await generateRenderedDesign();
+      useConfigurationStore.getState().setPending({ widthMeters: 11 });
+      fireEvent.click(screen.getByRole("button", { name: "Save Project" }));
+      const saved = vi.mocked(downloadTextFile).mock.calls[0]?.[0];
+      if (!saved) throw new Error("Expected saved project");
+      expect(persistence.parseProjectJson(saved).snapshot).toEqual(snapshotA);
+
+      useConfigurationStore.getState().setPending({
+        widthMeters: 12,
+        seed: "project-b",
+        solvabilityMode: "standard-solvable",
+      });
+      useConfigurationStore
+        .getState()
+        .setProgressionInput({ status: "absent" });
+      const snapshotB = useConfigurationStore.getState().snapshotPending();
+      const candidateB = await generateProduction(snapshotB);
+      pipelineTestHooks.candidate = candidateB;
+      await generateRenderedDesign();
+      const retainedSnapshot =
+        useConfigurationStore.getState().renderedSnapshot;
+      const retainedPending = useConfigurationStore.getState().pending;
+      expect(useApplicationStore.getState().renderedDesignId).toBe(
+        candidateB.metadata.id,
+      );
+
+      const input = screen.getByLabelText("Load project file");
+      const upload = (text: string) => {
+        const file = new File([text], "project.maze.json");
+        Object.defineProperty(file, "text", {
+          value: vi.fn().mockResolvedValue(text),
+        });
+        fireEvent.change(input, { target: { files: [file] } });
+      };
+      const invalidIdentity = JSON.parse(saved);
+      invalidIdentity.candidate.metadata.id = "tampered";
+      const invalidMapping = JSON.parse(saved);
+      invalidMapping.candidate.progression.provenance.anchorMappings[0].passageId =
+        "tampered";
+      for (const [invalid, reason] of [
+        [invalidIdentity, "candidate identity or seed is inconsistent"],
+        [invalidMapping, "progression evidence is stale or inconsistent"],
+      ]) {
+        upload(JSON.stringify(invalid));
+        await waitFor(
+          () => expect(generationStatus()).toHaveTextContent(reason),
+          { timeout: 5_000 },
+        );
+        expect(
+          useApplicationStore.getState().renderedCandidate?.metadata.id,
+        ).toBe(candidateB.metadata.id);
+        expect(useConfigurationStore.getState().renderedSnapshot).toBe(
+          retainedSnapshot,
+        );
+        expect(useConfigurationStore.getState().pending).toBe(retainedPending);
+      }
+
+      upload(saved);
+      await waitFor(
+        () =>
+          expect(generationStatus()).toHaveTextContent(
+            "Project loaded successfully.",
+          ),
+        { timeout: 5_000 },
+      );
+      expect(
+        useApplicationStore.getState().renderedCandidate?.metadata.id,
+      ).toBe(candidateA.metadata.id);
+      expect(
+        useApplicationStore.getState().renderedCandidate?.geometry,
+      ).toEqual(candidateA.geometry);
+      expect(useConfigurationStore.getState().renderedSnapshot).toEqual(
+        snapshotA,
+      );
+    },
+  );
+
   it("loads project files and preserves transactional state on invalid imports", async () => {
     render(<App />);
     useConfigurationStore.getState().setPending({ targetTopologyNodes: 16 });
@@ -1741,9 +1930,10 @@ describe("Maze application shell", { timeout: 10_000 }, () => {
         throw new Error(errorMessage);
       });
       fireEvent.change(input, { target: { files: [file] } });
-      await waitFor(() =>
-        expect(generationStatus()).toHaveTextContent(expectedMessage),
-      );
+      await waitFor(() => {
+        expect(screen.queryByText("Loading project…")).not.toBeInTheDocument();
+        expect(generationStatus()).toHaveTextContent(expectedMessage);
+      });
       expect(useApplicationStore.getState().renderedCandidate).toBe(
         retainedCandidate,
       );
@@ -1838,6 +2028,137 @@ describe("Maze application shell", { timeout: 10_000 }, () => {
     const click = vi.spyOn(input, "click");
     fireEvent.click(screen.getByRole("button", { name: "Load Project" }));
     expect(click).toHaveBeenCalledOnce();
+  });
+
+  it("paints indeterminate import status before validation and publishes only after success", async () => {
+    render(<App />);
+    const { candidate, snapshot } = await generateRenderedDesign();
+    useConfigurationStore.getState().setPending({ widthMeters: 88 });
+    const retainedPending = useConfigurationStore.getState().pending;
+    const imported = {
+      ...candidate,
+      metadata: { ...candidate.metadata, id: "imported-project" },
+    };
+    vi.mocked(parseProjectJson).mockReturnValue({
+      snapshot,
+      candidate: imported,
+    });
+    let finishValidation!: (candidate: RenderedCandidate) => void;
+    vi.mocked(revalidateProjectCandidate).mockReturnValue(
+      new Promise((resolve) => {
+        finishValidation = resolve;
+      }),
+    );
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    const file = new File(["{}"], "project.maze.json");
+    const readFile = vi.fn().mockResolvedValue("{}");
+    Object.defineProperty(file, "text", { value: readFile });
+    const input = screen.getByLabelText("Load project file");
+    fireEvent.change(input, { target: { files: [file] } });
+
+    expect(screen.getByText("Loading project…")).toBeVisible();
+    expect(generationStatus()).toHaveTextContent("Project import in progress");
+    expect(
+      screen.getByText("Validating project and its evidence."),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("progressbar", { name: "Project import progress" }),
+    ).not.toHaveAttribute("value");
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Regenerate" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Load Project" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(
+      screen.getByText(`Rendered maze: ${candidate.metadata.id}`),
+    ).toBeVisible();
+    expect(useConfigurationStore.getState().pending).toBe(retainedPending);
+    expect(readFile).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(pipelineRequests()).toHaveLength(1);
+    expect(frames).toHaveLength(1);
+    act(() => frames.shift()?.(0));
+    expect(readFile).not.toHaveBeenCalled();
+    await act(async () => frames.shift()?.(16));
+    expect(readFile).toHaveBeenCalledOnce();
+    expect(revalidateProjectCandidate).toHaveBeenCalledOnce();
+    expect(useApplicationStore.getState().renderedCandidate).toBe(candidate);
+    expect(useConfigurationStore.getState().renderedSnapshot).toBe(snapshot);
+
+    await act(async () => finishValidation(imported));
+    expect(screen.queryByText("Loading project…")).not.toBeInTheDocument();
+    expect(generationStatus()).toHaveTextContent(
+      "Project loaded successfully.",
+    );
+    expect(useApplicationStore.getState().renderedCandidate).toBe(imported);
+    expect(useConfigurationStore.getState().pending.widthMeters).toBe(
+      snapshot.config.widthMeters,
+    );
+    expect(screen.getByRole("button", { name: "Load Project" })).toBeEnabled();
+  });
+
+  it("clears import status after validation or file reading fails and retains the project", async () => {
+    render(<App />);
+    const { candidate, snapshot } = await generateRenderedDesign();
+    useConfigurationStore.getState().setPending({ widthMeters: 88 });
+    const pending = useConfigurationStore.getState().pending;
+    vi.mocked(parseProjectJson).mockReturnValue({ snapshot, candidate });
+    vi.mocked(revalidateProjectCandidate).mockRejectedValueOnce(
+      new Error("Validation rejected the project."),
+    );
+    const input = screen.getByLabelText("Load project file");
+    const file = new File(["{}"], "project.maze.json");
+    Object.defineProperty(file, "text", {
+      value: vi.fn().mockResolvedValue("{}"),
+    });
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(screen.getByText("Loading project…")).toBeVisible();
+    await waitFor(() =>
+      expect(generationStatus()).toHaveTextContent(
+        "Project load failed: Validation rejected the project.",
+      ),
+    );
+    expect(screen.queryByText("Loading project…")).not.toBeInTheDocument();
+    expect(useApplicationStore.getState().renderedCandidate).toBe(candidate);
+    expect(useConfigurationStore.getState().renderedSnapshot).toBe(snapshot);
+    expect(useConfigurationStore.getState().pending).toBe(pending);
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+
+    const unreadable = new File([""], "unreadable.maze.json");
+    Object.defineProperty(unreadable, "text", {
+      value: vi.fn().mockRejectedValue(new Error("Cannot read file.")),
+    });
+    fireEvent.change(input, { target: { files: [unreadable] } });
+    await waitFor(() =>
+      expect(generationStatus()).toHaveTextContent(
+        "Project load failed: Cannot read file.",
+      ),
+    );
+    expect(screen.queryByText("Loading project…")).not.toBeInTheDocument();
+    expect(useApplicationStore.getState().renderedCandidate).toBe(candidate);
+    expect(useConfigurationStore.getState().pending).toBe(pending);
+  });
+
+  it("blocks project selection while generation can still publish", async () => {
+    pipelineTestHooks.holdResponses = true;
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    expect(screen.getByRole("button", { name: "Load Project" })).toBeDisabled();
+    const input = screen.getByLabelText("Load project file");
+    expect(input).toBeDisabled();
+    const file = new File(["{}"], "project.maze.json");
+    const readFile = vi.fn().mockResolvedValue("{}");
+    Object.defineProperty(file, "text", { value: readFile });
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(readFile).not.toHaveBeenCalled();
+    expect(screen.queryByText("Loading project…")).not.toBeInTheDocument();
+    await act(async () => pipelineTestHooks.completePending?.());
+    expect(screen.getByRole("button", { name: "Load Project" })).toBeEnabled();
   });
 
   it("reconstructs shared designs and rejects a candidate with a different identity", async () => {

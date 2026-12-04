@@ -94,6 +94,36 @@ The viewport SHALL support grid visibility, scale indicators, and dimension anno
 - **WHEN** a selected display unit changes
 - **THEN** dimensions, scale labels, and measured corridor-width ranges SHALL use that unit without changing geometry
 
+### Requirement: Grid coordinate annotations
+When the grid overlay is enabled, the viewport SHALL annotate the actual physical bounds with X and Y coordinates on all four exterior sides. Coordinates SHALL use a bottom-left (0, 0) origin, increase rightward and upward, and use the rendered design's selected display unit.
+
+#### Scenario: Grid coordinates are displayed
+- **WHEN** the grid overlay is enabled
+- **THEN** X coordinates SHALL appear above and below the geometry, Y coordinates SHALL appear to its left and right, and the bottom-left coordinate SHALL be (0, 0)
+- **AND** the coordinate range SHALL use the actual geometry bounds rather than pending configuration or viewport dimensions
+
+#### Scenario: Display units differ from construction units
+- **WHEN** a selected display unit differs from the canonical metric geometry
+- **THEN** coordinate labels SHALL convert physical values to that unit while grid intervals remain physically aligned to the rendered construction increment or one display unit
+- **AND** labels SHALL retain sufficient precision to avoid implying unsupported rounding
+
+#### Scenario: Construction increments determine coordinate intervals
+- **WHEN** the grid overlay is enabled with a construction increment
+- **THEN** coordinate labels SHALL use readable multiples of that increment without changing its physical spacing
+- **AND** major grid lines SHALL remain every five minor intervals
+
+#### Scenario: Coordinate label density adapts
+- **WHEN** available viewport space or zoom would cause coordinate labels to overlap or become excessive
+- **THEN** the viewport SHALL select readable multiples of the physical grid interval and SHALL keep labels aligned to physical coordinates during pan and zoom
+
+#### Scenario: Grid is visible in a chamber
+- **WHEN** grid display is enabled over an authoritative chamber
+- **THEN** grid lines SHALL remain visible over the chamber fill
+
+#### Scenario: Grid is disabled
+- **WHEN** the grid overlay is disabled
+- **THEN** grid lines and coordinate annotations SHALL be hidden
+
 ### Requirement: Rendered physical configuration is inspectable
 The rendered-design summary SHALL expose actual generated width and depth, the measured corridor width or minimum/maximum clear-width range, and achieved topology-node count from the published geometry and topology.
 

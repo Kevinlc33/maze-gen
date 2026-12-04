@@ -2,7 +2,7 @@
 
 ## Gate
 
-- Repository baseline: `5a95dca`
+- Initial repository baseline reported for acceptance: `5a95dca` (individual live batch build provenance is unverified)
 - Branch: `main`
 - Worktree before acceptance: clean
 - Build: `npm run build` passed
@@ -12,7 +12,10 @@
 - Browser identification: recorded separately for every batch
 - Acceptance status: **Pending product-owner approval**
 - Task 12.5 remains deferred
-- Automated baseline: `7ed26d0`
+- User-reported Batch 4 live checks: **8/8 passed**. Build and browser provenance were not supplied in this update; the report does not constitute overall 12.4 approval.
+- Workspace HEAD advanced from the stated starting baseline `5a95dca` to `4a86092` during this shared acceptance session. The source commit corresponding to each later live batch is not established; rows labeled with the initial baseline must not be treated as verified build provenance without reconciliation.
+- After reverting my project-persistence attempt and regression test, `npm run build` passed on current HEAD `4a86092`; `git diff --check` passed. No source diffs from that attempt remain.
+- Automated baseline reported: `7ed26d0`; the exact build provenance of the recorded runs has not been independently established.
 - Automated verification: 528/528 Vitest tests passed across 46/46 files; 11/11 Chrome tests passed; Vitest coverage was 89.64% statements, 83.60% branches, 95.68% functions, and 90.62% lines. The unchanged 100% per-file thresholds remain unmet and 12.5 remains deferred.
 
 ## Automated verification reconciliation
@@ -24,7 +27,7 @@ The following 12.4 areas are already demonstrated by the completed automated and
 - Wall-addition/wall-removal states, designated-wall overlays, completion-route/difficulty overlays, and unavailable navigation-only overlays.
 - Project save/load, valid import, tampered physical import rejection with prior-state preservation, share-link reconstruction, and import/share identity.
 - SVG and PNG export fidelity, 25/50 px/m decoding and 600 px layout behavior.
-- Large-job cancellation, 580 ms measured cancel/responsiveness behavior, 13.5 s recorded generation, and 4.3 m all-portal workflow.
+- Large-job cancellation and responsiveness were exercised. The recorded 580 ms is total test duration, not isolated cancellation latency; 13.5 s generation and the 4.3 minute all-portal workflow were also recorded.
 
 Remaining product-owner checks are visual/subjective or were not measured in the automated evidence: the complete 12.4 geometry matrix, entrance/exit and chamber visual inspection, 100 px/m PNG visual review, live 160 m x 80 m cancellation/Optimize timing, and explicit approval.
 
@@ -32,6 +35,7 @@ Remaining product-owner checks are visual/subjective or were not measured in the
 
 - Coverage is not a live-acceptance gate: 472 behavioral tests passed with `--testTimeout=180000`, but the unchanged 100% per-file coverage threshold remains unmet and remediation is deferred to 12.5.
 - Curved, polar, mixed, multi-level, and hidden-message work remains outside V1.
+- Open 12.4 correctness blocker pending retest and independent review: a saved project failed to load after pending configuration was changed and a new design generated. The UI reported `Project load failed: The project candidate identity does not match its inputs.` The currently rendered candidate remained visible.
 
 ## Batch 1 - Core generation and representative geometry
 
@@ -109,6 +113,24 @@ Reuse the completed automated evidence for exhaustive valid, tampered, stale, ma
 6. Export PNG at 25, 50, and 100 px/m; inspect physical proportions and overlays.
 7. Repeat in a 600 px wide embedded layout and confirm no page overflow or state corruption.
 
+### F-101 - Coordinate annotation follow-up
+
+F-101 adds shared viewport/SVG/PNG coordinate annotations after the reported Batch 4 live checks; it does not change the recorded 8/8 result or close the 12.4 product-owner gate. Automated regressions cover the bottom-left origin, display-unit conversion, construction-grid alignment, actual geometry bounds, adaptive label density, chamber grid visibility, viewport pan/zoom alignment, and SVG/PNG consistency. The independent implementation review identified intermediate-label density, short-axis endpoint, and screen-reader exposure gaps; follow-up fixes are implemented. Task 14.1 remains open pending independent confirmation of those fixes.
+
+### F-99 retest after independent review
+
+Record the exact source commit, any worktree changes, build command and browser version before testing; the source commit of the original failure is not established.
+
+1. Load the original saved `candidate-0-f0fd10da56a5373a` if available. Otherwise recreate the recorded Batch 3.2 setup: fixed seed `maze-default`, 40 m x 40 m, 300-node minimum, unordered progression, all four portal types and single-wall addition. Record any settings not captured in the original log rather than assuming them.
+2. Save candidate A and immediately load it. Record its ID, index, seed, geometry, progression and toggle verification before and after the round trip.
+3. Change pending configuration, generate candidate B, and load A. Confirm A's saved configuration, identity, geometry and verification are restored rather than B's pending values.
+4. Generate B again. In copies of A's project JSON, separately alter `candidate.metadata.id` and the `passageId` of an entry with `kind` `portal-location` in `candidate.progression.provenance.anchorMappings`. Attempt each import and confirm the error leaves B and its pending and rendered configuration unchanged.
+5. Repeat with standard solvability and single-wall removal, recording each configuration and outcome. This procedure records new observations; it does not itself approve task 12.4.
+
+### F-100 import feedback review
+
+With a completed design visible, select a project and confirm that indeterminate loading and validation status appears before revalidation, while the existing design remains visible. Confirm that generation and additional imports cannot overlap the load, and that success or failure clears the indicator and reports the result. Main-thread revalidation can still make the interface unresponsive after the indicator is painted; evaluate that limitation separately.
+
 ## Batch 5 - Chrome acceptance and performance
 
 Run representative manual smoke tests in current stable Chrome. Record the build, browser version, OS, representative seed/configuration, and pass/failure. Cover generation, one typed progression case, export, share reconstruction or copy feedback, cancellation, and truthful incomplete/error presentation.
@@ -136,10 +158,15 @@ Performance observations:
 | 2.1-initial | Chrome / build `5a95dca`; Windows, Node 24.22.3, npm 11.19.1 | `maze-default`; 40 m x 40 m; Maze; 100-node minimum; ordered; 2 required/1 optional; objective dependencies; all four portal types; exit dependencies on both required objectives | Explicit conclusive unsolvable result: "No candidate passed physical navigation validation and formal solvability verification. Candidate 0 was exhaustively verified as unsolvable." No candidate rendered. This observation needs a simpler representative graph recheck; it did not demonstrate a worker or publication crash. | Setup held for simpler rerun | Kevinlc33 / 2026-12-02 |
 | 2.1-simple-100 | Chrome / build `5a95dca`; Windows, Node 24.22.3, npm 11.19.1 | `maze-default`; 40 m x 40 m; Maze; 100-node minimum; ordered; 2 required/0 optional; no objective dependencies; all four portal types; exit depends on required-2 | Explicit conclusive unsolvable result: "No candidate passed physical navigation validation and formal solvability verification. Candidate 0 was exhaustively verified as unsolvable." No candidate rendered. Rerun with higher resolution and isolated objective/portal counts required. | Held — resolution/graph isolation pending | Kevinlc33 / 2026-12-02 |
 | 2.1-isolation-300 | Chrome / build `5a95dca`; Windows, Node 24.22.3, npm 11.19.1 | Random resolved seed `77b7820b3309f869514a140aeb0aa88c`; 40 m x 39 m actual; Maze; 300-node minimum; Optimize for Preferences/Balanced; ordered; 2 required/0 optional; no portals; exit dependencies observed on both required objectives | Candidate `candidate-10-06a6ab77c28cf501`; achieved 361 nodes; corridor 1-1 m; verification `solvable (full-progression)`; composite difficulty 0.6019971693414783; candidate modification analysis explicitly incomplete due resource limit. Random seed differed from the requested fixed seed. Rapidly changing progress heading text also produced distracting flicker. | Pass with documented nonblocking limitations | Kevinlc33 / 2026-12-02 |
+| 2.2 | Chrome / build `5a95dca`; Windows, Node 24.22.3, npm 11.19.1 | Fixed seed `maze-default`; 40 m x 40 m; Maze; 300-node minimum; default chambers; Optimize for Preferences/Balanced; ordered; 2 required/0 optional; exit depends on required-2; all four portal types, one each | Candidate `candidate-0-a668f1eea83ecfcd`; actual 39 m x 39 m; corridor 1-1 m; achieved 339 nodes; all four portal types retained in typed configuration; generation complete. User reported Pass. Rendered provenance used algorithm versions including orthogonal-construction-v13, physical-navigation-v12, progression-anchor-resolution-v4, progression-semantics-v3, typed-portal-placement-v3, finite-state-verifier-v7, difficulty-evidence-adapter-v2. | Pass | Kevinlc33 / 2026-12-02 |
+| 2.3 | Chrome / build `5a95dca`; Windows, Node 24.22.3, npm 11.19.1 | Fixed seed `maze-default`; Maze; 40 m x 40 m; 300-node minimum; unordered; 2 required/0 optional; required-2 depends on required-1; exit depends on required-2; all four portal types, one each | Candidate `candidate-0-5e57574bbe160774`; actual 39 m x 39 m; corridor 1-1 m; achieved 339 nodes; provenance confirms same algorithm versions as 2.2. User reported Pass. No separate verification line was supplied in the observation; verification evidence remains unrecorded for this case. | Pass; verification detail to confirm in Batch 3 | Kevinlc33 / 2026-12-02 |
 | 3 |  |  |  |  |  |
+| 3.1 | Chrome / build `5a95dca`; Windows, Node 24.22.3, npm 11.19.1 | `maze-default`; candidate `candidate-0-5e57574bbe160774`; 40 m x 40 m; 300-node minimum; unordered; 2 required objectives; four portal types | Verification explicitly `solvable (full-progression)`; structural metrics and provenance match the selected candidate. Semantic marker legend reports all four portal shapes and types; selected candidate overlay is available (`17: door add`). Product owner retracted the earlier difficulty-overlay concern and accepted the overlay. Candidate analysis reports `Modification candidate resource limit reached.` | Pass with nonblocking resource limitation | Kevinlc33 / 2026-12-02 |
+| 3.2 | Chrome / build `5a95dca`; Windows, Node 24.22.3, npm 11.19.1 | Fixed seed `maze-default`; 40 m x 40 m; Maze; 300-node minimum; unordered progression; single-wall addition | Candidate `candidate-0-f0fd10da56a5373a`; 39 m x 39 m; corridor 1-1 m; achieved 339 nodes; verification `solvable (full-progression)`; toggle pair verified: wall present unsolvable, wall removed solvable. Completion route displayed. Designated-wall control enabled in single-wall mode. Candidate analysis still explicitly incomplete due modification-candidate resource limit. | Pass with nonblocking resource limitation | Kevinlc33 / 2026-12-02 |
 | 2 automated / remaining PO | Chrome / build `7ed26d0`; Windows | `maze-default`; 40 m x 40 m; Maze; 300-node minimum; optimize-preferences/balanced; all four portal types; subgoal-dependent prerequisite `objective-required-1`; fixed-seed other portal/import fixtures as listed above | Automated boundary and browser evidence passed: 32-objective/128-portal/512-dependency rejection, all-portal mapping, candidate/geometry/progression identity, wall-toggle round trips, unavailable evidence, project/share. | Automated pass; representative live PO confirmation and explicit PO result remain | Pending |
 | 3 automated / remaining PO | Chrome / build `7ed26d0`; Windows | selected-candidate representative cases | Automated selected-candidate metrics, route/difficulty overlays, designated-wall overlay, and navigation-only unavailable states passed. | Automated pass; live visual truthfulness review remains | Pending |
 | 4 automated / remaining PO | Chrome / build `7ed26d0`; Windows | fixed-seed project/share/export fixtures | Automated save/load, valid/tampered import, share reconstruction, SVG/PNG export, and 600 px layout passed. | Automated pass; remaining PO visual export/import spot checks remain | Pending |
+| 4.1 live | Chrome / build `5a95dca`; Windows, Node 24.22.3, npm 11.19.1 | Saved candidate `candidate-0-f0fd10da56a5373a`; then changed a pending value and generated `candidate-0-477b61595524408c` (39 m x 49 m, 434 nodes, 1-1 m corridors) | Loading the saved project failed with `Project load failed: The project candidate identity does not match its inputs.` The current candidate remained rendered. Product owner directed documenting only; no fix attempted after that direction. This is an open correctness blocker to 12.4. | Fail / blocker | Kevinlc33 / 2026-12-02 |
 | 5 | Chrome / build `7ed26d0`; Windows | representative fixed-seed generation, typed progression, export/share/cancellation | Automated Chrome acceptance passed; current stable Chrome product-owner smoke and live build/browser details remain separate from this automated reconciliation. | Manual PO pending | Pending |
 
 ## Product-owner decision

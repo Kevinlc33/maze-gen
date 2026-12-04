@@ -4,6 +4,7 @@ import {
   buildSvgScene,
   derivePortalOrientation,
 } from "../core/geometry/svgScene";
+import { buildGridCoordinateLayout } from "../core/presentation/gridCoordinates";
 import type { CompletionRouteResult } from "../core/verification/verifiedCompletionRoute";
 import type { UnitSystem } from "../core/domain/types";
 import {
@@ -75,12 +76,29 @@ export function MazeViewport({
       : METERS_PER_UNIT[displayUnit];
   const majorGridSpacing = gridSpacing * 5;
   const viewWidthInScreenPixels = 800;
-  const minorPixels =
-    (gridSpacing / width) * viewWidthInScreenPixels * (zoom / 1);
+  const pixelsPerMeter = viewWidthInScreenPixels / width;
+  const coordinateLayout = buildGridCoordinateLayout(
+    scene.widthMeters,
+    scene.depthMeters,
+    gridSpacing,
+    displayUnit,
+    pixelsPerMeter,
+  );
+  const coordinateStart = `0 ${unitLabel(displayUnit)}`;
+  const coordinateDescriptionId = `${patternId}-coordinate-description`;
+  const xBoundLabel = coordinateLayout.xTicks.at(-1)?.label ?? coordinateStart;
+  const yBoundLabel = coordinateLayout.yTicks.at(-1)?.label ?? coordinateStart;
+  const minorPixels = gridSpacing * pixelsPerMeter;
   const minorVisible = minorPixels >= 8;
-  const majorPixels =
-    (majorGridSpacing / width) * viewWidthInScreenPixels * (zoom / 1);
+  const majorPixels = majorGridSpacing * pixelsPerMeter;
   const majorVisible = majorPixels >= 8;
+  const gridPaddingX = grid ? coordinateLayout.paddingXMeters : 0;
+  const gridPaddingY = grid ? coordinateLayout.paddingYMeters : 0;
+  const minorGridYOffset =
+    ((scene.depthMeters % gridSpacing) + gridSpacing) % gridSpacing;
+  const majorGridYOffset =
+    ((scene.depthMeters % majorGridSpacing) + majorGridSpacing) %
+    majorGridSpacing;
   const designatedScene = designatedWall
     ? buildSvgScene({ ...geometry, walls: [designatedWall] }).walls[0]
     : null;
@@ -391,9 +409,21 @@ export function MazeViewport({
       <svg
         role="img"
         aria-label="Read-only maze viewport"
-        viewBox={`${x} ${y} ${width} ${depth}`}
+        aria-describedby={grid ? coordinateDescriptionId : undefined}
+        viewBox={`${x - gridPaddingX} ${y - gridPaddingY} ${width + gridPaddingX * 2} ${depth + gridPaddingY * 2}`}
         preserveAspectRatio="xMidYMid meet"
       >
+        {chambers &&
+          scene.chambers.map((chamber) => (
+            <polygon
+              key={chamber.id}
+              points={chamber.points
+                .map(({ x: px, y: py }) => `${px},${py}`)
+                .join(" ")}
+              fill="#e2ecff"
+              stroke="none"
+            />
+          ))}
         {grid && (
           <>
             <defs>
@@ -403,6 +433,7 @@ export function MazeViewport({
                 width={gridSpacing}
                 height={gridSpacing}
                 patternUnits="userSpaceOnUse"
+                patternTransform={`translate(0 ${minorGridYOffset})`}
               >
                 <path
                   data-testid="grid-minor"
@@ -419,6 +450,7 @@ export function MazeViewport({
                 width={majorGridSpacing}
                 height={majorGridSpacing}
                 patternUnits="userSpaceOnUse"
+                patternTransform={`translate(0 ${majorGridYOffset})`}
               >
                 <path
                   data-testid="grid-major"
@@ -452,17 +484,6 @@ export function MazeViewport({
             />
           </>
         )}
-        {chambers &&
-          scene.chambers.map((chamber) => (
-            <polygon
-              key={chamber.id}
-              points={chamber.points
-                .map(({ x: px, y: py }) => `${px},${py}`)
-                .join(" ")}
-              fill="#e2ecff"
-              stroke="none"
-            />
-          ))}
         {scene.solidRegions.map((region) => (
           <rect
             key={region.id}
@@ -724,7 +745,89 @@ export function MazeViewport({
             ))}
           </g>
         )}
+        {grid && (
+          <g
+            data-testid="grid-coordinate-annotations"
+            aria-label={`Grid coordinates in ${unitLabel(displayUnit)}; origin at bottom-left`}
+            fill="#171a21"
+            fontSize={coordinateLayout.fontSizeMeters}
+          >
+            {coordinateLayout.xTicks.map((tick) => {
+              const isOrigin = tick.positionMeters === 0;
+              const isBound =
+                Math.abs(tick.positionMeters - scene.widthMeters) <= 1e-12;
+              const textAnchor = isOrigin
+                ? "end"
+                : isBound
+                  ? "start"
+                  : "middle";
+              return (
+                <g key={`x-${tick.positionMeters}`} data-coordinate-axis="x">
+                  <text
+                    x={tick.positionMeters}
+                    y={-coordinateLayout.paddingYMeters * 0.5}
+                    textAnchor={textAnchor}
+                    dominantBaseline="middle"
+                    data-coordinate-side="top"
+                  >
+                    {tick.label}
+                  </text>
+                  <text
+                    x={tick.positionMeters}
+                    y={
+                      scene.depthMeters + coordinateLayout.paddingYMeters * 0.5
+                    }
+                    textAnchor={textAnchor}
+                    dominantBaseline="middle"
+                    data-coordinate-side="bottom"
+                  >
+                    {tick.label}
+                  </text>
+                </g>
+              );
+            })}
+            {coordinateLayout.yTicks.map((tick) => {
+              const svgY = scene.depthMeters - tick.positionMeters;
+              const dominantBaseline =
+                tick.positionMeters === scene.depthMeters
+                  ? "text-after-edge"
+                  : tick.positionMeters === 0
+                    ? "hanging"
+                    : "middle";
+              return (
+                <g key={`y-${tick.positionMeters}`} data-coordinate-axis="y">
+                  <text
+                    x={-coordinateLayout.fontSizeMeters * 0.75}
+                    y={svgY}
+                    textAnchor="end"
+                    dominantBaseline={dominantBaseline}
+                    data-coordinate-side="left"
+                  >
+                    {tick.label}
+                  </text>
+                  <text
+                    x={
+                      scene.widthMeters + coordinateLayout.fontSizeMeters * 0.75
+                    }
+                    y={svgY}
+                    textAnchor="start"
+                    dominantBaseline={dominantBaseline}
+                    data-coordinate-side="right"
+                  >
+                    {tick.label}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        )}
       </svg>
+      {grid && (
+        <p className="visually-hidden" id={coordinateDescriptionId}>
+          Grid coordinates span X from {coordinateStart} to {xBoundLabel} and Y
+          from {coordinateStart} to {yBoundLabel}; origin at bottom-left.
+        </p>
+      )}
       {scale && (
         <div
           className="viewport-scale"

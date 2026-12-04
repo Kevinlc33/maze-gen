@@ -281,7 +281,6 @@ PNG and SVG exports SHALL be composed as self-contained scenes from authoritativ
 - **AND** it SHALL NOT clone or inherit viewport transforms, clipping, screen dimensions, or adaptive grid suppression
 
 ### Requirement: Export grid and presentation fidelity
-
 Exported grid lines SHALL preserve every configured construction-increment interval, or one display-unit interval when construction increments are disabled. Exports SHALL retain distinguishable major and minor grid lines, use a high-contrast wall presentation, default to an opaque white background, and embed all required presentation styles.
 
 #### Scenario: An export grid is rendered
@@ -294,6 +293,28 @@ Exported grid lines SHALL preserve every configured construction-increment inter
 
 - **WHEN** an exported SVG is opened outside the application
 - **THEN** its opaque white background, wall contrast, grid styling, and selected overlays SHALL render without external stylesheets or viewport state
+
+### Requirement: Exported grid coordinate annotations
+Grid-enabled SVG and PNG exports SHALL annotate the actual physical bounds with X and Y coordinates on all four exterior sides using a bottom-left (0, 0) origin. Coordinates SHALL use the selected display unit, and exports SHALL remain independent of viewport state while preserving physical scale, PNG resolution, selected overlays, and accessibility.
+
+#### Scenario: An annotated export is composed
+- **WHEN** SVG or PNG export includes the grid overlay
+- **THEN** both axes SHALL be labeled on both exterior sides from the actual physical bounds, with Y coordinates increasing upward from the bottom-left origin
+- **AND** SVG and PNG at the same output scale SHALL use consistent coordinate positions, values, grid spacing, and padding
+
+#### Scenario: Export annotations use selected units
+- **WHEN** the display unit differs from canonical metric geometry or construction spacing
+- **THEN** coordinate values SHALL be converted to the display unit while the construction grid retains its configured physical interval
+- **AND** labels SHALL use readable interval multiples, avoid overlap and excessive counts, and retain sufficient precision
+
+#### Scenario: Viewport state changes before export
+- **WHEN** the user pans or zooms the viewport or changes its adaptive grid density
+- **THEN** exported coordinate bounds, labels, grid detail, and physical drawing scale SHALL remain independent of that viewport state
+- **AND** exterior padding SHALL prevent annotation clipping without changing the maze's physical drawing scale
+
+#### Scenario: Grid is not selected for export
+- **WHEN** the grid overlay is disabled for an export
+- **THEN** coordinate annotations and grid lines SHALL be absent
 
 ### Requirement: Export resolution and resource limits
 

@@ -1,5 +1,6 @@
 import "./App.css";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { GenerationProgress } from "./components/GenerationProgress";
 import {
   DifficultyScorePanel,
@@ -371,6 +372,8 @@ function App() {
   const [dependencyTargetFilter, setDependencyTargetFilter] = useState("");
   const [exportPresentation, setExportPresentation] =
     useState<ExportSceneOptions>({});
+  const [importingProject, setImportingProject] = useState(false);
+  const importingProjectRef = useRef(false);
   const loadInputRef = useRef<HTMLInputElement>(null);
   const {
     jobStatus,
@@ -697,7 +700,17 @@ function App() {
   };
 
   const loadProject = async (file: File): Promise<void> => {
+    if (
+      importingProjectRef.current ||
+      useApplicationStore.getState().jobStatus === "running"
+    )
+      return;
+    importingProjectRef.current = true;
     try {
+      flushSync(() => setImportingProject(true));
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      });
       const decoded = parseProjectJson(await file.text());
       if (!decoded.candidate) {
         throw new Error("The project file does not contain geometry.");
@@ -727,6 +740,9 @@ function App() {
           ? `Project load failed: ${error.message}`
           : "Project load failed.",
       );
+    } finally {
+      importingProjectRef.current = false;
+      setImportingProject(false);
     }
   };
 
@@ -931,13 +947,23 @@ function App() {
           <h1>Maze Studio</h1>
         </div>
         <div className="toolbar" aria-label="Project controls">
-          <button type="button" onClick={startGeneration}>
+          <button
+            type="button"
+            disabled={importingProject}
+            onClick={() => {
+              if (!importingProjectRef.current) startGeneration();
+            }}
+          >
             Generate
           </button>
           <button
             type="button"
-            onClick={startGeneration}
-            disabled={!hasRenderedDesign || jobStatus === "running"}
+            onClick={() => {
+              if (!importingProjectRef.current) startGeneration();
+            }}
+            disabled={
+              !hasRenderedDesign || jobStatus === "running" || importingProject
+            }
           >
             Regenerate
           </button>
@@ -983,7 +1009,11 @@ function App() {
           >
             Save Project
           </button>
-          <button type="button" onClick={() => loadInputRef.current?.click()}>
+          <button
+            type="button"
+            disabled={importingProject || jobStatus === "running"}
+            onClick={() => loadInputRef.current?.click()}
+          >
             Load Project
           </button>
           <input
@@ -992,6 +1022,7 @@ function App() {
             accept=".json,application/json"
             aria-label="Load project file"
             hidden
+            disabled={importingProject || jobStatus === "running"}
             onChange={(event) => {
               const file = event.currentTarget.files?.[0];
               event.currentTarget.value = "";
@@ -1862,8 +1893,16 @@ function App() {
       <section className="viewport-panel" aria-label="Maze viewport">
         <div className="viewport-empty">
           <p className="job-status" role="status">
-            Status: {feedback}
+            Status: {importingProject ? "Project import in progress" : feedback}
           </p>
+          {importingProject && (
+            <section aria-label="Project import progress" role="status">
+              <h2>Loading project…</h2>
+              <p>Validating project and its evidence.</p>
+              <progress aria-label="Project import progress" />
+              <p>Progress is indeterminate</p>
+            </section>
+          )}
           {progress && <GenerationProgress progress={progress} />}
           {renderedCandidate ? (
             <>

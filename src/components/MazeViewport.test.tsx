@@ -109,6 +109,121 @@ describe("read-only maze viewport", () => {
     );
   });
 
+  it("labels the actual bounds on all sides from a bottom-left origin", () => {
+    const boundedGeometry = {
+      ...geometry,
+      boundsWidthMeters: 7.5,
+      boundsDepthMeters: 3.5,
+    };
+    render(
+      <MazeViewport
+        geometry={boundedGeometry}
+        displayUnit="ft"
+        constructionIncrementMeters={0.5}
+      />,
+    );
+    expect(
+      screen.queryByTestId("grid-coordinate-annotations"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText("Grid"));
+    const annotations = screen.getByTestId("grid-coordinate-annotations");
+    const viewport = screen.getByRole("img", {
+      name: "Read-only maze viewport",
+    });
+    const xBottom = annotations.querySelectorAll(
+      '[data-coordinate-side="bottom"]',
+    );
+    const yLeft = annotations.querySelectorAll('[data-coordinate-side="left"]');
+    expect(xBottom[0]).toHaveTextContent("0 ft");
+    expect(xBottom[xBottom.length - 1]).toHaveTextContent("24.6062992126 ft");
+    expect(yLeft[0]).toHaveTextContent("0 ft");
+    expect(yLeft[yLeft.length - 1]).toHaveTextContent("11.4829396325 ft");
+    const coordinateDescriptionId = viewport.getAttribute("aria-describedby");
+    const coordinateDescription = document.getElementById(
+      coordinateDescriptionId!,
+    );
+    expect(coordinateDescription).toHaveTextContent(
+      "Grid coordinates span X from 0 ft to 24.6062992126 ft and Y from 0 ft to 11.4829396325 ft; origin at bottom-left.",
+    );
+    expect(
+      annotations.querySelectorAll('[data-coordinate-side="top"]'),
+    ).toHaveLength(xBottom.length);
+    expect(
+      annotations.querySelectorAll('[data-coordinate-side="right"]'),
+    ).toHaveLength(yLeft.length);
+    expect(
+      annotations.querySelector('[data-coordinate-side="left"]'),
+    ).toHaveAttribute("y", "3.5");
+    expect(
+      annotations.querySelector('[data-coordinate-side="right"]'),
+    ).toHaveAttribute("y", "3.5");
+    expect(screen.getByTestId("grid-minor-pattern")).toHaveAttribute(
+      "width",
+      "0.5",
+    );
+  });
+
+  it("keeps coordinate annotations aligned while panning and zooming", () => {
+    render(
+      <MazeViewport geometry={geometry} constructionIncrementMeters={0.5} />,
+    );
+    fireEvent.click(screen.getByLabelText("Grid"));
+    const svg = screen.getByRole("img", {
+      name: "Read-only maze viewport",
+    });
+    const xCoordinate = document.querySelector(
+      '[data-coordinate-side="bottom"][x="5"]',
+    );
+    expect(xCoordinate).toHaveTextContent("5 m");
+
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pan right" }));
+
+    expect(svg).toHaveAttribute("viewBox");
+    expect(
+      document.querySelector('[data-coordinate-side="bottom"][x="5"]'),
+    ).toHaveTextContent("5 m");
+    expect(screen.getByTestId("grid-minor-pattern")).toHaveAttribute(
+      "width",
+      "0.5",
+    );
+  });
+
+  it("keeps grid lines visible over chamber fills", () => {
+    render(
+      <MazeViewport
+        geometry={{
+          ...geometry,
+          chambers: [
+            {
+              id: "room",
+              kind: "rectangle",
+              areaMetersSquared: 4,
+              points: [
+                { x: 1, y: 1 },
+                { x: 3, y: 1 },
+                { x: 3, y: 3 },
+                { x: 1, y: 3 },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText("Grid"));
+
+    const chamber = document.querySelector('[points="1,1 3,1 3,3 1,3"]')!;
+    const gridOverlay = screen.getByLabelText("Grid overlay");
+    expect(
+      Boolean(
+        chamber.compareDocumentPosition(gridOverlay) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(gridOverlay).toHaveAttribute("fill");
+  });
+
   it("meets grid contrast and reports scale and dimensions in the selected unit", () => {
     const luminance = (hex: string) => {
       const channels = hex

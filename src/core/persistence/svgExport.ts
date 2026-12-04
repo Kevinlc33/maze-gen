@@ -1,4 +1,5 @@
 import { buildSvgScene, derivePortalOrientation } from "../geometry/svgScene";
+import { buildGridCoordinateLayout } from "../presentation/gridCoordinates";
 import type { MazeGeometry } from "../geometry/models";
 import type { UnitSystem } from "../domain/types";
 import { METERS_PER_UNIT, metersToLength, unitLabel } from "../geometry/units";
@@ -29,31 +30,84 @@ export const DEFAULT_PNG_PIXELS_PER_METER = 50;
 export const MAX_PNG_CANVAS_PIXELS = 100_000_000;
 export const MAX_PNG_CANVAS_EDGE = 32768;
 
-export function buildExportSvg(
+interface ExportPadding {
+  x: number;
+  y: number;
+}
+
+function getExportPadding(
+  scene: ReturnType<typeof buildSvgScene>,
+  options: ExportSceneOptions,
+  pixelsPerMeter: number,
+): ExportPadding {
+  const defaultPadding = Math.max(scene.widthMeters, scene.depthMeters) * 0.05;
+  if (!options.grid) return { x: defaultPadding, y: defaultPadding };
+
+  const gridSpacing =
+    options.constructionIncrementMeters &&
+    options.constructionIncrementMeters > 0
+      ? options.constructionIncrementMeters
+      : METERS_PER_UNIT[options.displayUnit ?? "m"];
+  const coordinates = buildGridCoordinateLayout(
+    scene.widthMeters,
+    scene.depthMeters,
+    gridSpacing,
+    options.displayUnit ?? "m",
+    pixelsPerMeter,
+  );
+  return {
+    x: Math.max(defaultPadding, coordinates.paddingXMeters),
+    y: Math.max(
+      defaultPadding,
+      coordinates.paddingYMeters,
+      options.dimensions ? coordinates.fontSizeMeters * 5 : 0,
+    ),
+  };
+}
+
+function buildExportSvgAtResolution(
   geometry: MazeGeometry,
-  options: ExportSceneOptions = {},
+  options: ExportSceneOptions,
+  annotationPixelsPerMeter: number,
 ): string {
   const scene = buildSvgScene(geometry);
-  const padding = Math.max(scene.widthMeters, scene.depthMeters) * 0.05;
-  const left = -padding;
-  const top = -padding;
-  const width = scene.widthMeters + padding * 2;
-  const height = scene.depthMeters + padding * 2;
+  const { x: paddingX, y: paddingY } = getExportPadding(
+    scene,
+    options,
+    annotationPixelsPerMeter,
+  );
+  const left = -paddingX;
+  const top = -paddingY;
+  const width = scene.widthMeters + paddingX * 2;
+  const height = scene.depthMeters + paddingY * 2;
   const gridSpacing =
     options.constructionIncrementMeters &&
     options.constructionIncrementMeters > 0
       ? options.constructionIncrementMeters
       : METERS_PER_UNIT[options.displayUnit ?? "m"];
   const lines: string[] = [];
+  const gridCoordinates = options.grid
+    ? buildGridCoordinateLayout(
+        scene.widthMeters,
+        scene.depthMeters,
+        gridSpacing,
+        options.displayUnit ?? "m",
+        annotationPixelsPerMeter,
+      )
+    : null;
   if (options.grid) {
-    for (let x = 0; x <= scene.widthMeters + 1e-9; x += gridSpacing) {
-      const major = Math.abs((x / gridSpacing) % 5) < 1e-9;
+    const xLineCount = Math.floor(scene.widthMeters / gridSpacing + 1e-9);
+    for (let index = 0; index <= xLineCount; index += 1) {
+      const x = index * gridSpacing;
+      const major = index % 5 === 0;
       lines.push(
         `<line x1="${x}" y1="0" x2="${x}" y2="${scene.depthMeters}" stroke="${major ? "#0f172a" : "#475569"}" stroke-width="${major ? 2 : 1.5}" vector-effect="non-scaling-stroke"/>`,
       );
     }
-    for (let y = 0; y <= scene.depthMeters + 1e-9; y += gridSpacing) {
-      const major = Math.abs((y / gridSpacing) % 5) < 1e-9;
+    const yLineCount = Math.floor(scene.depthMeters / gridSpacing + 1e-9);
+    for (let index = 0; index <= yLineCount; index += 1) {
+      const y = scene.depthMeters - index * gridSpacing;
+      const major = index % 5 === 0;
       lines.push(
         `<line x1="0" y1="${y}" x2="${scene.widthMeters}" y2="${y}" stroke="${major ? "#0f172a" : "#475569"}" stroke-width="${major ? 2 : 1.5}" vector-effect="non-scaling-stroke"/>`,
       );
@@ -197,7 +251,7 @@ export function buildExportSvg(
         const widthLabel = `${metersToLength(scene.widthMeters, displayUnit).toPrecision(7)} ${unitLabel(displayUnit)}`;
         const depthLabel = `${metersToLength(scene.depthMeters, displayUnit).toPrecision(7)} ${unitLabel(displayUnit)}`;
         const fontSize = Math.max(scene.widthMeters, scene.depthMeters) / 60;
-        return `<line x1="0" y1="${scene.depthMeters + padding * 0.55}" x2="${scene.widthMeters}" y2="${scene.depthMeters + padding * 0.55}" stroke="#171a21" stroke-width="1" vector-effect="non-scaling-stroke"/><text x="${scene.widthMeters / 2}" y="${scene.depthMeters + padding * 0.75}" text-anchor="middle" fill="#171a21" font-size="${fontSize}">${widthLabel}</text><line x1="${scene.widthMeters + padding * 0.55}" y1="0" x2="${scene.widthMeters + padding * 0.55}" y2="${scene.depthMeters}" stroke="#171a21" stroke-width="1" vector-effect="non-scaling-stroke"/><text x="${scene.widthMeters + padding * 0.75}" y="${scene.depthMeters / 2}" text-anchor="middle" fill="#171a21" font-size="${fontSize}" transform="rotate(-90 ${scene.widthMeters + padding * 0.75} ${scene.depthMeters / 2})">${depthLabel}</text>`;
+        return `<line x1="0" y1="${scene.depthMeters + paddingY * 0.55}" x2="${scene.widthMeters}" y2="${scene.depthMeters + paddingY * 0.55}" stroke="#171a21" stroke-width="1" vector-effect="non-scaling-stroke"/><text x="${scene.widthMeters / 2}" y="${scene.depthMeters + paddingY * 0.75}" text-anchor="middle" fill="#171a21" font-size="${fontSize}">${widthLabel}</text><line x1="${scene.widthMeters + paddingX * 0.55}" y1="0" x2="${scene.widthMeters + paddingX * 0.55}" y2="${scene.depthMeters}" stroke="#171a21" stroke-width="1" vector-effect="non-scaling-stroke"/><text x="${scene.widthMeters + paddingX * 0.75}" y="${scene.depthMeters / 2}" text-anchor="middle" fill="#171a21" font-size="${fontSize}" transform="rotate(-90 ${scene.widthMeters + paddingX * 0.75} ${scene.depthMeters / 2})">${depthLabel}</text>`;
       })()
     : "";
   const scaleIndicator = options.scale
@@ -205,7 +259,7 @@ export function buildExportSvg(
         const displayUnit = options.displayUnit ?? "m";
         const scaleMeters = METERS_PER_UNIT[displayUnit];
         const label = `1 ${unitLabel(displayUnit)}`;
-        return `<line x1="${left + padding * 0.2}" y1="${top + padding * 0.2}" x2="${left + padding * 0.2 + scaleMeters}" y2="${top + padding * 0.2}" stroke="#171a21" stroke-width="2" vector-effect="non-scaling-stroke"/><text x="${left + padding * 0.2}" y="${top + padding * 0.35}" fill="#171a21" font-size="${Math.max(scene.widthMeters, scene.depthMeters) / 80}">${label}</text>`;
+        return `<line x1="${left + paddingX * 0.2}" y1="${top + paddingY * 0.2}" x2="${left + paddingX * 0.2 + scaleMeters}" y2="${top + paddingY * 0.2}" stroke="#171a21" stroke-width="2" vector-effect="non-scaling-stroke"/><text x="${left + paddingX * 0.2}" y="${top + paddingY * 0.35}" fill="#171a21" font-size="${Math.max(scene.widthMeters, scene.depthMeters) / 80}">${label}</text>`;
       })()
     : "";
   const entranceExit =
@@ -218,8 +272,8 @@ export function buildExportSvg(
     options.legend !== false && semanticMarkersExported
       ? (() => {
           const fontSize = Math.max(scene.widthMeters, scene.depthMeters) / 80;
-          const legendX = left + padding * 0.15;
-          const legendY = top + padding * 0.15;
+          const legendX = left + paddingX * 0.15;
+          const legendY = top + paddingY * 0.15;
           const entries = [
             "Ordinary portal: circle",
             "Secret portal: diamond",
@@ -236,8 +290,42 @@ export function buildExportSvg(
             .join("")}</g>`;
         })()
       : "";
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${left} ${top} ${width} ${height}" width="${width}" height="${height}" style="background:#ffffff"><rect x="${left}" y="${top}" width="${width}" height="${height}" fill="#ffffff"/>${chambers}${solids}${options.grid ? lines.join("") : ""}${walls}${scaleIndicator}${portals}${entranceExit}${objectives}${route}${designatedWall}${removedWalls}${addedWalls}${removedSolids}${addedSolids}${changedPortals}${dimensionLabels}${legend}</svg>`;
+  const coordinateAnnotations =
+    gridCoordinates && options.grid
+      ? `<g role="group" aria-label="Grid coordinates in ${unitLabel(options.displayUnit ?? "m")}; origin at bottom-left" fill="#171a21" font-size="${gridCoordinates.fontSizeMeters}">${gridCoordinates.xTicks
+          .map((tick) => {
+            const isOrigin = tick.positionMeters === 0;
+            const isBound =
+              Math.abs(tick.positionMeters - scene.widthMeters) <= 1e-12;
+            const textAnchor = isOrigin ? "end" : isBound ? "start" : "middle";
+            return `<g data-coordinate-axis="x"><text x="${tick.positionMeters}" y="${-gridCoordinates.paddingYMeters * 0.5}" text-anchor="${textAnchor}" dominant-baseline="middle" data-coordinate-side="top">${tick.label}</text><text x="${tick.positionMeters}" y="${scene.depthMeters + gridCoordinates.paddingYMeters * 0.5}" text-anchor="${textAnchor}" dominant-baseline="middle" data-coordinate-side="bottom">${tick.label}</text></g>`;
+          })
+          .join("")}${gridCoordinates.yTicks
+          .map((tick) => {
+            const svgY = scene.depthMeters - tick.positionMeters;
+            const dominantBaseline =
+              tick.positionMeters === scene.depthMeters
+                ? "text-after-edge"
+                : tick.positionMeters === 0
+                  ? "hanging"
+                  : "middle";
+            return `<g data-coordinate-axis="y"><text x="${-gridCoordinates.fontSizeMeters * 0.75}" y="${svgY}" text-anchor="end" dominant-baseline="${dominantBaseline}" data-coordinate-side="left">${tick.label}</text><text x="${scene.widthMeters + gridCoordinates.fontSizeMeters * 0.75}" y="${svgY}" text-anchor="start" dominant-baseline="${dominantBaseline}" data-coordinate-side="right">${tick.label}</text></g>`;
+          })
+          .join("")}</g>`
+      : "";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${left} ${top} ${width} ${height}" width="${width}" height="${height}" style="background:#ffffff"><rect x="${left}" y="${top}" width="${width}" height="${height}" fill="#ffffff"/>${chambers}${solids}${options.grid ? lines.join("") : ""}${walls}${scaleIndicator}${portals}${entranceExit}${objectives}${route}${designatedWall}${removedWalls}${addedWalls}${removedSolids}${addedSolids}${changedPortals}${dimensionLabels}${legend}${coordinateAnnotations}</svg>`;
   return `<?xml version="1.0" encoding="UTF-8"?>\n${svg}`;
+}
+
+export function buildExportSvg(
+  geometry: MazeGeometry,
+  options: ExportSceneOptions = {},
+): string {
+  return buildExportSvgAtResolution(
+    geometry,
+    options,
+    DEFAULT_PNG_PIXELS_PER_METER,
+  );
 }
 
 export function serializeSvgElement(svg: SVGSVGElement): string {
@@ -278,7 +366,7 @@ export async function exportPngFile(
       "PNG resolution must be a finite value from 1 to 1000 pixels per meter.",
     );
   }
-  const text = buildExportSvg(geometry, options);
+  const text = buildExportSvgAtResolution(geometry, options, pixelsPerMeter);
   const svgBlob = new Blob([text], { type: "image/svg+xml;charset=utf-8" });
   const url = URL.createObjectURL(svgBlob);
   try {
@@ -290,14 +378,18 @@ export async function exportPngFile(
       element.src = url;
     });
     const scene = buildSvgScene(geometry);
-    const padding = Math.max(scene.widthMeters, scene.depthMeters) * 0.05;
+    const { x: paddingX, y: paddingY } = getExportPadding(
+      scene,
+      options,
+      pixelsPerMeter,
+    );
     const width = Math.max(
       1,
-      Math.round((scene.widthMeters + padding * 2) * pixelsPerMeter),
+      Math.round((scene.widthMeters + paddingX * 2) * pixelsPerMeter),
     );
     const height = Math.max(
       1,
-      Math.round((scene.depthMeters + padding * 2) * pixelsPerMeter),
+      Math.round((scene.depthMeters + paddingY * 2) * pixelsPerMeter),
     );
     if (
       width > MAX_PNG_CANVAS_EDGE ||
