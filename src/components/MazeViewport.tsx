@@ -6,6 +6,7 @@ import {
 } from "../core/geometry/svgScene";
 import { buildGridCoordinateLayout } from "../core/presentation/gridCoordinates";
 import type { CompletionRouteResult } from "../core/verification/verifiedCompletionRoute";
+import { completionRouteUnavailableMessage } from "../core/verification/verifiedCompletionRoute";
 import type { UnitSystem } from "../core/domain/types";
 import {
   METERS_PER_UNIT,
@@ -340,10 +341,22 @@ export function MazeViewport({
             type="checkbox"
             checked={showRoute}
             disabled={completionRoute?.status !== "complete"}
+            aria-describedby={
+              completionRoute?.status === "unavailable"
+                ? "completion-route-status"
+                : undefined
+            }
             onChange={(event) => setShowRoute(event.currentTarget.checked)}
           />{" "}
           Completion route
         </label>
+        {completionRoute?.status === "unavailable" && (
+          <span className="visually-hidden" id="completion-route-status">
+            Completion route unavailable:{" "}
+            {completionRouteUnavailableMessage(completionRoute.reason)} (
+            {completionRoute.reason})
+          </span>
+        )}
         <label>
           <input
             type="checkbox"

@@ -157,6 +157,156 @@ const requiredSpur: ReferenceMaze = {
 };
 
 describe("difficulty metrics", () => {
+  it("uses weighted movement distance rather than BFS hop count", () => {
+    const result = resultFor({
+      locations: ["S", "A", "X"],
+      passages: [
+        { id: "long-hop", from: "S", to: "X", lengthMeters: 3 },
+        { id: "short-hop-one", from: "S", to: "A", lengthMeters: 1 },
+        { id: "short-hop-two", from: "A", to: "X", lengthMeters: 1 },
+      ],
+    });
+
+    expect(result.raw.distanceMeters).toBe(2);
+    expect(
+      result.canonicalRouteKeys.some((key) => key.includes("long-hop")),
+    ).toBe(false);
+  });
+
+  it("rejects a longer weighted route that repeats passages", () => {
+    const result = resultFor({
+      locations: ["S", "A", "B", "X"],
+      passages: [
+        {
+          id: "direct-s-a",
+          corridorGroupId: "direct",
+          from: "S",
+          to: "A",
+          lengthMeters: 2,
+        },
+        {
+          id: "direct-a-x",
+          corridorGroupId: "direct",
+          from: "A",
+          to: "X",
+          lengthMeters: 2,
+        },
+        {
+          id: "loop-s-a",
+          corridorGroupId: "loop-entry",
+          from: "S",
+          to: "A",
+          lengthMeters: 1,
+        },
+        {
+          id: "loop-a-b",
+          corridorGroupId: "loop",
+          from: "A",
+          to: "B",
+          lengthMeters: 1,
+        },
+        {
+          id: "loop-b-a",
+          corridorGroupId: "loop",
+          from: "B",
+          to: "A",
+          lengthMeters: 1,
+        },
+        {
+          id: "loop-a-x",
+          corridorGroupId: "loop-exit",
+          from: "A",
+          to: "X",
+          lengthMeters: 1,
+        },
+      ],
+    });
+
+    expect(result.raw.distanceMeters).toBe(2);
+    expect(result.raw.requiredBacktrackingMeters).toBe(0);
+    expect(
+      result.canonicalRouteKeys.some((key) => key.includes("loop-a-b")),
+    ).toBe(false);
+  });
+
+  it("prefers lower repeated-passage cost over the lexically preferred equal minimum route", () => {
+    const result = resultFor({
+      locations: ["S", "J", "O", "B", "X"],
+      passages: [
+        { id: "sj", from: "S", to: "J", lengthMeters: 1 },
+        { id: "jo", from: "J", to: "O", lengthMeters: 1 },
+        { id: "ob", from: "O", to: "B", lengthMeters: 0.5 },
+        {
+          id: "bj",
+          from: "B",
+          to: "J",
+          lengthMeters: 0.5,
+          dependencies: ["required"],
+        },
+        { id: "jx", from: "J", to: "X", lengthMeters: 1 },
+      ],
+      objectives: [
+        {
+          id: "required",
+          locationId: "O",
+          required: true,
+          dependencies: [],
+        },
+      ],
+    });
+
+    expect(result.raw.distanceMeters).toBe(4);
+    expect(result.raw.requiredBacktrackingMeters).toBe(0);
+    expect(result.progression.repeatedPassageTraversals).toBe(0);
+    expect(result.canonicalRouteKeys.some((key) => key.includes("|jo|J"))).toBe(
+      false,
+    );
+    expect(result.canonicalRouteKeys.some((key) => key.includes("|ob|B"))).toBe(
+      true,
+    );
+    expect(result.canonicalRouteKeys.some((key) => key.includes("|bj|J"))).toBe(
+      true,
+    );
+  });
+
+  it("minimizes optional actions after equal exact distance and repeated cost", () => {
+    const result = resultFor({
+      locations: ["S", "A", "X"],
+      objectives: [
+        {
+          id: "optional",
+          locationId: "A",
+          required: false,
+          dependencies: [],
+        },
+      ],
+      passages: [
+        { id: "direct-s-a", from: "S", to: "A", lengthMeters: 1 },
+        { id: "direct-a-x", from: "A", to: "X", lengthMeters: 1 },
+        { id: "bypass-s-x", from: "S", to: "X", lengthMeters: 2 },
+      ],
+    });
+
+    expect(
+      result.canonicalRouteKeys.some((key) => key.includes("|action|optional")),
+    ).toBe(false);
+  });
+
+  it("uses stable lexicographic transition keys as the final tie-break", () => {
+    const result = resultFor({
+      locations: ["S", "A", "B", "X"],
+      passages: [
+        { id: "z-passage", from: "S", to: "A", lengthMeters: 1 },
+        { id: "z-out", from: "A", to: "X", lengthMeters: 1 },
+        { id: "a-passage", from: "S", to: "B", lengthMeters: 1 },
+        { id: "a-out", from: "B", to: "X", lengthMeters: 1 },
+      ],
+    });
+
+    expect(
+      result.canonicalRouteKeys.some((key) => key.includes("a-passage")),
+    ).toBe(true);
+  });
   it("matches hand-calculated required-spur, misleading-leaf, and optional-objective references", () => {
     const spur = resultFor(requiredSpur);
     expect(spur.raw).toEqual({

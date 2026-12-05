@@ -726,6 +726,89 @@ Waypoint-derived distances must agree with authoritative movement-distance evide
 
 A straight line between two valid endpoints is not necessarily a valid route.
 
+For completion-witness reconstruction, derive movement domains from independently
+validated physical geometry, clearance evidence, and legal region interfaces.
+Logical cell bounds alone are not authoritative physical domains. Validate
+chamber-to-corridor transitions and passage crossings independently; ordinary
+travel segments must remain in their validated region and must not cross an
+unrelated interface, obstacle, or unavailable portal. A legal completion
+witness may reconstruct only the required missing travel segments with bounded,
+deterministic work, reusing validated travel evidence where possible. Report
+resource exhaustion, cancellation, and invalid or missing physical evidence as
+distinct unavailable outcomes.
+
+#### Route-domain correctness audit
+
+The required movement domain for a validated region is its connected component
+of physical free space after applying the V1 clearance behavior and excluding
+the exterior. A route segment is legal only if every point remains in that
+region; each region transition uses the exact validated physical opening and
+connection identity; and the progression verifier permits that connection in
+the route's current state and availability policy. Physical clearance,
+interface identity, and progression availability are separate obligations.
+
+The current implementation expands each axis-aligned wall footprint and solid
+rectangle independently in X and Y by the clearance radius
+`max(0, minimumPassageWidth / 2 - epsilon)`. This is square (L-infinity)
+clearance, not Euclidean disk clearance. The physical-navigation decomposition,
+route metrics, and legal-witness segment checks use this same obstacle model.
+The active physical-navigation specification now normatively defines the
+clearance radius as half the configured minimum passage width, with the
+existing geometry-epsilon and boundary-contact semantics preserved. The small
+epsilon offset in the implementation is part of that existing tolerance
+behavior, not a different metric. Route distance remains Euclidean polyline
+length and is independent of the clearance metric.
+
+At baseline `098a636`, `buildRouteMovementDomains` stored one axis-aligned
+bounding rectangle per region, formed by merging allocated bounds, rectangular
+chamber bounds, route locations, and passage witnesses. These rectangles are
+over-approximations, not exact representations, and no completeness or
+full-domain equivalence claim is made. For supported V1 orthogonal geometry
+and rectangular chambers, soundness of a published witness follows from the
+separate validators: every complete travel segment lies in its region's
+movement rectangle, avoids square-expanded wall/solid obstacles and the
+exterior, and cannot cross a validated region interface; each passage step
+crosses at the verifier-selected connection's physical witness. Since every
+point of a segment is joined continuously to its validated starting point,
+the obstacle and interface barriers prevent that segment from entering
+another region. Overlapping region rectangles do not themselves create a
+transition. Chamber contraction and nonuniform corridor widths do not alter
+this argument because the test is against actual physical obstacles and
+validated boundaries, not nominal width or cell membership. This is a
+soundness argument for accepted witnesses, conditional on successful
+independent physical-navigation validation; it does not show that every legal
+physical route is representable. Non-rectangular chambers are outside this
+closeout's supported scope.
+
+The metric distinction has a concrete counterexample, but does not demonstrate
+an unsafe route: for clearance radius 0.5 m, an offset of 0.4 m in each axis
+from a rectangular obstacle corner has Euclidean distance
+`sqrt(0.4^2 + 0.4^2) = 0.566... m` but L-infinity distance 0.4 m. Square
+clearance rejects that point while Euclidean clearance permits it. The
+conservative exclusion of this Euclidean-clearance-valid corner movement is
+intentional V1 behavior; the models must not be silently switched or conflated.
+
+F-118's former interface exemption matched every interface with the selected
+connection's region pair, axis, and coordinate. With boundary `x=5`, opening A
+on `[1, 2]`, sibling B on `[8, 9]`, and segment `(4, 8.5) -> (6, 8.5)`, the
+old helper accepted a crossing through B while validating A. The corrected
+predicate binds the exemption to the selected connection and requires the
+entire boundary intersection to lie in that connection's validated opening
+interval. It still treats overlapping representations of the same region
+boundary consistently. The passage validator retains its witness-position and
+interval checks, and completion routes still take transitions only from
+`verifySolvability`; an unavailable portal therefore cannot be published as a
+legal passage.
+
+The exact 80 x 120 regression retains its candidate identity, 2,000,000-unit
+work cap, navigation-only scope, persistence, and export behavior. Its
+independent route assertions now check wall/solid clearance, that travel
+segments do not cross validated openings, that passages use the exact
+connection witness and interval, that their order matches an independent
+solvability run, chamber transitions, continuity, and exported polyline
+evidence. These tests are regression evidence supporting the soundness
+argument, not a proof of domain completeness or formal verification.
+
 ### 11.5 Shortest-route claims
 
 Distinguish between:
@@ -799,6 +882,14 @@ Subgoal-dependent portals require at least one explicit configured objective pre
 Verify physical geometry and progression behavior independently for baseline and modified states. A portal metadata change is not sufficient proof that the intended physical passage has been correctly restricted. Preserve unrelated physical connectivity.
 
 Keep full-candidate canonical shortest-route and difficulty evidence separate from a secret-free required-progression witness. The full-candidate evidence uses configured secrets available. A full-candidate completion witness may also establish secret-free solvability only if it traverses no secret passage; otherwise use a separate bounded search. Bind each claim to its availability policy, candidate and algorithm provenance.
+
+### 13.4 Canonical analysis and published route evidence
+
+Exact canonical completion analysis is internal evidence for ordinary-portal eligibility and import membership. It uses the approved exact-distance and deterministic tie-breaking contract; a BFS solvability witness is not a substitute for canonical membership.
+
+Published candidate completion routes and project reconstruction may continue to use a physically validated legal witness. A legal witness proves traversability, not shortestness or canonical membership. Keep its provenance and route kind distinct from exact-canonical analysis.
+
+Exact-route reconstruction must validate each physical travel and passage leg against the independently validated geometry and its corresponding canonical segment distance. Preserve the approved difficulty metric formula: the canonical metric distance is not replaced by a longer legal witness or relabeled as the display polyline's aggregate length.
 
 ## 14. Designated walls and physical modification analysis
 
@@ -1023,6 +1114,22 @@ Presentation toggles must not mutate authoritative geometry or verification evid
 
 If route geometry is unavailable, do not fabricate a straight-line approximation.
 
+A verified entrance-to-exit route may also be reconstructed for a candidate
+whose progression is genuinely absent, but it retains navigation-reachability
+scope and does not make the candidate eligible for difficulty ranking or
+modification analysis. Explicitly empty progression remains full-progression
+verification. Route waypoints and passage crossings must come from validated
+physical navigation and continuous obstacle-avoiding geometry; incomplete
+route evidence and unsolvable published states remain unavailable, including
+wall-present removal-mode designs. Viewport, SVG and PNG consume the same
+candidate-bound route result.
+
+An incomplete aggregate route-metric summary does not by itself invalidate a
+completion route: reconstruction must require and validate every travel segment
+and passage used by that particular route. Missing or resource-limited evidence
+for any required segment still makes the route unavailable; this does not
+upgrade unrelated structural or difficulty metrics.
+
 Unavailable route geometry must not invalidate an otherwise conclusive solvability result unless the missing evidence is itself required by that verification contract.
 
 Report unavailable or incomplete evidence truthfully.
@@ -1094,6 +1201,7 @@ Audit:
 - Geometry construction.
 - Physical navigation.
 - Route evidence.
+- Canonical completion-route analysis when it changes ordinary portal placement or import membership.
 - Progression verification.
 - Structural analysis.
 - Difficulty evidence.

@@ -271,7 +271,7 @@ the view by one tenth of the visible width/depth. None edits the design.
 | Secret doors | Off | Highlights/enlarges secret markers; it does **not** hide their ordinary-size symbols when off. |
 | Restricted doors | Off | Highlights/enlarges permanently inaccessible and subgoal-dependent markers; it does not hide them when off. |
 | Designated wall | Off; disabled without a wall | Highlights the verified wall in a toggle design. |
-| Completion route | Off; disabled unless complete route geometry exists | Shows the verified route and objective actions; route evidence may be unavailable even when solvability is conclusive. |
+| Completion route | Off; disabled unless complete route geometry exists | Shows a physically verified entrance-to-exit route for navigation-only or configured-progression candidates. It never shows a route for an unsolvable published state; unavailable evidence includes its reason. |
 | Difficulty candidates | Off; disabled without eligible overlays | Shows an informational wall/door modification, not a change to the baseline. |
 | Candidate overlay | First available candidate | Selects which available modification to display; only appears when entries exist. |
 
@@ -305,7 +305,7 @@ otherwise progress is indeterminate.
 | Rendered generation seed / candidate seed | Resolved base seed and derived indexed candidate seed. They identify reproduction inputs, not a quality ranking. |
 | Verification | `solvable` or `unsolvable` for the stated `navigation-reachability` or `full-progression` scope and published physical state. A removal-mode displayed state is intentionally unsolvable; the toggle-pair line reports its solvable wall-removed counterpart. Navigation reachability alone does not verify objective progression. |
 | Submitted-weight difficulty | Shown for optimized results when complete: raw values, normalized values, normalized submitted weights, weighted contributions and composite score. `selected` or `wall-removed` identifies the evaluated state. It uses submitted, not later pending, weights. |
-| Completion route unavailable / Candidate analysis unavailable or incomplete | A reason for missing route geometry or modification evidence. It is not zero, and separate missing optional evidence need not overturn a conclusive solvability result. |
+| Completion route unavailable / Candidate analysis unavailable or incomplete | A reason for missing route geometry or modification evidence. It is not zero, and separate missing optional evidence need not overturn a conclusive solvability result. A navigation-only route retains navigation-reachability provenance and does not qualify the candidate for difficulty ranking or modification analysis. |
 
 The six **achieved structural metrics** describe the selected state's
 validated physical-potential graph, not the configured node minimum or
@@ -400,10 +400,12 @@ placement and finite verification may reject a particular seed.
   work; it does not lift verification limits.
 - **Missing difficulty or route:** Generate Once does not publish the
   optimization difficulty table. Generate Once with absent progression gives
-  navigation-only evidence; configure progression explicitly for full
-  progression analysis. Optimize for Preferences normalizes absent progression
-  to an explicit empty full-progression configuration. Route geometry or
-  modification analysis can independently be unavailable or incomplete.
+  navigation-only evidence but can still show a verified physical route when
+  continuous route evidence is complete. Configure progression explicitly for
+  full progression analysis. Optimize for Preferences normalizes absent
+  progression to an explicit empty full-progression configuration. Route
+  geometry or modification analysis can independently be unavailable or
+  incomplete, and an unsolvable published state never receives a route.
 - **Save/load or share failure:** check compatibility, file integrity,
   clipboard permission and payload size. Failed loads and imports preserve the
   current rendered project.

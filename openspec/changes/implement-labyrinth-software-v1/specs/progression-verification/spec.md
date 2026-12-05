@@ -20,6 +20,40 @@ The application SHALL support required and optional subgoals with stable identif
 - **WHEN** no legal sequence visits every required subgoal
 - **THEN** the design SHALL be classified using exhaustive verification rather than as geometry failure
 
+### Requirement: Completion routes preserve verification scope
+The application SHALL reconstruct a completion route from validated physical navigation when progression is genuinely absent, without changing the candidate's navigation-reachability scope or making it eligible for difficulty ranking or modification analysis. Explicitly empty progression SHALL retain full-progression scope, and configured objectives SHALL appear as legal completion actions on the route.
+
+#### Scenario: Navigation-only candidate has complete physical route evidence
+- **WHEN** a Generate Once candidate has absent progression, conclusive entrance-to-exit navigation reachability, and complete continuous obstacle-avoiding route evidence
+- **THEN** its completion route SHALL be available and bound to that candidate's navigation-reachability verification provenance
+- **AND** its authored configuration, verification scope, difficulty eligibility, and modification-analysis eligibility SHALL remain unchanged
+
+#### Scenario: Route evidence is incomplete
+- **WHEN** any travel segment or validated physical passage needed by the completion route is missing or incomplete
+- **THEN** the route SHALL remain unavailable with an explicit evidence or resource reason, without publishing partial route geometry
+
+#### Scenario: Unused route metrics are incomplete
+- **WHEN** aggregate route-metric analysis is incomplete but every travel segment and physical passage required by the verified completion route has complete evidence
+- **THEN** the route MAY be reconstructed from those required segments without treating unrelated missing metrics as route evidence
+- **AND** missing evidence on any required segment SHALL still make the route unavailable
+
+#### Scenario: Missing legal-witness travel is reconstructed from physical domains
+- **WHEN** a required completion-witness travel segment is absent from aggregate route evidence
+- **THEN** reconstruction SHALL derive its movement domain from independently validated physical geometry, clearance, and legal region interfaces rather than logical cell bounds alone
+- **AND** every travel segment SHALL remain in its validated physical region and SHALL NOT cross a region interface
+- **AND** each passage crossing SHALL use the exact validated connection identity and opening interval, including at chamber transitions and overlapping boundary representations
+- **AND** chamber transitions and passage crossings SHALL be validated independently, without crossing obstacles, unrelated regions, or unavailable portals
+- **AND** deterministic bounded reconstruction SHALL reuse validated segments where possible and report cancellation, resource exhaustion, and invalid or missing evidence distinctly
+- **AND** the resulting legal witness SHALL NOT be represented as exact shortest or canonical route evidence
+
+#### Scenario: Published physical state is unsolvable
+- **WHEN** the selected published physical state is conclusively unsolvable
+- **THEN** no completion route SHALL be drawn through a hypothetical or removed designated wall
+
+#### Scenario: Route geometry is consumed by presentation and persistence
+- **WHEN** a route is rendered, exported, reconstructed from a seed, or restored from a project
+- **THEN** viewport, SVG, PNG, seeded reconstruction, and project reload SHALL use matching candidate-bound physical route evidence
+
 ### Requirement: Ordered and unordered progression
 
 The application SHALL support unordered and explicitly ordered objective progression.

@@ -45,6 +45,7 @@ import {
 } from "./core/persistence/projectSharing";
 import { exportPngFile, exportSvgFile } from "./core/persistence/svgExport";
 import type { ExportSceneOptions } from "./core/persistence/svgExport";
+import { completionRouteUnavailableMessage } from "./core/verification/verifiedCompletionRoute";
 
 type ApplicationPipeline = ReturnType<typeof createBrowserPipeline>;
 
@@ -2077,7 +2078,10 @@ function App() {
               {renderedCandidate.completionRoute?.status === "unavailable" && (
                 <p>
                   Completion route unavailable:{" "}
-                  {renderedCandidate.completionRoute.reason}.
+                  {completionRouteUnavailableMessage(
+                    renderedCandidate.completionRoute.reason,
+                  )}{" "}
+                  ({renderedCandidate.completionRoute.reason}).
                 </p>
               )}
               {renderedCandidate.modificationCandidates.status !==

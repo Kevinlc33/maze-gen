@@ -7,6 +7,7 @@ import type {
 import {
   fingerprintProgressionAnchorMappings,
   hasMatchingFullProgressionProvenance,
+  type VerificationOptions,
 } from "../verification/finiteStateVerifier";
 import { ProgressionController } from "../verification/progressionState";
 import {
@@ -60,6 +61,8 @@ export function deriveMandatoryObjectiveClosure(
 export interface DifficultyEvidenceBuildOptions {
   maximumStates?: number;
   isCancelled?: () => boolean;
+  availableObjectiveActionIds?: readonly string[];
+  unavailablePortalIds?: readonly string[];
 }
 
 interface PassageMetric {
@@ -410,6 +413,7 @@ export function buildValidatedDifficultyEvidence(
       navigation,
       progression,
       verification,
+      options satisfies VerificationOptions,
     ) ||
     verification.provenance.candidateId !== navigation.candidateId ||
     verification.provenance.progressionSchemaVersion !== 1 ||
@@ -439,6 +443,11 @@ export function buildValidatedDifficultyEvidence(
   const objectiveIds = progression.objectives
     .map(({ id }) => id)
     .sort(compareOrdinal);
+  const availableObjectiveActionIds =
+    options.availableObjectiveActionIds === undefined
+      ? null
+      : new Set(options.availableObjectiveActionIds);
+  const unavailablePortalIds = new Set(options.unavailablePortalIds ?? []);
   const objectivesById = new Map(
     progression.objectives.map((objective) => [objective.id, objective]),
   );
@@ -503,11 +512,12 @@ export function buildValidatedDifficultyEvidence(
     for (const passage of orderedConnections) {
       if (
         passage.portal &&
-        !evaluateDoorAccess(
-          passage.portal,
-          completed,
-          navigation.minimumPassageWidthMeters,
-        ).traversable
+        (unavailablePortalIds.has(passage.portal.id) ||
+          !evaluateDoorAccess(
+            passage.portal,
+            completed,
+            navigation.minimumPassageWidthMeters,
+          ).traversable)
       )
         continue;
       const toLocationId =
@@ -536,6 +546,11 @@ export function buildValidatedDifficultyEvidence(
     }
 
     for (const objectiveId of controller.availableObjectiveIds(state)) {
+      if (
+        availableObjectiveActionIds &&
+        !availableObjectiveActionIds.has(objectiveId)
+      )
+        continue;
       const objective = objectivesById.get(objectiveId);
       if (!objective || objective.regionId !== state.locationId) continue;
       const nextState = controller.completeObjective(state, objectiveId);

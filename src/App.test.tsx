@@ -1499,6 +1499,62 @@ describe("Maze application shell", { timeout: 10_000 }, () => {
     );
   });
 
+  it("exports the selected completion route to SVG and PNG", async () => {
+    render(<App />);
+    const { candidate } = await generateRenderedDesign();
+    const completionRoute = {
+      status: "complete" as const,
+      algorithmVersion: "completion-route-v3" as const,
+      provenance: candidate.verification.provenance!,
+      steps: [
+        {
+          kind: "travel" as const,
+          waypoints: [
+            { x: 1, y: 2 },
+            { x: 3, y: 4 },
+          ],
+          distanceMeters: Math.sqrt(8),
+        },
+      ],
+      distanceMeters: Math.sqrt(8),
+    };
+    useApplicationStore.setState({
+      renderedCandidate: { ...candidate, completionRoute },
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText("Completion route")).not.toBeDisabled(),
+    );
+    fireEvent.click(screen.getByLabelText("Completion route"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Export SVG" }));
+    await waitFor(() =>
+      expect(exportSvgFile).toHaveBeenCalledWith(
+        candidate.geometry,
+        `${candidate.metadata.id}.svg`,
+        expect.objectContaining({
+          completionRoute: [
+            { x: 1, y: 2 },
+            { x: 3, y: 4 },
+          ],
+        }),
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Export PNG" }));
+    await waitFor(() =>
+      expect(exportPngFile).toHaveBeenCalledWith(
+        candidate.geometry,
+        `${candidate.metadata.id}.png`,
+        50,
+        expect.objectContaining({
+          completionRoute: [
+            { x: 1, y: 2 },
+            { x: 3, y: 4 },
+          ],
+        }),
+      ),
+    );
+  });
+
   it("renders unavailable candidate details and fallbacks without inventing evidence", async () => {
     const initialView = render(<App />);
     const { candidate, snapshot } = await generateRenderedDesign();

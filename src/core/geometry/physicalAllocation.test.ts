@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CHAMBERS, DEFAULT_MAZE_CONFIG } from "../config/defaults";
 import { validatePhysicalCandidate } from "../navigation/physicalNavigation";
+import { buildLegalCompletionRouteWitness } from "../verification/verifiedCompletionRoute";
 import {
   generateIntendedTopology,
   type IntendedTopology,
@@ -14,6 +15,68 @@ import {
   type PhysicalAllocation,
 } from "./physicalAllocation";
 import type { MazeGeometry } from "./models";
+import { GEOMETRY_EPSILON_METERS } from "./precision";
+
+function segmentCrossesOpenRectangle(
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+  rectangle: { minX: number; maxX: number; minY: number; maxY: number },
+): boolean {
+  const interval = (
+    origin: number,
+    delta: number,
+    minimum: number,
+    maximum: number,
+  ): [number, number] | null => {
+    if (delta === 0)
+      return origin > minimum && origin < maximum ? [0, 1] : null;
+    const first = (minimum - origin) / delta;
+    const second = (maximum - origin) / delta;
+    return [Math.min(first, second), Math.max(first, second)];
+  };
+  const x = interval(start.x, end.x - start.x, rectangle.minX, rectangle.maxX);
+  const y = interval(start.y, end.y - start.y, rectangle.minY, rectangle.maxY);
+  if (!x || !y) return false;
+  return Math.min(1, x[1], y[1]) - Math.max(0, x[0], y[0]) > Number.EPSILON;
+}
+
+function segmentCrossesOpening(
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+  witness: {
+    axis: "horizontal" | "vertical";
+    coordinate: number;
+    start: number;
+    end: number;
+  },
+): boolean {
+  const vertical = witness.axis === "vertical";
+  const startPerpendicular = vertical ? start.x : start.y;
+  const endPerpendicular = vertical ? end.x : end.y;
+  const startAlong = vertical ? start.y : start.x;
+  const endAlong = vertical ? end.y : end.x;
+  const denominator = endPerpendicular - startPerpendicular;
+  if (Math.abs(denominator) <= GEOMETRY_EPSILON_METERS) {
+    return (
+      Math.abs(startPerpendicular - witness.coordinate) <=
+        GEOMETRY_EPSILON_METERS &&
+      Math.max(Math.min(startAlong, endAlong), witness.start) <
+        Math.min(Math.max(startAlong, endAlong), witness.end) -
+          GEOMETRY_EPSILON_METERS
+    );
+  }
+  const parameter = (witness.coordinate - startPerpendicular) / denominator;
+  if (
+    parameter < -GEOMETRY_EPSILON_METERS ||
+    parameter > 1 + GEOMETRY_EPSILON_METERS
+  )
+    return false;
+  const along = startAlong + parameter * (endAlong - startAlong);
+  return (
+    along >= witness.start - GEOMETRY_EPSILON_METERS &&
+    along <= witness.end + GEOMETRY_EPSILON_METERS
+  );
+}
 
 function wallContains(
   geometry: MazeGeometry,
@@ -1040,6 +1103,138 @@ describe("physical grid allocation", () => {
         mismatches: physical.connectivityMismatches,
       }),
     ).toBe("valid");
+    const navigation = physical.validatedNavigation;
+    if (!navigation) throw new Error("Expected validated navigation");
+    const route = buildLegalCompletionRouteWitness(navigation, null);
+    expect(route.status).toBe("complete");
+    if (route.status !== "complete")
+      throw new Error("Expected a legal completion route");
+
+    const routeLocations = new Map(
+      navigation.routeLocations.map((location) => [location.id, location]),
+    );
+    const connections = new Map(
+      navigation.connections.map((connection) => [connection.id, connection]),
+    );
+    const samePoint = (
+      left: { x: number; y: number },
+      right: { x: number; y: number },
+    ) =>
+      Math.hypot(left.x - right.x, left.y - right.y) <= GEOMETRY_EPSILON_METERS;
+    const hasLocationInRegion = (
+      point: { x: number; y: number },
+      regionId: string,
+    ) =>
+      navigation.routeLocations.some(
+        (location) =>
+          location.regionId === regionId && samePoint(location.position, point),
+      );
+    let currentRegionId = navigation.entranceRegionId;
+    let passageCount = 0;
+    const clearanceRadius = Math.max(
+      0,
+      config.minimumPassageWidthMeters / 2 - GEOMETRY_EPSILON_METERS,
+    );
+    const obstacles = [
+      ...construction.geometry.walls.map((wall) => ({
+        minX:
+          Math.min(wall.start.x, wall.end.x) -
+          wall.thicknessMeters / 2 -
+          clearanceRadius,
+        maxX:
+          Math.max(wall.start.x, wall.end.x) +
+          wall.thicknessMeters / 2 +
+          clearanceRadius,
+        minY:
+          Math.min(wall.start.y, wall.end.y) -
+          wall.thicknessMeters / 2 -
+          clearanceRadius,
+        maxY:
+          Math.max(wall.start.y, wall.end.y) +
+          wall.thicknessMeters / 2 +
+          clearanceRadius,
+      })),
+      ...construction.geometry.solidRegions.map(({ bounds }) => ({
+        minX: bounds.minX - clearanceRadius,
+        maxX: bounds.maxX + clearanceRadius,
+        minY: bounds.minY - clearanceRadius,
+        maxY: bounds.maxY + clearanceRadius,
+      })),
+    ];
+    for (const step of route.steps) {
+      if (step.kind === "objective-action")
+        throw new Error("Unexpected objective in navigation-only route");
+      for (let index = 1; index < step.waypoints.length; index += 1) {
+        for (const obstacle of obstacles) {
+          expect(
+            segmentCrossesOpenRectangle(
+              step.waypoints[index - 1]!,
+              step.waypoints[index]!,
+              obstacle,
+            ),
+          ).toBe(false);
+        }
+      }
+      if (step.kind === "travel") {
+        expect(hasLocationInRegion(step.waypoints[0]!, currentRegionId)).toBe(
+          true,
+        );
+        expect(
+          hasLocationInRegion(
+            step.waypoints[step.waypoints.length - 1]!,
+            currentRegionId,
+          ),
+        ).toBe(true);
+        for (let index = 1; index < step.waypoints.length; index += 1) {
+          for (const connection of connections.values()) {
+            expect(
+              segmentCrossesOpening(
+                step.waypoints[index - 1]!,
+                step.waypoints[index]!,
+                connection.witness,
+              ),
+            ).toBe(false);
+          }
+        }
+        continue;
+      }
+
+      passageCount += 1;
+      const connection = connections.get(step.connectionId);
+      const passage = navigation.routePassages.find(
+        (candidate) => candidate.connectionId === step.connectionId,
+      );
+      if (!connection || !passage)
+        throw new Error("Expected exact validated passage identity");
+      const from = routeLocations.get(passage.fromLocationId);
+      const to = routeLocations.get(passage.toLocationId);
+      if (!from || !to) throw new Error("Expected passage-side locations");
+      const startsAtFrom = samePoint(step.waypoints[0]!, from.position);
+      const startsAtTo = samePoint(step.waypoints[0]!, to.position);
+      expect(startsAtFrom !== startsAtTo).toBe(true);
+      const source = startsAtFrom ? from : to;
+      const destination = startsAtFrom ? to : from;
+      expect(source.regionId).toBe(currentRegionId);
+      expect([connection.fromRegionId, connection.toRegionId].sort()).toEqual(
+        [source.regionId, destination.regionId].sort(),
+      );
+      expect(
+        samePoint(
+          step.waypoints[step.waypoints.length - 1]!,
+          destination.position,
+        ),
+      ).toBe(true);
+      expect(
+        segmentCrossesOpening(
+          step.waypoints[0]!,
+          step.waypoints[step.waypoints.length - 1]!,
+          connection.witness,
+        ),
+      ).toBe(true);
+      currentRegionId = destination.regionId;
+    }
+    expect(passageCount).toBeGreaterThan(0);
+    expect(currentRegionId).toBe(navigation.exitRegionId);
   });
 
   it("recognizes exact-clearance endpoints with half-metre wall thickness", () => {

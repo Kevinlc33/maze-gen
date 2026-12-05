@@ -12,6 +12,7 @@ import { generateIntendedTopology } from "../topology/generator";
 import { validatePhysicalCandidate } from "../navigation/physicalNavigation";
 import {
   enumerateTypedPortalPlacementAlternatives,
+  finalizeOrdinaryPortalMappings,
   planCandidateAnchorMappings,
   resolveCandidateAnchorMappings,
 } from "./progressionAnchors";
@@ -104,6 +105,106 @@ function physicalCandidate(candidateIndex: number) {
 }
 
 describe("candidate progression anchor resolution", () => {
+  it("places ordinary portals on exact canonical membership, not a BFS-only mapping", () => {
+    const ordinaryProgression: ProgressionConfigurationV1 = {
+      schemaVersion: 1,
+      mode: "unordered",
+      anchors: [{ id: "ordinary-anchor", kind: "portal-location" }],
+      objectives: [],
+      portals: [
+        {
+          id: "ordinary",
+          anchorId: "ordinary-anchor",
+          type: "ordinary",
+          dependencies: [],
+        },
+      ],
+      exitDependencies: [],
+    };
+    const topology = {
+      mode: "maze" as const,
+      seed: "ordinary-canonical-placement",
+      nodes: [
+        {
+          id: "start",
+          row: 0,
+          column: 0,
+          kind: "corridor" as const,
+          region: "branching" as const,
+        },
+        {
+          id: "bfs-only",
+          row: 0,
+          column: 1,
+          kind: "corridor" as const,
+          region: "branching" as const,
+        },
+        {
+          id: "canonical",
+          row: 1,
+          column: 0,
+          kind: "corridor" as const,
+          region: "branching" as const,
+        },
+      ],
+      edges: [
+        {
+          id: "bfs-edge",
+          from: "start",
+          to: "bfs-only",
+          kind: "corridor" as const,
+        },
+        {
+          id: "canonical-edge",
+          from: "start",
+          to: "canonical",
+          kind: "corridor" as const,
+        },
+      ],
+    };
+    const initialMapping = {
+      anchorId: "ordinary-anchor",
+      kind: "portal-location" as const,
+      portalId: "ordinary",
+      passageId: "bfs-edge",
+      fromRegionId: "start",
+      toRegionId: "bfs-only",
+    };
+    const finalized = finalizeOrdinaryPortalMappings(
+      ordinaryProgression,
+      [initialMapping],
+      topology,
+      new Set(["canonical-connection"]),
+      {
+        connections: [
+          {
+            id: "bfs-connection",
+            fromRegionId: "start",
+            toRegionId: "bfs-only",
+          },
+          {
+            id: "canonical-connection",
+            fromRegionId: "start",
+            toRegionId: "canonical",
+          },
+        ],
+      },
+    );
+
+    expect(finalized.status).toBe("resolved");
+    if (finalized.status !== "resolved")
+      throw new Error("Expected canonical ordinary portal placement");
+    expect(finalized.mappings).toContainEqual({
+      anchorId: "ordinary-anchor",
+      kind: "portal-location",
+      portalId: "ordinary",
+      passageId: "canonical-edge",
+      fromRegionId: "start",
+      toRegionId: "canonical",
+    });
+    expect(finalized.mappings).not.toContainEqual(initialMapping);
+  });
+
   it("bounds and deterministically enumerates dependent base gates and new shortcuts", () => {
     const topology = generateIntendedTopology({
       rows: 2,

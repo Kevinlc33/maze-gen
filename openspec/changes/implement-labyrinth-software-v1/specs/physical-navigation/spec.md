@@ -46,11 +46,20 @@ Validated physical navigation SHALL be the sole navigation input used by formal 
 - **THEN** the candidate SHALL be invalid and SHALL not proceed to formal verification
 
 ### Requirement: Clearance uses physical obstacle surfaces
-Clearance SHALL be evaluated from actual physical wall footprints and solid-region boundaries using one consistent metric-clearance rule.
+V1 clearance SHALL use square (L-infinity/Chebyshev) expansion of axis-aligned wall footprints and solid-region boundaries by radius `w / 2`, where `w` is configured minimum passage width. Apply this model consistently in physical navigation, passage validation, route reconstruction, and independent verification; preserve existing geometry-epsilon and boundary-contact semantics. Route distance SHALL remain Euclidean polyline length and is not the clearance metric.
 
 #### Scenario: Minimum clearance is configured
 - **WHEN** the minimum passage width is evaluated
-- **THEN** obstacle surfaces SHALL determine whether center-point traversability preserves the configured clear width
+- **THEN** axis-aligned square expansion of actual obstacle surfaces SHALL determine whether center-point traversability preserves the configured clear width
+- **AND** boundary contact and numerical tolerance SHALL follow the existing geometry-epsilon semantics
+
+#### Scenario: Route clearance and travel distance use distinct metrics
+- **WHEN** a clearance-valid route is measured
+- **THEN** clearance SHALL use the specified square expansion and route distance SHALL sum Euclidean segment lengths
+
+#### Scenario: Corner clearance uses the square model
+- **WHEN** a point lies outside an obstacle's Euclidean clearance disk but inside its square expansion
+- **THEN** V1 SHALL reject that point as clearance-invalid; this conservative corner exclusion is intentional behavior
 
 #### Scenario: Solid geometry blocks physical navigation
 - **WHEN** an independently reconstructed path intersects a solid-region volume or its required clearance margin

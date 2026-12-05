@@ -32,7 +32,10 @@ import {
   verifySolvability,
   type ProgressionVerificationConfig,
 } from "../verification/finiteStateVerifier";
-import { buildVerifiedCompletionRoute } from "../verification/verifiedCompletionRoute";
+import {
+  buildLegalCompletionRouteWitness,
+  buildVerifiedCompletionRoute,
+} from "../verification/verifiedCompletionRoute";
 import type { RenderedCandidate } from "../generation/browserPipelineProtocol";
 import { metersToLength, unitLabel } from "../geometry/units";
 
@@ -536,9 +539,10 @@ export async function revalidateProjectCandidate(
           ]
         : [];
     }) ?? [];
-  const completionRoute = progression
-    ? buildVerifiedCompletionRoute(selectedNavigation, progression)
-    : null;
+  const completionRoute = buildLegalCompletionRouteWitness(
+    selectedNavigation,
+    progression,
+  );
   const modificationCandidates: VerifiedCandidate["modificationCandidates"] =
     progression
       ? await buildProductionModificationCandidates(
@@ -622,11 +626,21 @@ export async function revalidateProjectCandidate(
     candidate.objectiveLocations,
     reconstructed.objectiveLocations,
   );
-  assertEvidenceMatches(
-    "completion-route",
-    candidate.completionRoute,
-    reconstructed.completionRoute,
-  );
+  const legacyNavigationOnlyRoute =
+    snapshot.progressionInput.status === "absent" &&
+    candidate.completionRoute === null;
+  const importedCompletionRoute: unknown = candidate.completionRoute;
+  const legacyRouteAlgorithm =
+    isRecord(importedCompletionRoute) &&
+    (importedCompletionRoute.algorithmVersion === "completion-route-v2" ||
+      importedCompletionRoute.algorithmVersion === "completion-route-v3");
+  if (!legacyNavigationOnlyRoute && !legacyRouteAlgorithm) {
+    assertEvidenceMatches(
+      "completion-route",
+      candidate.completionRoute,
+      reconstructed.completionRoute,
+    );
+  }
   return reconstructed;
 }
 

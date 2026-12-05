@@ -31,6 +31,11 @@ The viewport SHALL allow grid, dimensions, scale, objective, chamber, door, desi
 - **WHEN** an overlay is enabled or disabled
 - **THEN** presentation SHALL change without modifying geometry or project configuration
 
+#### Scenario: Completion route evidence is unavailable
+- **WHEN** the selected candidate has unavailable or incomplete completion-route evidence
+- **THEN** the route control SHALL be disabled and its explicit unavailability reason SHALL be exposed accessibly
+- **AND** the viewport SHALL NOT draw an approximated route
+
 ### Requirement: Processing feedback
 The interface SHALL expose generation stage, candidate counts, final rendering status, and cancellation while preserving the last completed design.
 

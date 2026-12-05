@@ -64,6 +64,7 @@ import {
   type ModificationCandidates,
 } from "./productionModificationCandidates";
 import {
+  buildLegalCompletionRouteWitness,
   buildVerifiedCompletionRoute,
   type CompletionRouteResult,
 } from "../verification/verifiedCompletionRoute";
@@ -1285,12 +1286,12 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
           run.revision,
         );
         const isCancelled = () => cancellationReason(run) !== null;
+        candidate.completionRoute = buildLegalCompletionRouteWitness(
+          candidate.navigation,
+          candidate.progression,
+          { isCancelled },
+        );
         if (candidate.progression) {
-          candidate.completionRoute = buildVerifiedCompletionRoute(
-            candidate.navigation,
-            candidate.progression,
-            { isCancelled },
-          );
           candidate.modificationCandidates =
             await buildProductionModificationCandidates(
               candidate.geometry,

@@ -24,6 +24,11 @@ The application SHALL export rendered designs as SVG and SHALL preserve physical
 - **WHEN** the user enables optional grid, dimensions, objectives, doors, or candidate overlays
 - **THEN** the export SHALL include the selected presentation without altering the stored geometry
 
+#### Scenario: Verified completion route is exported
+- **WHEN** complete candidate-bound route evidence is available
+- **THEN** SVG and PNG exports SHALL include the same continuous physical route used by the viewport
+- **AND** exports SHALL omit the route when evidence is unavailable or the published state is unsolvable
+
 ### Requirement: Versioned project JSON
 
 The application SHALL save and load a versioned native project containing parameters, walls, solid regions, chambers, metadata, and algorithm versions.
@@ -32,6 +37,16 @@ The application SHALL save and load a versioned native project containing parame
 
 - **WHEN** a supported project file is loaded
 - **THEN** configuration and generated geometry SHALL be restored and the geometry SHALL be revalidated
+
+#### Scenario: Navigation-only completion route is restored
+- **WHEN** a project with absent progression is loaded
+- **THEN** completion-route evidence SHALL be reconstructed from independently validated physical navigation and retain navigation-reachability provenance
+- **AND** it SHALL NOT be upgraded to full-progression or difficulty evidence
+
+#### Scenario: Legacy completion-route evidence is revalidated
+- **WHEN** a project contains completion-route evidence produced by a supported earlier route-evidence algorithm version
+- **THEN** the imported route SHALL be recomputed from independently validated navigation before publication
+- **AND** the resulting route SHALL carry the current route-evidence version and SHALL remain a legal witness rather than shortest or canonical analysis
 
 #### Scenario: Project file is unsupported or malformed
 

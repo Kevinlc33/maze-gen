@@ -14,6 +14,7 @@ import {
   scoreDifficulty,
 } from "../optimization/difficultyScoring";
 import { verifySolvability } from "../verification/finiteStateVerifier";
+import * as verifiedCompletionRoute from "../verification/verifiedCompletionRoute";
 import { generateIntendedTopology } from "../topology/generator";
 import { deriveTopologyDimensions } from "../topology/topologySizing";
 import { constructAllocatedGeometry } from "../geometry/allocatedConstruction";
@@ -52,6 +53,9 @@ import {
   revalidateProjectCandidate,
   serializeProjectJson,
 } from "../persistence/projectSharing";
+import { buildExportSvg } from "../persistence/svgExport";
+import { GEOMETRY_EPSILON_METERS } from "../geometry/precision";
+import { MAX_ROUTE_VISIBILITY_WORK } from "../navigation/physicalNavigation";
 
 class FakeCandidateWorker implements WorkerPort<
   CandidateBuildPayload,
@@ -126,6 +130,118 @@ function builtCandidate(payload: CandidateBuildPayload): CandidateBuildResult {
     builtCandidateCache.set(key, result);
   }
   return structuredClone(result);
+}
+
+function segmentCrossesOpenRectangle(
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+  rectangle: { minX: number; maxX: number; minY: number; maxY: number },
+): boolean {
+  const interval = (
+    origin: number,
+    delta: number,
+    minimum: number,
+    maximum: number,
+  ): [number, number] | null => {
+    if (delta === 0)
+      return origin > minimum && origin < maximum ? [0, 1] : null;
+    const first = (minimum - origin) / delta;
+    const second = (maximum - origin) / delta;
+    return [Math.min(first, second), Math.max(first, second)];
+  };
+  const x = interval(start.x, end.x - start.x, rectangle.minX, rectangle.maxX);
+  const y = interval(start.y, end.y - start.y, rectangle.minY, rectangle.maxY);
+  if (!x || !y) return false;
+  return Math.min(1, x[1], y[1]) - Math.max(0, x[0], y[0]) > Number.EPSILON;
+}
+
+function assertPhysicalRouteClearance(
+  points: readonly { x: number; y: number }[],
+  geometry: MazeGeometry,
+  minimumPassageWidthMeters: number,
+): void {
+  const clearanceRadius = Math.max(
+    0,
+    minimumPassageWidthMeters / 2 - GEOMETRY_EPSILON_METERS,
+  );
+  const obstacles = [
+    ...geometry.walls.map((wall) => ({
+      minX:
+        Math.min(wall.start.x, wall.end.x) -
+        wall.thicknessMeters / 2 -
+        clearanceRadius,
+      maxX:
+        Math.max(wall.start.x, wall.end.x) +
+        wall.thicknessMeters / 2 +
+        clearanceRadius,
+      minY:
+        Math.min(wall.start.y, wall.end.y) -
+        wall.thicknessMeters / 2 -
+        clearanceRadius,
+      maxY:
+        Math.max(wall.start.y, wall.end.y) +
+        wall.thicknessMeters / 2 +
+        clearanceRadius,
+    })),
+    ...geometry.solidRegions.map(({ bounds }) => ({
+      minX: bounds.minX - clearanceRadius,
+      maxX: bounds.maxX + clearanceRadius,
+      minY: bounds.minY - clearanceRadius,
+      maxY: bounds.maxY + clearanceRadius,
+    })),
+  ];
+  for (let index = 1; index < points.length; index += 1) {
+    for (const obstacle of obstacles) {
+      expect(
+        segmentCrossesOpenRectangle(
+          points[index - 1]!,
+          points[index]!,
+          obstacle,
+        ),
+      ).toBe(false);
+    }
+  }
+}
+
+function segmentCrossesOpening(
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+  witness: {
+    axis: "horizontal" | "vertical";
+    coordinate: number;
+    start: number;
+    end: number;
+  },
+): boolean {
+  const vertical = witness.axis === "vertical";
+  const startPerpendicular = vertical ? start.x : start.y;
+  const endPerpendicular = vertical ? end.x : end.y;
+  const startAlong = vertical ? start.y : start.x;
+  const endAlong = vertical ? end.y : end.x;
+  if (
+    Math.abs(startPerpendicular - witness.coordinate) <=
+      GEOMETRY_EPSILON_METERS &&
+    Math.abs(endPerpendicular - witness.coordinate) <= GEOMETRY_EPSILON_METERS
+  ) {
+    return (
+      Math.max(Math.min(startAlong, endAlong), witness.start) <
+      Math.min(Math.max(startAlong, endAlong), witness.end) -
+        GEOMETRY_EPSILON_METERS
+    );
+  }
+  const denominator = endPerpendicular - startPerpendicular;
+  if (Math.abs(denominator) <= GEOMETRY_EPSILON_METERS) return false;
+  const parameter = (witness.coordinate - startPerpendicular) / denominator;
+  if (
+    parameter < -GEOMETRY_EPSILON_METERS ||
+    parameter > 1 + GEOMETRY_EPSILON_METERS
+  )
+    return false;
+  const along = startAlong + parameter * (endAlong - startAlong);
+  return (
+    along >= witness.start - GEOMETRY_EPSILON_METERS &&
+    along <= witness.end + GEOMETRY_EPSILON_METERS
+  );
 }
 
 const builtCandidateCache = new Map<string, CandidateBuildResult>();
@@ -291,6 +407,288 @@ beforeEach(() => {
 });
 
 describe("production candidate pipeline", { timeout: 20_000 }, () => {
+  it("reconstructs the reported large navigation-only solution", async () => {
+    useConfigurationStore.setState({
+      pending: {
+        ...DEFAULT_MAZE_CONFIG,
+        widthMeters: 80,
+        depthMeters: 120,
+        minimumPassageWidthMeters: 2,
+        uniformCorridorWidthMeters: 2,
+        targetTopologyNodes: 100,
+        seed: "8f9cc141ee380cf34fa182834c22cd5d",
+      },
+      chambers: DEFAULT_CHAMBERS.map((chamber) => ({
+        ...chamber,
+        enabled: true,
+        areaMetersSquared: 24,
+      })),
+    });
+    const snapshot = useConfigurationStore.getState().snapshotPending();
+    const harness = makeHarness(1);
+    const job = harness.pipeline.generate(snapshot);
+    completeRequest(harness.workers[0]);
+    const outcome = await job;
+    expect(outcome.status).toBe("complete");
+    if (outcome.status !== "complete") throw new Error("Expected candidate");
+    expect(outcome.candidate.metadata.id).toBe("candidate-0-57df73628fd76962");
+    expect(outcome.candidate.geometry.boundsWidthMeters).toBe(79);
+    expect(outcome.candidate.geometry.boundsDepthMeters).toBe(118);
+    expect(outcome.candidate.topology.nodes).toHaveLength(990);
+    expect(outcome.candidate.verification).toMatchObject({
+      status: "solvable",
+      scope: "navigation-reachability",
+    });
+    expect(outcome.candidate.structuralComplexity).toEqual({
+      status: "incomplete",
+      reason: "route-metrics-incomplete",
+    });
+    expect(outcome.candidate.metadata.fullyVerified).toBe(false);
+    expect(outcome.candidate.difficulty).toBeNull();
+    const route = outcome.candidate.completionRoute;
+    if (
+      route?.status !== "complete" ||
+      route.algorithmVersion !== "completion-route-v4"
+    ) {
+      throw new Error(
+        `Expected bounded legal witness, got ${route?.status === "unavailable" ? route.reason : route?.algorithmVersion}.`,
+      );
+    }
+    expect(route.routeKind).toBe("legal-witness");
+    expect(route.reconstructionWorkUnits).toBeGreaterThan(0);
+    expect(route.reconstructionWorkUnits).toBeLessThan(
+      MAX_ROUTE_VISIBILITY_WORK,
+    );
+    const independentlyVerified = verifySolvability(
+      outcome.candidate.navigation,
+      null,
+    );
+    expect(independentlyVerified.status).toBe("solvable");
+    if (independentlyVerified.status !== "solvable")
+      throw new Error("Expected independent navigation verification");
+    expect(
+      route.steps
+        .filter((step) => step.kind === "passage")
+        .map((step) => step.connectionId),
+    ).toEqual(
+      independentlyVerified.routeSteps
+        .filter((step) => step.kind === "movement")
+        .map((step) => step.connectionId),
+    );
+
+    let current = outcome.candidate.geometry.entrance.position;
+    let currentRegionId = outcome.candidate.geometry.entrance.connectedRegionId;
+    let routeDistanceMeters = 0;
+    let chamberTransitions = 0;
+    const passageById = new Map(
+      outcome.candidate.navigation.connections.map((connection) => [
+        connection.id,
+        connection,
+      ]),
+    );
+    const routeLocationById = new Map(
+      outcome.candidate.navigation.routeLocations.map((location) => [
+        location.id,
+        location,
+      ]),
+    );
+    const belongsToCurrentRegion = (point: { x: number; y: number }) =>
+      outcome.candidate.navigation.routeLocations.some(
+        (location) =>
+          location.regionId === currentRegionId &&
+          Math.hypot(
+            location.position.x - point.x,
+            location.position.y - point.y,
+          ) <= GEOMETRY_EPSILON_METERS,
+      );
+    for (const step of route.steps) {
+      if (step.kind === "objective-action") {
+        expect(step.position).toEqual(current);
+        expect(belongsToCurrentRegion(step.position)).toBe(true);
+        continue;
+      }
+      expect(step.waypoints[0]).toEqual(current);
+      assertPhysicalRouteClearance(
+        step.waypoints,
+        outcome.candidate.geometry,
+        snapshot.config.minimumPassageWidthMeters,
+      );
+      routeDistanceMeters += step.distanceMeters;
+      current = step.waypoints[step.waypoints.length - 1]!;
+      if (step.kind !== "passage") {
+        expect(belongsToCurrentRegion(step.waypoints[0]!)).toBe(true);
+        expect(belongsToCurrentRegion(current)).toBe(true);
+        for (
+          let pointIndex = 1;
+          pointIndex < step.waypoints.length;
+          pointIndex += 1
+        ) {
+          for (const connection of passageById.values()) {
+            expect(
+              segmentCrossesOpening(
+                step.waypoints[pointIndex - 1]!,
+                step.waypoints[pointIndex]!,
+                connection.witness,
+              ),
+            ).toBe(false);
+          }
+        }
+        continue;
+      }
+      const connection = passageById.get(step.connectionId);
+      expect(connection).toBeDefined();
+      if (!connection) throw new Error("Expected validated passage identity");
+      const passage = outcome.candidate.navigation.routePassages.find(
+        (candidate) => candidate.connectionId === connection.id,
+      );
+      if (!passage) throw new Error("Expected validated route passage");
+      const passageFrom = routeLocationById.get(passage.fromLocationId);
+      const passageTo = routeLocationById.get(passage.toLocationId);
+      if (!passageFrom || !passageTo)
+        throw new Error("Expected passage-side route locations");
+      const stepStartsAtPassageFrom =
+        Math.hypot(
+          passageFrom.position.x - step.waypoints[0]!.x,
+          passageFrom.position.y - step.waypoints[0]!.y,
+        ) <= GEOMETRY_EPSILON_METERS;
+      const stepStartsAtPassageTo =
+        Math.hypot(
+          passageTo.position.x - step.waypoints[0]!.x,
+          passageTo.position.y - step.waypoints[0]!.y,
+        ) <= GEOMETRY_EPSILON_METERS;
+      expect(stepStartsAtPassageFrom !== stepStartsAtPassageTo).toBe(true);
+      const sourceLocation = stepStartsAtPassageFrom ? passageFrom : passageTo;
+      const destinationLocation = stepStartsAtPassageFrom
+        ? passageTo
+        : passageFrom;
+      expect(sourceLocation.regionId).toBe(currentRegionId);
+      expect([connection.fromRegionId, connection.toRegionId].sort()).toEqual(
+        [sourceLocation.regionId, destinationLocation.regionId].sort(),
+      );
+      expect(destinationLocation.position).toEqual(
+        step.waypoints[step.waypoints.length - 1],
+      );
+      currentRegionId = destinationLocation.regionId;
+      const witness = connection.witness;
+      const passageStart = step.waypoints[0]!;
+      const passageEnd = step.waypoints[step.waypoints.length - 1]!;
+      const alongAxis = witness.axis === "vertical" ? "y" : "x";
+      const perpendicularAxis = witness.axis === "vertical" ? "x" : "y";
+      expect(
+        Math.abs(passageStart[alongAxis] - witness.position[alongAxis]),
+      ).toBeLessThanOrEqual(GEOMETRY_EPSILON_METERS);
+      expect(
+        Math.abs(passageEnd[alongAxis] - witness.position[alongAxis]),
+      ).toBeLessThanOrEqual(GEOMETRY_EPSILON_METERS);
+      expect(passageStart[alongAxis]).toBeGreaterThanOrEqual(
+        witness.start - GEOMETRY_EPSILON_METERS,
+      );
+      expect(passageStart[alongAxis]).toBeLessThanOrEqual(
+        witness.end + GEOMETRY_EPSILON_METERS,
+      );
+      expect(
+        (passageStart[perpendicularAxis] - witness.coordinate) *
+          (passageEnd[perpendicularAxis] - witness.coordinate),
+      ).toBeLessThan(0);
+      const chamberNodeId = [
+        connection.fromRegionId,
+        connection.toRegionId,
+      ].find((regionId) =>
+        outcome.candidate.topology.nodes.some(
+          (node) => node.id === regionId && node.kind === "chamber",
+        ),
+      );
+      if (!chamberNodeId) continue;
+      const chamber = outcome.candidate.geometry.chambers.find((candidate) => {
+        const center = {
+          x: candidate.points.reduce((sum, point) => sum + point.x, 0) / 4,
+          y: candidate.points.reduce((sum, point) => sum + point.y, 0) / 4,
+        };
+        const columns =
+          outcome.candidate.geometry.gridAllocation?.columnBoundaries ?? [];
+        const rows =
+          outcome.candidate.geometry.gridAllocation?.rowBoundaries ?? [];
+        const column = columns.findIndex(
+          (bound, index) =>
+            index < columns.length - 1 &&
+            center.x >= bound &&
+            center.x <= columns[index + 1]!,
+        );
+        const row = rows.findIndex(
+          (bound, index) =>
+            index < rows.length - 1 &&
+            center.y >= bound &&
+            center.y <= rows[index + 1]!,
+        );
+        return (
+          outcome.candidate.geometry.gridAllocation?.gridNodeIds?.[row]?.[
+            column
+          ] === chamberNodeId
+        );
+      });
+      expect(chamber).toBeDefined();
+      if (!chamber) throw new Error("Expected chamber physical bounds");
+      const roomBounds = {
+        minX: Math.min(...chamber.points.map((point) => point.x)),
+        maxX: Math.max(...chamber.points.map((point) => point.x)),
+        minY: Math.min(...chamber.points.map((point) => point.y)),
+        maxY: Math.max(...chamber.points.map((point) => point.y)),
+      };
+      const roomPoint = [
+        step.waypoints[0]!,
+        step.waypoints[step.waypoints.length - 1]!,
+      ].find(
+        (point) =>
+          point.x > roomBounds.minX &&
+          point.x < roomBounds.maxX &&
+          point.y > roomBounds.minY &&
+          point.y < roomBounds.maxY,
+      );
+      expect(roomPoint).toBeDefined();
+      const corridorPoint =
+        roomPoint === step.waypoints[0]
+          ? step.waypoints[step.waypoints.length - 1]!
+          : step.waypoints[0]!;
+      expect(
+        corridorPoint.x <= roomBounds.minX ||
+          corridorPoint.x >= roomBounds.maxX ||
+          corridorPoint.y <= roomBounds.minY ||
+          corridorPoint.y >= roomBounds.maxY,
+      ).toBe(true);
+      if (Math.abs(step.waypoints[0]!.y - step.waypoints[1]!.y) <= 1e-6) {
+        expect(
+          Math.abs(step.waypoints[0]!.x - roomBounds.minX) <= 1e-3 ||
+            Math.abs(step.waypoints[0]!.x - roomBounds.maxX) <= 1e-3,
+        ).toBe(true);
+        expect(step.waypoints[0]!.y).toBeGreaterThan(roomBounds.minY);
+        expect(step.waypoints[0]!.y).toBeLessThan(roomBounds.maxY);
+      } else {
+        expect(
+          Math.abs(step.waypoints[0]!.y - roomBounds.minY) <= 1e-3 ||
+            Math.abs(step.waypoints[0]!.y - roomBounds.maxY) <= 1e-3,
+        ).toBe(true);
+        expect(step.waypoints[0]!.x).toBeGreaterThan(roomBounds.minX);
+        expect(step.waypoints[0]!.x).toBeLessThan(roomBounds.maxX);
+      }
+      chamberTransitions += 1;
+    }
+    expect(current).toEqual(outcome.candidate.geometry.exit.position);
+    expect(currentRegionId).toBe(
+      outcome.candidate.geometry.exit.connectedRegionId,
+    );
+    expect(chamberTransitions).toBeGreaterThan(0);
+    expect(route.distanceMeters).toBeCloseTo(routeDistanceMeters);
+    const exportRoute = route.steps.flatMap((step) =>
+      step.kind === "objective-action" ? [step.position] : step.waypoints,
+    );
+    const exportedSvg = buildExportSvg(outcome.candidate.geometry, {
+      completionRoute: exportRoute,
+    });
+    expect(exportedSvg).toContain(
+      `<polyline points="${exportRoute.map(({ x, y }) => `${x},${y}`).join(" ")}"`,
+    );
+  }, 60_000);
+
   it("accepts a designated wall whose surfaces, rather than centerline, follow the increment", () => {
     const config = {
       ...DEFAULT_MAZE_CONFIG,
@@ -574,6 +972,18 @@ describe("production candidate pipeline", { timeout: 20_000 }, () => {
           verification: { status: "solvable", scope: "full-progression" },
         },
       });
+      if (mode === "single-wall-removal") {
+        expect(candidate.completionRoute).toEqual({
+          status: "unavailable",
+          reason: "not-solvable",
+        });
+      } else {
+        if (candidate.completionRoute?.status !== "complete")
+          throw new Error("Expected route for the solvable toggle state");
+        expect(candidate.completionRoute.provenance).toEqual(
+          candidate.togglePair?.withoutWall.verification.provenance,
+        );
+      }
       expect(
         candidate.togglePair?.withWall.geometry.walls.filter(
           ({ id }) => id === candidate.togglePair?.wall.id,
@@ -932,13 +1342,144 @@ describe("production candidate pipeline", { timeout: 20_000 }, () => {
       status: "solvable",
       scope: "navigation-reachability",
     });
-    expect(outcome.candidate.completionRoute).toBeNull();
+    expect(outcome.candidate.metadata).toMatchObject({
+      verificationScope: "navigation-reachability",
+      fullyVerified: false,
+    });
+    expect(outcome.candidate.difficulty).toBeNull();
+    expect(outcome.candidate.completionRoute).toMatchObject({
+      status: "complete",
+      provenance: {
+        candidateId: outcome.candidate.metadata.id,
+      },
+    });
+    if (outcome.candidate.completionRoute?.status !== "complete")
+      throw new Error("Expected continuous navigation-only route evidence");
+    expect(outcome.candidate.completionRoute.provenance).toEqual(
+      outcome.candidate.verification.provenance,
+    );
+    for (const step of outcome.candidate.completionRoute.steps) {
+      if (step.kind === "objective-action") continue;
+      if (step.kind === "travel") {
+        expect(step.waypoints.length).toBeGreaterThan(0);
+        expect(step.distanceMeters).toBeCloseTo(
+          step.waypoints
+            .slice(1)
+            .reduce(
+              (distance, point, index) =>
+                distance +
+                Math.hypot(
+                  point.x - step.waypoints[index]!.x,
+                  point.y - step.waypoints[index]!.y,
+                ),
+              0,
+            ),
+        );
+        assertPhysicalRouteClearance(
+          step.waypoints,
+          outcome.candidate.geometry,
+          outcome.configuration.config.minimumPassageWidthMeters,
+        );
+      } else {
+        expect(
+          outcome.candidate.navigation.routePassages.some(
+            (passage) => passage.connectionId === step.connectionId,
+          ),
+        ).toBe(true);
+      }
+    }
     expect(outcome.candidate.modificationCandidates).toEqual({
       status: "unavailable",
       entries: [],
       reason: "Explicit progression configuration is required.",
     });
     expect(outcome.candidate.geometry).toEqual(harness.published[0].geometry);
+
+    const reconstructionHarness = makeHarness(1);
+    const reconstruction = reconstructionHarness.pipeline.generate(snapshot, 0);
+    completeRequest(reconstructionHarness.workers[0]);
+    const reconstructed = await reconstruction;
+    expect(reconstructed.status).toBe("complete");
+    if (reconstructed.status !== "complete")
+      throw new Error("Expected deterministic seeded reconstruction");
+    expect(reconstructed.candidate.metadata.id).toBe(
+      outcome.candidate.metadata.id,
+    );
+    expect(reconstructed.candidate.completionRoute).toEqual(
+      outcome.candidate.completionRoute,
+    );
+
+    const project = parseProjectJson(
+      serializeProjectJson(outcome.candidate, outcome.configuration),
+    );
+    if (!project.candidate) throw new Error("Expected saved candidate");
+    const loaded = await revalidateProjectCandidate(
+      project.candidate,
+      project.snapshot,
+    );
+    expect(loaded.metadata.id).toBe(outcome.candidate.metadata.id);
+    expect(loaded.completionRoute).toEqual(outcome.candidate.completionRoute);
+
+    const legacyCandidate = structuredClone(project.candidate);
+    legacyCandidate.completionRoute = null;
+    const legacyLoaded = await revalidateProjectCandidate(
+      legacyCandidate,
+      project.snapshot,
+    );
+    expect(legacyLoaded.completionRoute).toEqual(
+      outcome.candidate.completionRoute,
+    );
+  });
+
+  it("reconstructs a full-progression route for explicitly empty progression", async () => {
+    setSmallCandidateConfiguration();
+    const snapshot = useConfigurationStore.getState().snapshotPending();
+    const harness = makeHarness(1);
+    const job = harness.pipeline.generate({
+      ...snapshot,
+      config: { ...snapshot.config, strategy: "generate-once" },
+      progressionInput: {
+        status: "configured",
+        configuration: {
+          schemaVersion: 1,
+          mode: "unordered",
+          anchors: [],
+          objectives: [],
+          portals: [],
+          exitDependencies: [],
+        },
+      },
+    });
+    completeRequest(harness.workers[0]);
+    const outcome = await job;
+    expect(outcome.status).toBe("complete");
+    if (outcome.status !== "complete")
+      throw new Error("Expected explicit-empty progression candidate");
+    expect(outcome.candidate.verification.scope).toBe("full-progression");
+    expect(outcome.candidate.completionRoute).toMatchObject({
+      status: "complete",
+    });
+
+    const project = parseProjectJson(
+      serializeProjectJson(outcome.candidate, outcome.configuration),
+    );
+    if (!project.candidate) throw new Error("Expected saved candidate");
+    if (project.candidate.completionRoute?.status !== "complete")
+      throw new Error("Expected persisted completion route");
+    for (const algorithmVersion of [
+      "completion-route-v2",
+      "completion-route-v3",
+    ]) {
+      const legacyCandidate = structuredClone(project.candidate);
+      if (legacyCandidate.completionRoute?.status !== "complete")
+        throw new Error("Expected persisted completion route");
+      Object.assign(legacyCandidate.completionRoute, { algorithmVersion });
+      const loaded = await revalidateProjectCandidate(
+        legacyCandidate,
+        project.snapshot,
+      );
+      expect(loaded.completionRoute).toEqual(outcome.candidate.completionRoute);
+    }
   });
 
   it("publishes verified objective locations, route geometry, and informational impact candidates", async () => {
@@ -1792,6 +2333,91 @@ describe("production candidate pipeline", { timeout: 20_000 }, () => {
     );
     expect(restored.geometry).toEqual(outcome.candidate.geometry);
     expect(restored.progression).toEqual(outcome.candidate.progression);
+  });
+
+  it("rejects project imports when BFS includes an ordinary portal absent from exact-canonical evidence", async () => {
+    const harness = makeHarness(1);
+    setSmallCandidateConfiguration();
+    const pending = useConfigurationStore.getState().snapshotPending();
+    const configuration: ProgressionConfigurationV1 = {
+      schemaVersion: 1,
+      mode: "unordered",
+      anchors: [{ id: "ordinary-anchor", kind: "portal-location" }],
+      objectives: [],
+      portals: [
+        {
+          id: "ordinary",
+          anchorId: "ordinary-anchor",
+          type: "ordinary",
+          dependencies: [],
+        },
+      ],
+      exitDependencies: [],
+    };
+    const snapshot: ConfigurationSnapshot = {
+      ...pending,
+      progressionInput: {
+        status: "configured",
+        configuration,
+      },
+    };
+    const job = harness.pipeline.generate(snapshot);
+    completeRequest(harness.workers[0]);
+    const outcome = await job;
+    expect(outcome.status).toBe("complete");
+    if (outcome.status !== "complete")
+      throw new Error("Expected a generated ordinary-portal candidate.");
+    const candidate = outcome.candidate;
+    const progression = candidate.progression;
+    if (!progression)
+      throw new Error("Expected resolved ordinary-portal progression.");
+    const portalConnection = candidate.navigation.connections.find(
+      ({ portalId }) => portalId === "ordinary",
+    );
+    if (!portalConnection)
+      throw new Error("Expected the validated ordinary-portal connection.");
+    const bfs = verifySolvability(candidate.navigation, progression);
+    expect(bfs.status).toBe("solvable");
+    if (bfs.status !== "solvable")
+      throw new Error("Expected a BFS solvability witness.");
+    expect(
+      bfs.routeSteps.some(
+        (step) =>
+          step.kind === "movement" && step.connectionId === portalConnection.id,
+      ),
+    ).toBe(true);
+    const exact = verifiedCompletionRoute.buildVerifiedCompletionRoute(
+      candidate.navigation,
+      progression,
+    );
+    expect(exact.status).toBe("complete");
+    if (exact.status !== "complete")
+      throw new Error("Expected exact canonical route evidence.");
+    expect(
+      exact.steps.some(
+        (step) =>
+          step.kind === "passage" && step.connectionId === portalConnection.id,
+      ),
+    ).toBe(true);
+    const mockedExact = {
+      ...exact,
+      steps: exact.steps.filter(
+        (step) =>
+          step.kind !== "passage" || step.connectionId !== portalConnection.id,
+      ),
+    };
+    const routeSpy = vi
+      .spyOn(verifiedCompletionRoute, "buildVerifiedCompletionRoute")
+      .mockReturnValue(mockedExact);
+    try {
+      await expect(
+        revalidateProjectCandidate(candidate, outcome.configuration),
+      ).rejects.toThrow(
+        "Project ordinary portal ordinary is not on the canonical completion route.",
+      );
+    } finally {
+      routeSpy.mockRestore();
+    }
   });
 
   it("selects the highest independently validated shortcut benefit within the deterministic placement bound", () => {
@@ -2820,6 +3446,7 @@ describe("production candidate pipeline", { timeout: 20_000 }, () => {
     expect(first.algorithmVersion).toContain("typed-portal-placement-v3");
     expect(first.algorithmVersion).toContain("finite-state-verifier-v7");
     expect(first.algorithmVersion).toContain("difficulty-evidence-adapter-v2");
+    expect(first.algorithmVersion).toContain("canonical-completion-route-v2");
     expect(first.algorithmVersion).toContain("structural-complexity-v2");
     expect(first.geometry?.levelId).not.toBe(
       deriveCandidateId(

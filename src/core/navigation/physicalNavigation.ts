@@ -197,6 +197,29 @@ interface Rectangle {
   maxY: number;
 }
 
+interface RouteMovementContext {
+  domains: ReadonlyMap<string, readonly Rectangle[]>;
+  obstacles: readonly Rectangle[];
+  interfaces: readonly {
+    connectionId: string;
+    fromRegionId: string;
+    toRegionId: string;
+    axis: "horizontal" | "vertical";
+    coordinate: number;
+    start: number;
+    end: number;
+    openingStart: number;
+    openingEnd: number;
+  }[];
+  obstaclesByRegion: Map<string, readonly Rectangle[]>;
+  interfacesByRegion: Map<
+    string,
+    readonly RouteMovementContext["interfaces"][number][]
+  >;
+}
+
+const routeMovementContexts = new WeakMap<object, RouteMovementContext>();
+
 interface GridCell {
   xIndex: number;
   yIndex: number;
@@ -2721,7 +2744,7 @@ interface RouteMetricData {
 }
 
 const MAX_ROUTE_VISIBILITY_POINTS_PER_REGION = 600;
-const MAX_ROUTE_VISIBILITY_WORK = 2_000_000;
+export const MAX_ROUTE_VISIBILITY_WORK = 2_000_000;
 
 function intervalWithinOpenRange(
   start: number,
@@ -2890,6 +2913,871 @@ function shortestVisibilityDistances(
     );
   }
   return results;
+}
+
+function buildRouteMovementDomains(
+  topology: IntendedTopology,
+  geometry: MazeGeometry,
+  locations: readonly RouteLocation[],
+  connections: readonly PhysicalNavigationConnection[],
+): Map<string, Rectangle[]> {
+  const domains = new Map<string, Rectangle[]>();
+  const axes = topologyGridAxes(topology, geometry);
+  if (!axes) return domains;
+
+  const nodes = new Map(topology.nodes.map((node) => [node.id, node]));
+  const boundsByNode = new Map<string, Rectangle>();
+  const includeBounds = (nodeId: string, bounds: Rectangle) => {
+    const current = boundsByNode.get(nodeId);
+    boundsByNode.set(
+      nodeId,
+      current
+        ? {
+            minX: Math.min(current.minX, bounds.minX),
+            maxX: Math.max(current.maxX, bounds.maxX),
+            minY: Math.min(current.minY, bounds.minY),
+            maxY: Math.max(current.maxY, bounds.maxY),
+          }
+        : { ...bounds },
+    );
+  };
+  const chamberNodeIds = new Set(
+    topology.nodes
+      .filter((node) => node.kind === "chamber")
+      .map((node) => node.id),
+  );
+  for (const [nodeId, bounds] of Object.entries(
+    geometry.gridAllocation?.nodeBoundsById ?? {},
+  )) {
+    if (!chamberNodeIds.has(nodeId)) includeBounds(nodeId, bounds);
+  }
+
+  const chamberBoundsByNode = new Map<string, Rectangle[]>();
+  for (const chamber of geometry.chambers) {
+    if (chamber.kind !== "rectangle" || chamber.points.length !== 4) continue;
+    const center = {
+      x: chamber.points.reduce((sum, point) => sum + point.x, 0) / 4,
+      y: chamber.points.reduce((sum, point) => sum + point.y, 0) / 4,
+    };
+    const nodeId = topologyNodeAtPoint(center, topology, geometry);
+    if (!nodeId || nodes.get(nodeId)?.kind !== "chamber") continue;
+    const bounds = {
+      minX: Math.min(...chamber.points.map((point) => point.x)),
+      maxX: Math.max(...chamber.points.map((point) => point.x)),
+      minY: Math.min(...chamber.points.map((point) => point.y)),
+      maxY: Math.max(...chamber.points.map((point) => point.y)),
+    };
+    const existing = chamberBoundsByNode.get(nodeId) ?? [];
+    chamberBoundsByNode.set(nodeId, [...existing, bounds]);
+    includeBounds(nodeId, bounds);
+  }
+
+  const gridNodeIds =
+    topology.gridNodeIds ?? geometry.gridAllocation?.gridNodeIds;
+  const rows = gridNodeIds?.length ?? axes.rowCenters.length;
+  const columns = gridNodeIds?.[0]?.length ?? axes.columnCenters.length;
+  for (const node of topology.nodes) {
+    if (node.kind === "chamber") {
+      if (chamberBoundsByNode.get(node.id)?.length !== 1) continue;
+      continue;
+    }
+    for (let row = 0; row < rows; row += 1) {
+      for (let column = 0; column < columns; column += 1) {
+        const nodeId = gridNodeIds?.[row]?.[column] ?? `node-${row}-${column}`;
+        if (nodeId !== node.id) continue;
+        const minX = axes.columnBoundaries[column];
+        const maxX = axes.columnBoundaries[column + 1];
+        const minY = axes.rowBoundaries[row];
+        const maxY = axes.rowBoundaries[row + 1];
+        if (
+          minX === undefined ||
+          maxX === undefined ||
+          minY === undefined ||
+          maxY === undefined
+        )
+          continue;
+        includeBounds(node.id, { minX, maxX, minY, maxY });
+      }
+    }
+  }
+  for (const location of locations) {
+    includeBounds(location.regionId, {
+      minX: location.position.x,
+      maxX: location.position.x,
+      minY: location.position.y,
+      maxY: location.position.y,
+    });
+  }
+  for (const connection of connections) {
+    const crossingBounds = {
+      minX: connection.witness.position.x,
+      maxX: connection.witness.position.x,
+      minY: connection.witness.position.y,
+      maxY: connection.witness.position.y,
+    };
+    includeBounds(connection.fromRegionId, crossingBounds);
+    includeBounds(connection.toRegionId, crossingBounds);
+  }
+  for (const [nodeId, bounds] of boundsByNode) {
+    if (nodes.has(nodeId)) domains.set(nodeId, [bounds]);
+  }
+  return domains;
+}
+
+function buildRouteMovementInterfaces(
+  topology: IntendedTopology,
+  geometry: MazeGeometry,
+  connections: readonly PhysicalNavigationConnection[],
+): RouteMovementContext["interfaces"] {
+  const axes = topologyGridAxes(topology, geometry);
+  if (!axes) return [];
+  const chamberBoundsByNode = new Map<string, Rectangle>();
+  for (const chamber of geometry.chambers) {
+    if (chamber.kind !== "rectangle" || chamber.points.length !== 4) continue;
+    const center = {
+      x: chamber.points.reduce((sum, point) => sum + point.x, 0) / 4,
+      y: chamber.points.reduce((sum, point) => sum + point.y, 0) / 4,
+    };
+    const nodeId = topologyNodeAtPoint(center, topology, geometry);
+    if (!nodeId) continue;
+    chamberBoundsByNode.set(nodeId, {
+      minX: Math.min(...chamber.points.map((point) => point.x)),
+      maxX: Math.max(...chamber.points.map((point) => point.x)),
+      minY: Math.min(...chamber.points.map((point) => point.y)),
+      maxY: Math.max(...chamber.points.map((point) => point.y)),
+    });
+  }
+  return connections.map((connection) => {
+    const axis = connection.witness.axis;
+    const chamber =
+      chamberBoundsByNode.get(connection.fromRegionId) ??
+      chamberBoundsByNode.get(connection.toRegionId);
+    if (chamber) {
+      return {
+        connectionId: connection.id,
+        fromRegionId: connection.fromRegionId,
+        toRegionId: connection.toRegionId,
+        axis,
+        coordinate: connection.witness.coordinate,
+        start: axis === "vertical" ? chamber.minY : chamber.minX,
+        end: axis === "vertical" ? chamber.maxY : chamber.maxX,
+        openingStart: connection.witness.start,
+        openingEnd: connection.witness.end,
+      };
+    }
+
+    const edge = topology.edges.find(
+      (candidate) =>
+        canonicalEdge(candidate.from, candidate.to) ===
+        canonicalEdge(connection.fromRegionId, connection.toRegionId),
+    );
+    const cells = edge?.interface;
+    if (!cells) {
+      return {
+        connectionId: connection.id,
+        fromRegionId: connection.fromRegionId,
+        toRegionId: connection.toRegionId,
+        ...connection.witness,
+        openingStart: connection.witness.start,
+        openingEnd: connection.witness.end,
+      };
+    }
+    return {
+      connectionId: connection.id,
+      fromRegionId: connection.fromRegionId,
+      toRegionId: connection.toRegionId,
+      axis,
+      coordinate: connection.witness.coordinate,
+      start:
+        axis === "vertical"
+          ? Math.min(
+              axes.rowBoundaries[cells.first.row]!,
+              axes.rowBoundaries[cells.second.row]!,
+            )
+          : Math.min(
+              axes.columnBoundaries[cells.first.column]!,
+              axes.columnBoundaries[cells.second.column]!,
+            ),
+      end:
+        axis === "vertical"
+          ? Math.max(
+              axes.rowBoundaries[cells.first.row + 1]!,
+              axes.rowBoundaries[cells.second.row + 1]!,
+            )
+          : Math.max(
+              axes.columnBoundaries[cells.first.column + 1]!,
+              axes.columnBoundaries[cells.second.column + 1]!,
+            ),
+      openingStart: connection.witness.start,
+      openingEnd: connection.witness.end,
+    };
+  });
+}
+
+function pointInMovementDomain(
+  point: Point2D,
+  domains: readonly Rectangle[],
+): boolean {
+  return domains.some(
+    ({ minX, maxX, minY, maxY }) =>
+      point.x >= minX - EPSILON &&
+      point.x <= maxX + EPSILON &&
+      point.y >= minY - EPSILON &&
+      point.y <= maxY + EPSILON,
+  );
+}
+
+function segmentIntervalInRectangle(
+  start: Point2D,
+  end: Point2D,
+  rectangle: Rectangle,
+): [number, number] | null {
+  let minimum = 0;
+  let maximum = 1;
+  for (const [origin, delta, low, high] of [
+    [start.x, end.x - start.x, rectangle.minX, rectangle.maxX],
+    [start.y, end.y - start.y, rectangle.minY, rectangle.maxY],
+  ] as const) {
+    if (Math.abs(delta) <= EPSILON) {
+      if (origin < low - EPSILON || origin > high + EPSILON) return null;
+      continue;
+    }
+    const first = (low - origin) / delta;
+    const second = (high - origin) / delta;
+    minimum = Math.max(minimum, Math.min(first, second));
+    maximum = Math.min(maximum, Math.max(first, second));
+    if (maximum < minimum) return null;
+  }
+  return [minimum, maximum];
+}
+
+function segmentWithinMovementDomain(
+  start: Point2D,
+  end: Point2D,
+  domains: readonly Rectangle[],
+  consumeWork: () => boolean,
+): boolean {
+  const intervals: Array<[number, number]> = [];
+  for (const domain of domains) {
+    if (!consumeWork()) return false;
+    const interval = segmentIntervalInRectangle(start, end, domain);
+    if (interval) intervals.push(interval);
+  }
+  intervals.sort((left, right) => left[0] - right[0]);
+  let coveredThrough = 0;
+  const parameterTolerance =
+    EPSILON / Math.max(1, Math.hypot(end.x - start.x, end.y - start.y));
+  for (const [minimum, maximum] of intervals) {
+    if (minimum > coveredThrough + parameterTolerance) return false;
+    coveredThrough = Math.max(coveredThrough, maximum);
+    if (coveredThrough >= 1 - parameterTolerance) return true;
+  }
+  return false;
+}
+
+function segmentInterfaceIntersection(
+  start: Point2D,
+  end: Point2D,
+  movementInterface: RouteMovementContext["interfaces"][number],
+): [number, number] | null {
+  const vertical = movementInterface.axis === "vertical";
+  const startPerpendicular = vertical ? start.x : start.y;
+  const endPerpendicular = vertical ? end.x : end.y;
+  const startAlong = vertical ? start.y : start.x;
+  const endAlong = vertical ? end.y : end.x;
+  const coordinate = movementInterface.coordinate;
+  if (
+    Math.abs(startPerpendicular - coordinate) <= EPSILON &&
+    Math.abs(endPerpendicular - coordinate) <= EPSILON
+  ) {
+    const minimum = Math.max(
+      Math.min(startAlong, endAlong),
+      movementInterface.start,
+    );
+    const maximum = Math.min(
+      Math.max(startAlong, endAlong),
+      movementInterface.end,
+    );
+    return maximum > minimum + EPSILON ? [minimum, maximum] : null;
+  }
+  const denominator = endPerpendicular - startPerpendicular;
+  if (Math.abs(denominator) <= EPSILON) return null;
+  const parameter = (coordinate - startPerpendicular) / denominator;
+  const parameterTolerance = EPSILON / Math.max(1, Math.abs(denominator));
+  if (parameter < -parameterTolerance || parameter > 1 + parameterTolerance)
+    return null;
+  const along = startAlong + parameter * (endAlong - startAlong);
+  return along >= movementInterface.start - EPSILON &&
+    along <= movementInterface.end + EPSILON
+    ? [along, along]
+    : null;
+}
+
+function segmentCrossesInterface(
+  start: Point2D,
+  end: Point2D,
+  movementInterface: RouteMovementContext["interfaces"][number],
+): boolean {
+  return segmentInterfaceIntersection(start, end, movementInterface) !== null;
+}
+
+function sameMovementBoundary(
+  left: RouteMovementContext["interfaces"][number],
+  right: RouteMovementContext["interfaces"][number],
+): boolean {
+  return (
+    canonicalEdge(left.fromRegionId, left.toRegionId) ===
+      canonicalEdge(right.fromRegionId, right.toRegionId) &&
+    left.axis === right.axis &&
+    Math.abs(left.coordinate - right.coordinate) <= EPSILON
+  );
+}
+
+function crossesOpeningInterval(
+  start: Point2D,
+  end: Point2D,
+  movementInterface: RouteMovementContext["interfaces"][number],
+): boolean {
+  const intersection = segmentInterfaceIntersection(
+    start,
+    end,
+    movementInterface,
+  );
+  return (
+    intersection !== null &&
+    intersection[0] >= movementInterface.openingStart - EPSILON &&
+    intersection[1] <= movementInterface.openingEnd + EPSILON
+  );
+}
+
+export function routeSegmentIsClear(
+  start: Point2D,
+  end: Point2D,
+  domains: readonly Rectangle[],
+  obstacles: readonly Rectangle[],
+  consumeWork: () => boolean,
+  interfaces: RouteMovementContext["interfaces"] = [],
+  allowedInterfaceId?: string,
+): boolean {
+  if (!segmentWithinMovementDomain(start, end, domains, consumeWork))
+    return false;
+  const allowedInterface = allowedInterfaceId
+    ? interfaces.find(
+        (movementInterface) =>
+          movementInterface.connectionId === allowedInterfaceId,
+      )
+    : undefined;
+  for (const obstacle of obstacles) {
+    if (!consumeWork()) return false;
+    if (segmentCrossesObstacleInterior(start, end, obstacle)) return false;
+  }
+  for (const movementInterface of interfaces) {
+    if (
+      allowedInterface &&
+      sameMovementBoundary(allowedInterface, movementInterface) &&
+      crossesOpeningInterval(start, end, allowedInterface)
+    )
+      continue;
+    if (!consumeWork()) return false;
+    if (segmentCrossesInterface(start, end, movementInterface)) return false;
+  }
+  return true;
+}
+
+export type ValidatedRouteTravelResolution =
+  | {
+      status: "complete";
+      distanceMeters: number;
+      waypoints: readonly Readonly<Point2D>[];
+      workUnits: number;
+    }
+  | {
+      status: "missing-evidence" | "cancelled" | "resource-limit";
+      workUnits: number;
+    };
+
+export function resolveValidatedRouteTravel(
+  navigation: unknown,
+  fromLocationId: string,
+  toLocationId: string,
+  options: { isCancelled?: () => boolean; maximumWork?: number } = {},
+): ValidatedRouteTravelResolution {
+  if (!isValidatedNavigationArtifact(navigation)) {
+    return { status: "missing-evidence", workUnits: 0 };
+  }
+  const context = routeMovementContexts.get(navigation);
+  const from = navigation.routeLocations.find(
+    (location) => location.id === fromLocationId,
+  );
+  const to = navigation.routeLocations.find(
+    (location) => location.id === toLocationId,
+  );
+  const domains = from && context?.domains.get(from.regionId);
+  if (
+    !context ||
+    !from ||
+    !to ||
+    from.regionId !== to.regionId ||
+    !domains ||
+    domains.length === 0
+  ) {
+    return { status: "missing-evidence", workUnits: 0 };
+  }
+
+  const maximumWork = Math.min(
+    MAX_ROUTE_VISIBILITY_WORK,
+    options.maximumWork ?? MAX_ROUTE_VISIBILITY_WORK,
+  );
+  let workUnits = 0;
+  const consumeWork = (amount = 1): boolean => {
+    if (options.isCancelled?.() || workUnits + amount > maximumWork)
+      return false;
+    workUnits += amount;
+    return true;
+  };
+  const statusIfStopped = (): "cancelled" | "resource-limit" =>
+    options.isCancelled?.() ? "cancelled" : "resource-limit";
+  let relevantInterfaces = context.interfacesByRegion.get(from.regionId);
+  if (!relevantInterfaces) {
+    const filtered: RouteMovementContext["interfaces"][number][] = [];
+    for (const movementInterface of context.interfaces) {
+      let intersectsDomain = false;
+      for (const domain of domains) {
+        if (!consumeWork()) return { status: statusIfStopped(), workUnits };
+        const vertical = movementInterface.axis === "vertical";
+        if (
+          vertical
+            ? movementInterface.coordinate >= domain.minX - EPSILON &&
+              movementInterface.coordinate <= domain.maxX + EPSILON &&
+              movementInterface.end >= domain.minY - EPSILON &&
+              movementInterface.start <= domain.maxY + EPSILON
+            : movementInterface.coordinate >= domain.minY - EPSILON &&
+              movementInterface.coordinate <= domain.maxY + EPSILON &&
+              movementInterface.end >= domain.minX - EPSILON &&
+              movementInterface.start <= domain.maxX + EPSILON
+        ) {
+          intersectsDomain = true;
+          break;
+        }
+      }
+      if (intersectsDomain) filtered.push(movementInterface);
+    }
+    relevantInterfaces = filtered;
+    context.interfacesByRegion.set(from.regionId, relevantInterfaces);
+  }
+  let relevantObstacles = context.obstaclesByRegion.get(from.regionId);
+  if (!relevantObstacles) {
+    const filtered: Rectangle[] = [];
+    for (const obstacle of context.obstacles) {
+      let intersectsDomain = false;
+      for (const domain of domains) {
+        if (!consumeWork()) return { status: statusIfStopped(), workUnits };
+        if (
+          obstacle.minX <= domain.maxX &&
+          obstacle.maxX >= domain.minX &&
+          obstacle.minY <= domain.maxY &&
+          obstacle.maxY >= domain.minY
+        ) {
+          intersectsDomain = true;
+          break;
+        }
+      }
+      if (intersectsDomain) filtered.push(obstacle);
+    }
+    relevantObstacles = filtered;
+    context.obstaclesByRegion.set(from.regionId, relevantObstacles);
+  }
+  const validRoute = (
+    waypoints: readonly Readonly<Point2D>[],
+    distanceMeters: number,
+  ): boolean => {
+    if (
+      waypoints.length === 0 ||
+      !Number.isFinite(distanceMeters) ||
+      !pointInMovementDomain(from.position, domains) ||
+      !pointInMovementDomain(to.position, domains) ||
+      Math.hypot(
+        waypoints[0]!.x - from.position.x,
+        waypoints[0]!.y - from.position.y,
+      ) > EPSILON ||
+      Math.hypot(
+        waypoints[waypoints.length - 1]!.x - to.position.x,
+        waypoints[waypoints.length - 1]!.y - to.position.y,
+      ) > EPSILON
+    )
+      return false;
+    let measuredDistance = 0;
+    for (let index = 1; index < waypoints.length; index += 1) {
+      const start = waypoints[index - 1]!;
+      const end = waypoints[index]!;
+      if (
+        !routeSegmentIsClear(
+          start,
+          end,
+          domains,
+          relevantObstacles,
+          consumeWork,
+          relevantInterfaces,
+        )
+      )
+        return false;
+      measuredDistance += Math.hypot(end.x - start.x, end.y - start.y);
+    }
+    return (
+      Math.abs(measuredDistance - distanceMeters) <=
+      EPSILON * Math.max(1, measuredDistance)
+    );
+  };
+
+  if (options.isCancelled?.()) return { status: "cancelled", workUnits };
+  const cached = navigation.routeTravel.find(
+    (route) =>
+      route.fromLocationId === fromLocationId &&
+      route.toLocationId === toLocationId,
+  );
+  if (cached && validRoute(cached.waypoints, cached.distanceMeters)) {
+    return {
+      status: "complete",
+      distanceMeters: cached.distanceMeters,
+      waypoints: cached.waypoints,
+      workUnits,
+    };
+  }
+  if (options.isCancelled?.()) return { status: "cancelled", workUnits };
+  if (workUnits >= maximumWork) return { status: statusIfStopped(), workUnits };
+
+  const pointsByKey = new Map<string, Point2D>();
+  const addPoint = (point: Point2D) => {
+    if (!pointsByKey.has(`${point.x},${point.y}`))
+      pointsByKey.set(`${point.x},${point.y}`, { ...point });
+  };
+  addPoint(from.position);
+  addPoint(to.position);
+  for (const domain of domains) {
+    addPoint({ x: domain.minX, y: domain.minY });
+    addPoint({ x: domain.minX, y: domain.maxY });
+    addPoint({ x: domain.maxX, y: domain.minY });
+    addPoint({ x: domain.maxX, y: domain.maxY });
+  }
+  for (const obstacle of relevantObstacles) {
+    for (const domain of domains) {
+      if (!consumeWork()) return { status: statusIfStopped(), workUnits };
+      const minX = Math.max(domain.minX, obstacle.minX);
+      const maxX = Math.min(domain.maxX, obstacle.maxX);
+      const minY = Math.max(domain.minY, obstacle.minY);
+      const maxY = Math.min(domain.maxY, obstacle.maxY);
+      if (maxX < minX || maxY < minY) continue;
+      addPoint({ x: minX, y: minY });
+      addPoint({ x: minX, y: maxY });
+      addPoint({ x: maxX, y: minY });
+      addPoint({ x: maxX, y: maxY });
+    }
+  }
+  const points: Point2D[] = [];
+  for (const point of pointsByKey.values()) {
+    let inDomain = false;
+    for (const domain of domains) {
+      if (!consumeWork()) return { status: statusIfStopped(), workUnits };
+      if (pointInMovementDomain(point, [domain])) {
+        inDomain = true;
+        break;
+      }
+    }
+    if (!inDomain) continue;
+    let blocked = false;
+    for (const obstacle of relevantObstacles) {
+      if (!consumeWork()) return { status: statusIfStopped(), workUnits };
+      if (contains(obstacle, point)) {
+        blocked = true;
+        break;
+      }
+    }
+    if (!blocked) points.push(point);
+  }
+  points.sort((left, right) => left.x - right.x || left.y - right.y);
+  const source = points.findIndex(
+    (point) => point.x === from.position.x && point.y === from.position.y,
+  );
+  const target = points.findIndex(
+    (point) => point.x === to.position.x && point.y === to.position.y,
+  );
+  if (points.length > MAX_ROUTE_VISIBILITY_POINTS_PER_REGION) {
+    return { status: "resource-limit", workUnits };
+  }
+  if (source < 0 || target < 0) {
+    return { status: "missing-evidence", workUnits };
+  }
+
+  const adjacency = points.map(
+    () => [] as Array<{ index: number; distance: number }>,
+  );
+  for (let first = 0; first < points.length; first += 1) {
+    if (options.isCancelled?.()) return { status: "cancelled", workUnits };
+    for (let second = first + 1; second < points.length; second += 1) {
+      if (!consumeWork()) return { status: statusIfStopped(), workUnits };
+      const start = points[first]!;
+      const end = points[second]!;
+      if (
+        !routeSegmentIsClear(
+          start,
+          end,
+          domains,
+          relevantObstacles,
+          consumeWork,
+          relevantInterfaces,
+        )
+      ) {
+        if (workUnits >= maximumWork)
+          return { status: statusIfStopped(), workUnits };
+        continue;
+      }
+      const distance = Math.hypot(end.x - start.x, end.y - start.y);
+      adjacency[first]!.push({ index: second, distance });
+      adjacency[second]!.push({ index: first, distance });
+    }
+  }
+
+  const distances = points.map(() => Number.POSITIVE_INFINITY);
+  const predecessors = points.map(() => -1);
+  const visited = points.map(() => false);
+  distances[source] = 0;
+  for (let step = 0; step < points.length; step += 1) {
+    if (options.isCancelled?.()) return { status: "cancelled", workUnits };
+    if (!consumeWork(points.length))
+      return { status: statusIfStopped(), workUnits };
+    let next = -1;
+    for (let index = 0; index < points.length; index += 1) {
+      if (!visited[index] && (next < 0 || distances[index]! < distances[next]!))
+        next = index;
+    }
+    if (next < 0 || !Number.isFinite(distances[next]!)) break;
+    if (next === target) break;
+    visited[next] = true;
+    for (const edge of adjacency[next]!) {
+      const candidateDistance = distances[next]! + edge.distance;
+      if (candidateDistance < distances[edge.index]!) {
+        distances[edge.index] = candidateDistance;
+        predecessors[edge.index] = next;
+      }
+    }
+  }
+  if (!Number.isFinite(distances[target]!))
+    return { status: "missing-evidence", workUnits };
+  const waypoints: Point2D[] = [];
+  for (let index = target; index !== -1; index = predecessors[index]!) {
+    waypoints.push({ ...points[index]! });
+    if (index === source) break;
+  }
+  if (
+    waypoints.length === 0 ||
+    waypoints[waypoints.length - 1]!.x !== from.position.x ||
+    waypoints[waypoints.length - 1]!.y !== from.position.y
+  )
+    return { status: "missing-evidence", workUnits };
+  waypoints.reverse();
+  return {
+    status: "complete",
+    distanceMeters: distances[target]!,
+    waypoints,
+    workUnits,
+  };
+}
+
+export type ValidatedRoutePassageCheck =
+  | { status: "valid"; workUnits: number }
+  | { status: "invalid" | "cancelled" | "resource-limit"; workUnits: number };
+
+export function validateValidatedRoutePassage(
+  navigation: unknown,
+  connectionId: string,
+  fromLocationId: string,
+  toLocationId: string,
+  options: { isCancelled?: () => boolean; maximumWork?: number } = {},
+): ValidatedRoutePassageCheck {
+  if (!isValidatedNavigationArtifact(navigation))
+    return { status: "invalid", workUnits: 0 };
+  const context = routeMovementContexts.get(navigation);
+  const connection = navigation.connections.find(
+    (candidate) => candidate.id === connectionId,
+  );
+  const passage = navigation.routePassages.find(
+    (candidate) => candidate.connectionId === connectionId,
+  );
+  const from = navigation.routeLocations.find(
+    (location) => location.id === fromLocationId,
+  );
+  const to = navigation.routeLocations.find(
+    (location) => location.id === toLocationId,
+  );
+  if (!context || !connection || !passage || !from || !to)
+    return { status: "invalid", workUnits: 0 };
+  const forward =
+    connection.fromRegionId === from.regionId &&
+    connection.toRegionId === to.regionId &&
+    passage.fromLocationId === fromLocationId &&
+    passage.toLocationId === toLocationId;
+  const reverse =
+    connection.toRegionId === from.regionId &&
+    connection.fromRegionId === to.regionId &&
+    passage.toLocationId === fromLocationId &&
+    passage.fromLocationId === toLocationId;
+  if (!forward && !reverse) return { status: "invalid", workUnits: 0 };
+  if (
+    passage.portalId !== connection.portalId ||
+    (connection.portalId &&
+      !navigation.portals.some((portal) => portal.id === connection.portalId))
+  )
+    return { status: "invalid", workUnits: 0 };
+
+  const witness = connection.witness;
+  const start = from.position;
+  const end = to.position;
+  const vertical = witness.axis === "vertical";
+  const crossingCoordinate = witness.coordinate;
+  const alongStart = vertical ? start.y : start.x;
+  const alongEnd = vertical ? end.y : end.x;
+  const perpendicularStart = vertical ? start.x : start.y;
+  const perpendicularEnd = vertical ? end.x : end.y;
+  if (
+    !Number.isFinite(witness.coordinate) ||
+    !Number.isFinite(witness.start) ||
+    !Number.isFinite(witness.end) ||
+    Math.abs(alongStart - witness.position[vertical ? "y" : "x"]) > EPSILON ||
+    Math.abs(alongEnd - witness.position[vertical ? "y" : "x"]) > EPSILON ||
+    Math.min(alongStart, alongEnd) < witness.start - EPSILON ||
+    Math.max(alongStart, alongEnd) > witness.end + EPSILON ||
+    (perpendicularStart - crossingCoordinate) *
+      (perpendicularEnd - crossingCoordinate) >=
+      0
+  )
+    return { status: "invalid", workUnits: 0 };
+
+  const fromDomain = context.domains.get(from.regionId);
+  const toDomain = context.domains.get(to.regionId);
+  if (!fromDomain?.length || !toDomain?.length)
+    return { status: "invalid", workUnits: 0 };
+  const crossing = vertical
+    ? { x: crossingCoordinate, y: witness.position.y }
+    : { x: witness.position.x, y: crossingCoordinate };
+
+  const maximumWork = Math.min(
+    MAX_ROUTE_VISIBILITY_WORK,
+    options.maximumWork ?? MAX_ROUTE_VISIBILITY_WORK,
+  );
+  let workUnits = 0;
+  const consumeWork = (amount = 1): boolean => {
+    if (options.isCancelled?.() || workUnits + amount > maximumWork)
+      return false;
+    workUnits += amount;
+    return true;
+  };
+  const regionEvidence = <T>(
+    regionId: string,
+    domain: readonly Rectangle[],
+    source: readonly T[],
+    cache: Map<string, readonly T[]>,
+    intersects: (item: T, rectangle: Rectangle) => boolean,
+  ): readonly T[] | null => {
+    const cached = cache.get(regionId);
+    if (cached) return cached;
+    const filtered: T[] = [];
+    for (const item of source) {
+      let relevant = false;
+      for (const rectangle of domain) {
+        if (!consumeWork()) return null;
+        if (intersects(item, rectangle)) {
+          relevant = true;
+          break;
+        }
+      }
+      if (relevant) filtered.push(item);
+    }
+    cache.set(regionId, filtered);
+    return filtered;
+  };
+  const fromObstacles = regionEvidence(
+    from.regionId,
+    fromDomain,
+    context.obstacles,
+    context.obstaclesByRegion,
+    (obstacle, domain) =>
+      obstacle.minX <= domain.maxX &&
+      obstacle.maxX >= domain.minX &&
+      obstacle.minY <= domain.maxY &&
+      obstacle.maxY >= domain.minY,
+  );
+  const toObstacles = regionEvidence(
+    to.regionId,
+    toDomain,
+    context.obstacles,
+    context.obstaclesByRegion,
+    (obstacle, domain) =>
+      obstacle.minX <= domain.maxX &&
+      obstacle.maxX >= domain.minX &&
+      obstacle.minY <= domain.maxY &&
+      obstacle.maxY >= domain.minY,
+  );
+  const fromInterfaces = regionEvidence(
+    from.regionId,
+    fromDomain,
+    context.interfaces,
+    context.interfacesByRegion,
+    (movementInterface, domain) =>
+      movementInterface.axis === "vertical"
+        ? movementInterface.coordinate >= domain.minX - EPSILON &&
+          movementInterface.coordinate <= domain.maxX + EPSILON &&
+          movementInterface.end >= domain.minY - EPSILON &&
+          movementInterface.start <= domain.maxY + EPSILON
+        : movementInterface.coordinate >= domain.minY - EPSILON &&
+          movementInterface.coordinate <= domain.maxY + EPSILON &&
+          movementInterface.end >= domain.minX - EPSILON &&
+          movementInterface.start <= domain.maxX + EPSILON,
+  );
+  const toInterfaces = regionEvidence(
+    to.regionId,
+    toDomain,
+    context.interfaces,
+    context.interfacesByRegion,
+    (movementInterface, domain) =>
+      movementInterface.axis === "vertical"
+        ? movementInterface.coordinate >= domain.minX - EPSILON &&
+          movementInterface.coordinate <= domain.maxX + EPSILON &&
+          movementInterface.end >= domain.minY - EPSILON &&
+          movementInterface.start <= domain.maxY + EPSILON
+        : movementInterface.coordinate >= domain.minY - EPSILON &&
+          movementInterface.coordinate <= domain.maxY + EPSILON &&
+          movementInterface.end >= domain.minX - EPSILON &&
+          movementInterface.start <= domain.maxX + EPSILON,
+  );
+  if (!fromObstacles || !toObstacles || !fromInterfaces || !toInterfaces)
+    return {
+      status: options.isCancelled?.() ? "cancelled" : "resource-limit",
+      workUnits,
+    };
+  const clear =
+    routeSegmentIsClear(
+      start,
+      crossing,
+      fromDomain,
+      fromObstacles,
+      consumeWork,
+      fromInterfaces,
+      connectionId,
+    ) &&
+    routeSegmentIsClear(
+      crossing,
+      end,
+      toDomain,
+      toObstacles,
+      consumeWork,
+      toInterfaces,
+      connectionId,
+    );
+  if (options.isCancelled?.()) return { status: "cancelled", workUnits };
+  if (workUnits >= maximumWork) return { status: "resource-limit", workUnits };
+  return clear
+    ? { status: "valid", workUnits }
+    : { status: "invalid", workUnits };
 }
 
 function buildRouteMetricData(
@@ -3236,6 +4124,31 @@ function mintValidatedNavigationArtifact(
     routePassages: Object.freeze(
       routeMetrics.passages.map((passage) => Object.freeze(passage)),
     ),
+  });
+  const movementDomains = buildRouteMovementDomains(
+    topology,
+    geometry,
+    routeMetrics.locations,
+    navigation.connections,
+  );
+  const exterior = navigationExterior.get(navigation);
+  if (!exterior)
+    throw new Error(
+      "Validated navigation is missing its exterior isolation domain.",
+    );
+  routeMovementContexts.set(artifact, {
+    domains: movementDomains,
+    obstacles: [
+      ...physicalObstacles(geometry, minimumPassageWidthMeters),
+      ...exterior,
+    ],
+    interfaces: buildRouteMovementInterfaces(
+      topology,
+      geometry,
+      navigation.connections,
+    ),
+    obstaclesByRegion: new Map(),
+    interfacesByRegion: new Map(),
   });
   validatedNavigationArtifacts.add(artifact);
   return artifact;

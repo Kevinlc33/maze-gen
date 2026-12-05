@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import fc from "fast-check";
 import { encloseFixture } from "../geometry/enclosedFixture.test-utils";
 import { DEFAULT_MAZE_CONFIG } from "../config/defaults";
 import {
@@ -12,8 +13,10 @@ import { buildVerifiedCompletionRoute } from "../verification/verifiedCompletion
 import {
   compareIntendedTopologyToPhysicalGeometry,
   reconstructPhysicalNavigation,
+  routeSegmentIsClear,
   validateModificationImpactCandidate,
   validatePhysicalCandidate,
+  validateValidatedRoutePassage,
 } from "./physicalNavigation";
 
 function referenceGeometry(wallList: Wall[]): MazeGeometry {
@@ -207,6 +210,249 @@ describe("physical navigation reconstruction", () => {
     ],
     edges: [],
   };
+
+  it("exempts only the selected opening while retaining overlapping boundary representations", () => {
+    const domain = [{ minX: 0, minY: 0, maxX: 10, maxY: 10 }];
+    const opening = {
+      connectionId: "opening-a",
+      fromRegionId: "region-a",
+      toRegionId: "region-b",
+      axis: "vertical" as const,
+      coordinate: 5,
+      start: 0,
+      end: 10,
+      openingStart: 1,
+      openingEnd: 2,
+    };
+    const sibling = {
+      ...opening,
+      connectionId: "opening-b",
+      openingStart: 8,
+      openingEnd: 9,
+    };
+    const overlappingBoundary = {
+      ...opening,
+      connectionId: "overlapping-boundary",
+      start: 0.5,
+      end: 9.5,
+      openingStart: 1.5,
+      openingEnd: 2.5,
+    };
+    const crossesOpeningA = [
+      { x: 4, y: 1.75 },
+      { x: 6, y: 1.75 },
+    ];
+    const crossesSiblingB = [
+      { x: 4, y: 8.5 },
+      { x: 6, y: 8.5 },
+    ];
+    const adjacentOpenings = [
+      opening,
+      {
+        ...opening,
+        connectionId: "adjacent-opening",
+        openingStart: 2,
+        openingEnd: 3,
+      },
+    ];
+
+    expect(
+      routeSegmentIsClear(
+        crossesOpeningA[0]!,
+        crossesOpeningA[1]!,
+        domain,
+        [],
+        () => true,
+        [opening, sibling, overlappingBoundary],
+        "opening-a",
+      ),
+    ).toBe(true);
+    expect(
+      routeSegmentIsClear(
+        crossesSiblingB[0]!,
+        crossesSiblingB[1]!,
+        domain,
+        [],
+        () => true,
+        [opening, sibling],
+        "opening-a",
+      ),
+    ).toBe(false);
+    expect(
+      routeSegmentIsClear(
+        { x: 4, y: 2 },
+        { x: 6, y: 2 },
+        domain,
+        [],
+        () => true,
+        adjacentOpenings,
+        "opening-a",
+      ),
+    ).toBe(true);
+    expect(
+      routeSegmentIsClear(
+        crossesOpeningA[0]!,
+        crossesOpeningA[1]!,
+        domain,
+        [],
+        () => true,
+        [
+          opening,
+          {
+            ...opening,
+            connectionId: "unrelated-opening",
+            fromRegionId: "region-c",
+            toRegionId: "region-d",
+          },
+        ],
+        "opening-a",
+      ),
+    ).toBe(false);
+  });
+
+  it("does not let overlapping region bounds authorize a boundary crossing", () => {
+    const overlappingDomains = [
+      { minX: 0, minY: 0, maxX: 6, maxY: 10 },
+      { minX: 4, minY: 0, maxX: 10, maxY: 10 },
+    ];
+    const boundary = {
+      connectionId: "validated-opening",
+      fromRegionId: "region-a",
+      toRegionId: "region-b",
+      axis: "vertical" as const,
+      coordinate: 5,
+      start: 0,
+      end: 10,
+      openingStart: 1,
+      openingEnd: 2,
+    };
+
+    expect(
+      routeSegmentIsClear(
+        { x: 4, y: 5 },
+        { x: 6, y: 5 },
+        overlappingDomains,
+        [],
+        () => true,
+        [boundary],
+      ),
+    ).toBe(false);
+  });
+
+  it("rejects a sibling opening for every disjoint generated interval pair", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 4 }),
+        fc.integer({ min: 1, max: 4 }),
+        fc.integer({ min: 1, max: 4 }),
+        fc.integer({ min: 1, max: 4 }),
+        (start, firstWidth, gap, secondWidth) => {
+          const firstEnd = start + firstWidth;
+          const secondStart = firstEnd + gap;
+          const secondEnd = secondStart + secondWidth;
+          const interfaces = [
+            {
+              connectionId: "first",
+              fromRegionId: "region-a",
+              toRegionId: "region-b",
+              axis: "vertical" as const,
+              coordinate: 5,
+              start: 0,
+              end: 20,
+              openingStart: start,
+              openingEnd: firstEnd,
+            },
+            {
+              connectionId: "second",
+              fromRegionId: "region-a",
+              toRegionId: "region-b",
+              axis: "vertical" as const,
+              coordinate: 5,
+              start: 0,
+              end: 20,
+              openingStart: secondStart,
+              openingEnd: secondEnd,
+            },
+          ];
+          const segment = [
+            { x: 4, y: (secondStart + secondEnd) / 2 },
+            { x: 6, y: (secondStart + secondEnd) / 2 },
+          ];
+          const validDomain = [{ minX: 0, minY: 0, maxX: 10, maxY: 20 }];
+
+          expect(
+            routeSegmentIsClear(
+              segment[0]!,
+              segment[1]!,
+              validDomain,
+              [],
+              () => true,
+              interfaces,
+              "first",
+            ),
+          ).toBe(false);
+          expect(
+            routeSegmentIsClear(
+              segment[0]!,
+              segment[1]!,
+              validDomain,
+              [],
+              () => true,
+              interfaces,
+              "second",
+            ),
+          ).toBe(true);
+        },
+      ),
+      { numRuns: 64 },
+    );
+  });
+
+  it("limits chamber-edge exemptions to the selected opening interval", () => {
+    const chamberEdge = {
+      connectionId: "chamber-opening",
+      fromRegionId: "corridor",
+      toRegionId: "chamber",
+      axis: "vertical" as const,
+      coordinate: 5,
+      start: 0,
+      end: 20,
+      openingStart: 9,
+      openingEnd: 11,
+    };
+    const domain = [{ minX: 0, minY: 0, maxX: 10, maxY: 20 }];
+    const segmentAtOpening = [
+      { x: 4, y: 10 },
+      { x: 6, y: 10 },
+    ];
+    const segmentAtClosedBoundary = [
+      { x: 4, y: 4 },
+      { x: 6, y: 4 },
+    ];
+
+    expect(
+      routeSegmentIsClear(
+        segmentAtOpening[0]!,
+        segmentAtOpening[1]!,
+        domain,
+        [],
+        () => true,
+        [chamberEdge],
+        "chamber-opening",
+      ),
+    ).toBe(true);
+    expect(
+      routeSegmentIsClear(
+        segmentAtClosedBoundary[0]!,
+        segmentAtClosedBoundary[1]!,
+        domain,
+        [],
+        () => true,
+        [chamberEdge],
+        "chamber-opening",
+      ),
+    ).toBe(false);
+  });
 
   it("rejects a perimeter breach even when interior connectivity is unchanged", () => {
     const enclosed = enclosedReferenceGeometry();
@@ -1047,17 +1293,12 @@ describe("physical navigation reconstruction", () => {
     if (!physical.validatedNavigation)
       throw new Error("Expected valid navigation");
     expect(physical.validatedNavigation.routeMetricStatus).toBe("incomplete");
-    const progression = {
-      progressionMode: "unordered" as const,
-      objectives: [],
-      exitDependencies: [],
-    };
+    const verification = verifySolvability(physical.validatedNavigation, null);
+    expect(verification.status).toBe("solvable");
+    expect(verification.scope).toBe("navigation-reachability");
     expect(
-      verifySolvability(physical.validatedNavigation, progression).status,
-    ).toBe("solvable");
-    expect(
-      buildVerifiedCompletionRoute(physical.validatedNavigation, progression),
-    ).toEqual({ status: "unavailable", reason: "route-metrics-incomplete" });
+      buildVerifiedCompletionRoute(physical.validatedNavigation, null),
+    ).toEqual({ status: "unavailable", reason: "route-evidence-incomplete" });
   });
 
   it("rejects a wall-end shortcut in the independently specified 20 by 10 m fixture", () => {
@@ -1136,6 +1377,85 @@ describe("physical navigation reconstruction", () => {
 
     expect(validation.status).toBe("valid");
     expect(validation.validatedNavigation).not.toBeNull();
+  });
+
+  it("binds two sibling openings to their own validated passage identities", () => {
+    const topology = referenceTwoCellTopology(true);
+    const geometry = referenceGeometry([
+      {
+        id: "divider-lower",
+        kind: "straight",
+        start: { x: 10, y: 0.5 },
+        end: { x: 10, y: 2 },
+        thicknessMeters: 1,
+      },
+      {
+        id: "divider-middle",
+        kind: "straight",
+        start: { x: 10, y: 4.5 },
+        end: { x: 10, y: 5.5 },
+        thicknessMeters: 1,
+      },
+      {
+        id: "divider-upper",
+        kind: "straight",
+        start: { x: 10, y: 8 },
+        end: { x: 10, y: 9.5 },
+        thicknessMeters: 1,
+      },
+    ]);
+    geometry.boundsWidthMeters = 20;
+    geometry.entrance.position = { x: 5, y: 3 };
+    geometry.entrance.connectedRegionId = "node-0-0";
+    geometry.exit.position = { x: 15, y: 3 };
+    geometry.exit.connectedRegionId = "node-0-1";
+
+    const validation = validatePhysicalCandidate(
+      topology,
+      encloseFixture(geometry),
+      1,
+    );
+    const navigation = validation.validatedNavigation;
+    expect(validation.status).toBe("valid");
+    if (!navigation) throw new Error("Expected validated navigation");
+
+    const connections = navigation.connections.filter(
+      (connection) =>
+        connection.fromRegionId === "node-0-0" &&
+        connection.toRegionId === "node-0-1",
+    );
+    expect(connections).toHaveLength(2);
+    expect(connections[0]!.witness.end).toBeLessThan(
+      connections[1]!.witness.start,
+    );
+    const passages = connections.map((connection) =>
+      navigation.routePassages.find(
+        (passage) => passage.connectionId === connection.id,
+      ),
+    );
+    expect(passages.every(Boolean)).toBe(true);
+
+    for (let index = 0; index < connections.length; index += 1) {
+      const connection = connections[index]!;
+      const passage = passages[index]!;
+      const siblingPassage = passages[1 - index]!;
+      expect(
+        validateValidatedRoutePassage(
+          navigation,
+          connection.id,
+          passage.fromLocationId,
+          passage.toLocationId,
+        ).status,
+      ).toBe("valid");
+      expect(
+        validateValidatedRoutePassage(
+          navigation,
+          connection.id,
+          siblingPassage.fromLocationId,
+          siblingPassage.toLocationId,
+        ).status,
+      ).toBe("invalid");
+    }
   });
 
   it("records a physical barrier witness for an intended non-edge", () => {

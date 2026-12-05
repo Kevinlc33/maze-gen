@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { encloseFixture } from "../geometry/enclosedFixture.test-utils";
+import { DEFAULT_MAZE_CONFIG } from "../config/defaults";
+import { allocatePhysicalGrid } from "../geometry/physicalAllocation";
+import { constructAllocatedGeometry } from "../geometry/allocatedConstruction";
 import { validatePhysicalCandidate } from "../navigation/physicalNavigation";
+import { generateIntendedTopology } from "../topology/generator";
 import type { MazeGeometry } from "../geometry/models";
 import type { DoorType } from "../domain/types";
 import type { IntendedTopology } from "../topology/generator";
@@ -9,7 +13,11 @@ import {
   verifySolvability,
   type ProgressionVerificationConfig,
 } from "./finiteStateVerifier";
-import { buildVerifiedCompletionRoute } from "./verifiedCompletionRoute";
+import {
+  buildLegalCompletionRouteWitness,
+  buildVerifiedCompletionRoute,
+} from "./verifiedCompletionRoute";
+import { resolveCandidateAnchorMappings } from "../generation/progressionAnchors";
 
 function createReferenceCase(
   disconnectedExit = false,
@@ -492,20 +500,45 @@ describe("finite-state solvability verification", () => {
     const progression: ProgressionVerificationConfig = {
       progressionMode: "ordered",
       objectives: [
-        { id: "first", required: true, dependencies: [], regionId: "node-0-1" },
+        {
+          id: "first",
+          anchorId: "first-anchor",
+          required: true,
+          dependencies: [],
+          regionId: "node-0-1",
+        },
         {
           id: "second",
+          anchorId: "second-anchor",
           required: true,
           dependencies: [],
           regionId: "node-0-0",
         },
       ],
       exitDependencies: ["second"],
+      provenance: {
+        schemaVersion: 1,
+        anchorMappings: [
+          {
+            anchorId: "first-anchor",
+            kind: "objective-location",
+            regionId: "node-0-1",
+            position: { x: 15, y: 5 },
+          },
+          {
+            anchorId: "second-anchor",
+            kind: "objective-location",
+            regionId: "node-0-0",
+            position: { x: 5, y: 5 },
+          },
+        ],
+      },
     };
     const result = buildVerifiedCompletionRoute(navigation, progression);
-    expect(result.status).toBe("complete");
+    expect(result.status, JSON.stringify(result)).toBe("complete");
     if (result.status !== "complete")
       throw new Error("Expected physical route");
+    expect(result).toMatchObject({ routeKind: "exact-canonical" });
     expect(result.provenance.candidateId).toBe(navigation.candidateId);
     expect(
       result.steps.filter((step) => step.kind === "objective-action"),
@@ -533,18 +566,184 @@ describe("finite-state solvability verification", () => {
       kind: "travel",
       waypoints: expect.arrayContaining([{ x: 30, y: 5 }]),
     });
-    expect(result.distanceMeters).toBeCloseTo(
-      result.steps.reduce(
-        (sum, step) =>
-          sum + (step.kind === "objective-action" ? 0 : step.distanceMeters),
-        0,
-      ),
-    );
+    for (const step of result.steps) {
+      if (step.kind === "objective-action") continue;
+      const segmentLength = step.waypoints
+        .slice(1)
+        .reduce(
+          (distance, point, index) =>
+            distance +
+            Math.hypot(
+              point.x - step.waypoints[index]!.x,
+              point.y - step.waypoints[index]!.y,
+            ),
+          0,
+        );
+      expect(segmentLength).toBeCloseTo(step.distanceMeters);
+    }
+    expect(result.distanceMeters).toBeCloseTo(40);
     expect(
       buildVerifiedCompletionRoute(navigation, progression, {
         maximumStates: 1,
       }),
     ).toMatchObject({ status: "unavailable", reason: "resource-limit" });
+  });
+
+  it("reconstructs only progression-legal portal crossings", () => {
+    const { navigation, progression } = createReferenceCase();
+    const available = buildLegalCompletionRouteWitness(navigation, progression);
+    expect(available).toMatchObject({
+      status: "complete",
+      routeKind: "legal-witness",
+      provenance: { candidateId: navigation.candidateId },
+    });
+
+    if (available.status !== "complete")
+      throw new Error("Expected an available legal completion witness");
+    expect(
+      available.steps
+        .filter((step) => step.kind === "passage")
+        .map((step) => step.connectionId),
+    ).toContain("to-exit-passage-1");
+
+    expect(
+      buildLegalCompletionRouteWitness(navigation, progression, {
+        unavailablePortalIds: ["exit-door"],
+      }),
+    ).toEqual({ status: "unavailable", reason: "not-solvable" });
+  });
+
+  it("uses the same unavailable-portal policy for solvability and canonical distance", () => {
+    const fullTopology = generateIntendedTopology({
+      rows: 2,
+      columns: 2,
+      mode: "maze",
+      seed: "unavailable-shortcut-canonical-route",
+      loopChance: 1,
+    });
+    const shortcutEdge = fullTopology.edges.find(
+      ({ from, to }) =>
+        new Set([from, to]).has("node-0-0") &&
+        new Set([from, to]).has("node-1-0"),
+    );
+    if (!shortcutEdge)
+      throw new Error("Expected the adjacent endpoint shortcut edge");
+    const topology = {
+      ...fullTopology,
+      edges: fullTopology.edges.filter(({ id }) => id !== shortcutEdge.id),
+    };
+    const config = {
+      ...DEFAULT_MAZE_CONFIG,
+      widthMeters: 40,
+      depthMeters: 40,
+      targetTopologyNodes: 4,
+      entrancePlacement: { wall: "south" as const, position: "start" as const },
+      exitPlacement: { wall: "west" as const, position: "start" as const },
+    };
+    const allocation = allocatePhysicalGrid(topology, config, []);
+    if (!allocation) throw new Error("Expected a cycle allocation");
+    const configuration = {
+      schemaVersion: 1 as const,
+      mode: "unordered" as const,
+      anchors: [{ id: "shortcut-anchor", kind: "portal-location" as const }],
+      objectives: [],
+      portals: [
+        {
+          id: "shortcut",
+          anchorId: "shortcut-anchor",
+          type: "secret" as const,
+          dependencies: [],
+        },
+      ],
+      exitDependencies: [],
+    };
+    const construction = constructAllocatedGeometry(
+      topology,
+      config,
+      allocation,
+      [
+        {
+          id: "shortcut",
+          fromRegionId: shortcutEdge.from,
+          toRegionId: shortcutEdge.to,
+          type: "secret",
+          dependencies: [],
+        },
+      ],
+    );
+    if (!construction.geometry)
+      throw new Error(
+        `Expected physical shortcut construction: ${JSON.stringify(construction.issues)}`,
+      );
+    const physical = validatePhysicalCandidate(
+      topology,
+      construction.geometry,
+      config.minimumPassageWidthMeters,
+    );
+    if (!physical.validatedNavigation)
+      throw new Error("Expected validated shortcut navigation");
+    const shortcutConnection = physical.validatedNavigation.connections.find(
+      ({ portalId }) => portalId === "shortcut",
+    );
+    if (!shortcutConnection)
+      throw new Error("Expected the validated shortcut connection");
+    const resolved = resolveCandidateAnchorMappings(
+      configuration,
+      [
+        {
+          anchorId: "shortcut-anchor",
+          kind: "portal-location",
+          portalId: "shortcut",
+          passageId: "typed-shortcut",
+          fromRegionId: shortcutConnection.fromRegionId,
+          toRegionId: shortcutConnection.toRegionId,
+        },
+      ],
+      physical.validatedNavigation,
+    );
+    if (resolved.status !== "resolved")
+      throw new Error("Expected progression mapping resolution");
+
+    const available = buildVerifiedCompletionRoute(
+      physical.validatedNavigation,
+      resolved.progression,
+    );
+    const unavailable = buildVerifiedCompletionRoute(
+      physical.validatedNavigation,
+      resolved.progression,
+      { unavailablePortalIds: ["shortcut"] },
+    );
+    expect(
+      available.status,
+      JSON.stringify({
+        available,
+        routeTravel: physical.validatedNavigation.routeTravel,
+        routePassages: physical.validatedNavigation.routePassages,
+        connections: physical.validatedNavigation.connections,
+      }),
+    ).toBe("complete");
+    expect(unavailable.status, JSON.stringify(unavailable)).toBe("complete");
+    if (available.status !== "complete" || unavailable.status !== "complete")
+      throw new Error("Expected both availability policies to be solvable");
+    expect(available).toMatchObject({ routeKind: "exact-canonical" });
+    expect(unavailable).toMatchObject({ routeKind: "exact-canonical" });
+    expect(
+      available.steps.some(
+        (step) =>
+          step.kind === "passage" &&
+          step.connectionId === shortcutConnection.id,
+      ),
+    ).toBe(true);
+    expect(
+      unavailable.steps.some(
+        (step) =>
+          step.kind === "passage" &&
+          step.connectionId === shortcutConnection.id,
+      ),
+    ).toBe(false);
+    expect(unavailable.distanceMeters).toBeGreaterThan(
+      available.distanceMeters,
+    );
   });
 
   it("does not present a route without validated, conclusive progression evidence", () => {

@@ -77,28 +77,35 @@ describe("project JSON and share payload persistence", () => {
     expect(reconstructed.candidateId).toBe("candidate-1");
   });
 
-  it("rejects links generated with the prior topology-sizing algorithm", () => {
-    const previousGeneratorVersion =
+  it("rejects share links generated with incompatible composed algorithm versions", () => {
+    const previousGeneratorVersions = [
       CANDIDATE_GENERATOR_ALGORITHM_VERSION.replace(
         "topology-sizing-v10",
         "topology-sizing-v9",
-      );
-    const payload = btoa(
-      JSON.stringify({
-        schemaVersion: 2,
-        generatorAlgorithmVersion: previousGeneratorVersion,
-        snapshot,
-        candidateIndex: 0,
-        candidateId: "candidate-1",
-      }),
-    )
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_")
-      .replace(/=+$/g, "");
+      ),
+      CANDIDATE_GENERATOR_ALGORITHM_VERSION.replace(
+        "canonical-completion-route-v2",
+        "canonical-completion-route-v1",
+      ),
+    ];
+    for (const generatorAlgorithmVersion of previousGeneratorVersions) {
+      const payload = btoa(
+        JSON.stringify({
+          schemaVersion: 2,
+          generatorAlgorithmVersion,
+          snapshot,
+          candidateIndex: 0,
+          candidateId: "candidate-1",
+        }),
+      )
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/g, "");
 
-    expect(() => decodeSharePayload(payload)).toThrow(
-      "incompatible generator version",
-    );
+      expect(() => decodeSharePayload(payload)).toThrow(
+        "incompatible generator version",
+      );
+    }
     expect(
       decodeSharePayload(encodeSharePayload(candidate, snapshot)),
     ).toMatchObject({
@@ -308,6 +315,23 @@ describe("project JSON and share payload persistence", () => {
     expect(() => decodeSharePayload(encoded)).toThrow(
       "Unsupported share schema",
     );
+
+    const stale = structuredClone(candidate);
+    stale.metadata.algorithmVersion =
+      CANDIDATE_GENERATOR_ALGORITHM_VERSION.replace(
+        "canonical-completion-route-v2",
+        "canonical-completion-route-v1",
+      );
+    expect(() =>
+      parseProjectJson(
+        JSON.stringify({
+          schemaVersion: 1,
+          generatorAlgorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
+          snapshot,
+          candidate: stale,
+        }),
+      ),
+    ).toThrow("incompatible algorithm versions");
 
     const curved = structuredClone(candidate) as unknown as {
       geometry: { walls: { kind: string }[] };

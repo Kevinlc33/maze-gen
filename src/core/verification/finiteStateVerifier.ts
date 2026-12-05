@@ -370,10 +370,16 @@ export function hasMatchingFullProgressionProvenance(
   navigation: ValidatedNavigationArtifact,
   progression: ProgressionVerificationConfig,
   result: SolvabilityResult,
+  options: VerificationOptions = {},
 ): boolean {
   return isFullProgressionRankingEligible(
     result,
-    verificationProvenance(navigation, progression),
+    verificationProvenance(
+      navigation,
+      progression,
+      options.secretAvailabilityPolicy,
+      options,
+    ),
   );
 }
 
