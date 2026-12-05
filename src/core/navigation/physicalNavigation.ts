@@ -1136,22 +1136,25 @@ function topologyStructureIssue(topology: IntendedTopology): string | null {
     Array.from({ length: rows }, (_, row) =>
       Array.from({ length: columns }, (_, column) => `node-${row}-${column}`),
     );
-  const firstCellById = new Map<string, { row: number; column: number }>();
+  const mappedCellsById = new Map<
+    string,
+    Array<{ row: number; column: number }>
+  >();
   for (let row = 0; row < rows; row += 1) {
     const rowLength = cellIds[row]?.length ?? 0;
     for (let column = 0; column < rowLength; column += 1) {
       const id = cellIds[row]?.[column];
-      if (id && !firstCellById.has(id)) firstCellById.set(id, { row, column });
+      if (!id) continue;
+      const cells = mappedCellsById.get(id);
+      if (cells) cells.push({ row, column });
+      else mappedCellsById.set(id, [{ row, column }]);
     }
   }
+  const nodesById = new Map(topology.nodes.map((node) => [node.id, node]));
   if (
     topology.nodes.some((node) => {
-      const first = firstCellById.get(node.id);
-      const mappedCells = cellIds.flatMap((row, rowIndex) =>
-        row.flatMap((id, columnIndex) =>
-          id === node.id ? [{ row: rowIndex, column: columnIndex }] : [],
-        ),
-      );
+      const mappedCells = mappedCellsById.get(node.id) ?? [];
+      const first = mappedCells[0];
       const footprint = node.footprintCells;
       const footprintMatches =
         !footprint ||
@@ -1173,8 +1176,8 @@ function topologyStructureIssue(topology: IntendedTopology): string | null {
   }
   const seenEdges = new Set<string>();
   for (const edge of topology.edges) {
-    const from = topology.nodes.find((node) => node.id === edge.from);
-    const to = topology.nodes.find((node) => node.id === edge.to);
+    const from = nodesById.get(edge.from);
+    const to = nodesById.get(edge.to);
     const key = canonicalEdge(edge.from, edge.to);
     if (!from || !to || seenEdges.has(key)) {
       return "Intended topology connections must be unique and join allocated nodes.";
@@ -1376,6 +1379,16 @@ function buildTopologyBoundaryEvidence(
   const rows = gridNodeIds.length;
   const columns = gridNodeIds[0]?.length ?? 0;
   if (rows < 1 || columns < 1) return [];
+  const topologyEdgesByPair = new Map<
+    string,
+    IntendedTopology["edges"][number][]
+  >();
+  for (const candidate of topology.edges) {
+    const key = canonicalEdge(candidate.from, candidate.to);
+    const pair = topologyEdgesByPair.get(key);
+    if (pair) pair.push(candidate);
+    else topologyEdgesByPair.set(key, [candidate]);
+  }
   const obstacles = physicalObstacles(geometry, minimumPassageWidthMeters);
   const axes = topologyGridAxes(topology, geometry);
   if (!axes) return [];
@@ -1427,11 +1440,11 @@ function buildTopologyBoundaryEvidence(
         if (neighbor.row >= rows || neighbor.column >= columns) continue;
         const to = gridNodeIds[neighbor.row]?.[neighbor.column];
         if (!to || to === from) continue;
-        const edge = topology.edges.find(
-          (candidate) =>
-            canonicalEdge(candidate.from, candidate.to) ===
-              canonicalEdge(from, to) &&
-            (!candidate.interface ||
+        const edge = topologyEdgesByPair
+          .get(canonicalEdge(from, to))
+          ?.find(
+            (candidate) =>
+              !candidate.interface ||
               (candidate.interface.first.row === row &&
                 candidate.interface.first.column === column &&
                 candidate.interface.second.row === neighbor.row &&
@@ -1439,8 +1452,8 @@ function buildTopologyBoundaryEvidence(
               (candidate.interface.second.row === row &&
                 candidate.interface.second.column === column &&
                 candidate.interface.first.row === neighbor.row &&
-                candidate.interface.first.column === neighbor.column)),
-        );
+                candidate.interface.first.column === neighbor.column),
+          );
         const chamberBounds =
           chamberBoundsByNodeId.get(from) ?? chamberBoundsByNodeId.get(to);
         const boundaryCoordinate = chamberBounds

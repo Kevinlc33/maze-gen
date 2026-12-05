@@ -1,4 +1,5 @@
 import type { ConfigurationSnapshot } from "../config/configurationStore";
+import { effectiveMaximumOrdinaryCorridorWidthMeters } from "../config/validation";
 import type {
   CandidateAnchorMapping,
   ProgressionConfigurationV1,
@@ -459,6 +460,9 @@ export function assignChambersToTopology(
       configuration.config.wallThicknessMeters) /
       rows -
       configuration.config.wallThicknessMeters,
+    configuration.config.uniformCorridorWidthMeters === null
+      ? effectiveMaximumOrdinaryCorridorWidthMeters(configuration.config)
+      : Number.POSITIVE_INFINITY,
     ...enabled.map((chamber) => Math.sqrt(chamber.areaMetersSquared)),
   );
   const corridorWidth =

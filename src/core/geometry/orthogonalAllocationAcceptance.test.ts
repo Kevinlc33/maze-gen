@@ -31,7 +31,337 @@ function snapshot(
   };
 }
 
+function chamberFreeLabyrinthSnapshot(
+  widthMeters: number,
+  depthMeters: number,
+  targetTopologyNodes: number,
+): ConfigurationSnapshot {
+  const base = snapshot(widthMeters, depthMeters);
+  return {
+    ...base,
+    config: {
+      ...base.config,
+      topology: "labyrinth",
+      wallThicknessMeters: 1,
+      minimumPassageWidthMeters: 1,
+      uniformCorridorWidthMeters: 1,
+      constructionIncrementMeters: 0.5,
+      targetTopologyNodes,
+      seed: "south-north-middle",
+      entrancePlacement: { wall: "south", position: "middle" },
+      exitPlacement: { wall: "north", position: "middle" },
+    },
+    chambers: base.chambers.map((chamber) => ({
+      ...chamber,
+      enabled: false,
+    })),
+  };
+}
+
+function chamberedLabyrinthSnapshot(
+  widthMeters: number,
+  depthMeters: number,
+  targetTopologyNodes: number,
+): ConfigurationSnapshot {
+  const base = snapshot(widthMeters, depthMeters);
+  return {
+    ...base,
+    config: {
+      ...base.config,
+      topology: "labyrinth",
+      wallThicknessMeters: 1,
+      minimumPassageWidthMeters: 1,
+      uniformCorridorWidthMeters: null,
+      constructionIncrementMeters: 0.5,
+      targetTopologyNodes,
+      seed: "maze-default",
+      entrancePlacement: { wall: "south", position: "middle" },
+      exitPlacement: { wall: "north", position: "middle" },
+    },
+  };
+}
+
 describe("orthogonal allocation acceptance regressions", () => {
+  it.each([300, 1400])(
+    "constructs and independently validates the chamber-free 80-by-80 regression at a %i-node minimum",
+    (targetTopologyNodes) => {
+      const configuration = chamberFreeLabyrinthSnapshot(
+        80,
+        80,
+        targetTopologyNodes,
+      );
+      const sizing = deriveTopologyDimensions(configuration);
+      expect(sizing.status).toBe("selected");
+      if (sizing.status !== "selected") throw new Error(sizing.message);
+      expect(sizing).toMatchObject({
+        rows: 38,
+        columns: 39,
+        nodeCount: 1482,
+        allocationOptimality: "proven-optimal",
+      });
+      expect(sizing.allocation.widthMeters).toBe(79);
+      expect(sizing.allocation.depthMeters).toBe(77);
+      expect(
+        (sizing.allocation.widthMeters * sizing.allocation.depthMeters) /
+          (configuration.config.widthMeters * configuration.config.depthMeters),
+      ).toBeCloseTo(0.95046875, 8);
+
+      const topology = generateIntendedTopology({
+        rows: sizing.rows,
+        columns: sizing.columns,
+        mode: configuration.config.topology,
+        seed: configuration.config.seed,
+        gridNodeIds: sizing.allocation.gridNodeIds,
+        chamberNodeIds: [],
+        nodeCentersById: sizing.allocation.nodeCentersById,
+        nodeBoundsById: sizing.allocation.nodeBoundsById,
+        corridorWidthMeters: sizing.allocation.corridorWidthMeters,
+        entranceNodeId:
+          sizing.allocation.endpointPlacement.resolved.entrance.nodeId,
+        exitNodeId: sizing.allocation.endpointPlacement.resolved.exit.nodeId,
+      });
+      expect(topology.generationIssue).toBeUndefined();
+      expect(topology.nodes).toHaveLength(1482);
+      const construction = constructAllocatedGeometry(
+        topology,
+        configuration.config,
+        sizing.allocation,
+        [],
+      );
+      if (!construction.geometry)
+        throw new Error(JSON.stringify(construction.issues));
+      expect(
+        validatePhysicalCandidate(
+          topology,
+          construction.geometry,
+          configuration.config.minimumPassageWidthMeters,
+        ).status,
+      ).toBe("valid");
+    },
+    60_000,
+  );
+
+  it("physically validates the chamber-free 40-by-40 path-cycle construction", () => {
+    const configuration = chamberFreeLabyrinthSnapshot(40, 40, 100);
+    const sizing = deriveTopologyDimensions(configuration);
+    expect(sizing.status).toBe("selected");
+    if (sizing.status !== "selected") throw new Error(sizing.message);
+    expect([sizing.rows, sizing.columns, sizing.nodeCount]).toEqual([
+      18, 19, 342,
+    ]);
+
+    const topology = generateIntendedTopology({
+      rows: sizing.rows,
+      columns: sizing.columns,
+      mode: configuration.config.topology,
+      seed: configuration.config.seed,
+      gridNodeIds: sizing.allocation.gridNodeIds,
+      chamberNodeIds: [],
+      nodeCentersById: sizing.allocation.nodeCentersById,
+      nodeBoundsById: sizing.allocation.nodeBoundsById,
+      corridorWidthMeters: sizing.allocation.corridorWidthMeters,
+      entranceNodeId:
+        sizing.allocation.endpointPlacement.resolved.entrance.nodeId,
+      exitNodeId: sizing.allocation.endpointPlacement.resolved.exit.nodeId,
+    });
+    expect(topology.generationIssue).toBeUndefined();
+    expect(topology.edges).toHaveLength(sizing.nodeCount - 1);
+    const construction = constructAllocatedGeometry(
+      topology,
+      configuration.config,
+      sizing.allocation,
+      [],
+    );
+    if (!construction.geometry)
+      throw new Error(JSON.stringify(construction.issues));
+    expect(
+      validatePhysicalCandidate(
+        topology,
+        construction.geometry,
+        configuration.config.minimumPassageWidthMeters,
+      ).status,
+    ).toBe("valid");
+  });
+
+  it.each([
+    [40, 40, 16, 15, 11, 149],
+    [80, 80, 100, 22, 15, 323],
+  ] as const)(
+    "constructs and independently validates all chambered seeds for %ix%i",
+    (
+      widthMeters,
+      depthMeters,
+      targetTopologyNodes,
+      rows,
+      columns,
+      nodeCount,
+    ) => {
+      const configuration = chamberedLabyrinthSnapshot(
+        widthMeters,
+        depthMeters,
+        targetTopologyNodes,
+      );
+      const sizing = deriveTopologyDimensions(configuration);
+      expect(sizing.status).toBe("selected");
+      if (sizing.status !== "selected") throw new Error(sizing.message);
+      expect(sizing).toMatchObject({
+        rows,
+        columns,
+        nodeCount,
+        allocationOptimality: "best-known",
+      });
+      expect(
+        sizing.allocation.chambers.map((chamber) => chamber.areaMetersSquared),
+      ).toEqual([16, 36]);
+
+      for (const seed of [
+        "maze-default",
+        "path-cycle-chamber-02",
+        "path-cycle-chamber-03",
+      ]) {
+        const start =
+          sizing.allocation.endpointPlacement.resolved.entrance.nodeId;
+        const end = sizing.allocation.endpointPlacement.resolved.exit.nodeId;
+        const topology = generateIntendedTopology({
+          rows: sizing.rows,
+          columns: sizing.columns,
+          mode: configuration.config.topology,
+          seed,
+          gridNodeIds: sizing.allocation.gridNodeIds,
+          chamberNodeIds: sizing.allocation.chambers.map(
+            (chamber) => chamber.nodeId,
+          ),
+          nodeCentersById: sizing.allocation.nodeCentersById,
+          nodeBoundsById: sizing.allocation.nodeBoundsById,
+          corridorWidthMeters: sizing.allocation.corridorWidthMeters,
+          entranceNodeId: start,
+          exitNodeId: end,
+        });
+        expect(topology.generationIssue).toBeUndefined();
+        expect(topology.nodes).toHaveLength(nodeCount);
+        expect(topology.edges).toHaveLength(nodeCount - 1);
+        expect(
+          topology.nodes.filter((node) => node.kind === "chamber"),
+        ).toHaveLength(2);
+        const degrees = new Map(topology.nodes.map((node) => [node.id, 0]));
+        for (const edge of topology.edges) {
+          degrees.set(edge.from, (degrees.get(edge.from) ?? 0) + 1);
+          degrees.set(edge.to, (degrees.get(edge.to) ?? 0) + 1);
+          expect(edge.interface).toBeDefined();
+        }
+        expect(degrees.get(start)).toBe(1);
+        expect(degrees.get(end)).toBe(1);
+        expect(
+          [...degrees.entries()].every(([id, degree]) =>
+            id === start || id === end ? degree === 1 : degree === 2,
+          ),
+        ).toBe(true);
+        const neighbors = new Map(
+          topology.nodes.map((node) => [node.id, new Set<string>()]),
+        );
+        for (const edge of topology.edges) {
+          neighbors.get(edge.from)?.add(edge.to);
+          neighbors.get(edge.to)?.add(edge.from);
+        }
+        const path = [start];
+        let previous: string | undefined;
+        while (path.length < nodeCount) {
+          const current = path.at(-1);
+          const next = [...(neighbors.get(current ?? "") ?? [])].find(
+            (neighbor) => neighbor !== previous,
+          );
+          if (!current || !next) break;
+          previous = current;
+          path.push(next);
+        }
+        expect(path).toHaveLength(nodeCount);
+        expect(path.at(-1)).toBe(end);
+        expect(new Set(path).size).toBe(nodeCount);
+
+        const construction = constructAllocatedGeometry(
+          topology,
+          configuration.config,
+          sizing.allocation,
+          [],
+        );
+        if (!construction.geometry)
+          throw new Error(JSON.stringify(construction.issues));
+        expect(
+          validatePhysicalCandidate(
+            topology,
+            construction.geometry,
+            configuration.config.minimumPassageWidthMeters,
+          ).status,
+        ).toBe("valid");
+      }
+    },
+    60_000,
+  );
+
+  it("constructs and independently validates a 160-by-80 chamber-free labyrinth", () => {
+    const configuration = chamberFreeLabyrinthSnapshot(160, 80, 1400);
+    const sizing = deriveTopologyDimensions(configuration);
+    expect(sizing.status).toBe("selected");
+    if (sizing.status !== "selected") throw new Error(sizing.message);
+    expect(sizing).toMatchObject({
+      rows: 38,
+      columns: 79,
+      nodeCount: 3002,
+      allocationOptimality: "best-known",
+    });
+    expect([
+      sizing.allocation.widthMeters,
+      sizing.allocation.depthMeters,
+    ]).toEqual([159, 77]);
+    const topology = generateIntendedTopology({
+      rows: sizing.rows,
+      columns: sizing.columns,
+      mode: configuration.config.topology,
+      seed: configuration.config.seed,
+      gridNodeIds: sizing.allocation.gridNodeIds,
+      chamberNodeIds: [],
+      nodeCentersById: sizing.allocation.nodeCentersById,
+      nodeBoundsById: sizing.allocation.nodeBoundsById,
+      corridorWidthMeters: sizing.allocation.corridorWidthMeters,
+      entranceNodeId:
+        sizing.allocation.endpointPlacement.resolved.entrance.nodeId,
+      exitNodeId: sizing.allocation.endpointPlacement.resolved.exit.nodeId,
+    });
+    expect(topology.generationIssue).toBeUndefined();
+    const construction = constructAllocatedGeometry(
+      topology,
+      configuration.config,
+      sizing.allocation,
+      [],
+    );
+    if (!construction.geometry)
+      throw new Error(JSON.stringify(construction.issues));
+    expect(
+      validatePhysicalCandidate(
+        topology,
+        construction.geometry,
+        configuration.config.minimumPassageWidthMeters,
+      ).status,
+    ).toBe("valid");
+  }, 60_000);
+
+  it("publishes the best-known feasible allocation after an unresolved higher-ranked labyrinth", () => {
+    const base = snapshot(40, 40);
+    const configuration = {
+      ...base,
+      config: {
+        ...base.config,
+        topology: "labyrinth" as const,
+        targetTopologyNodes: 16,
+      },
+    };
+    const sizing = deriveTopologyDimensions(configuration);
+    expect(sizing.status).toBe("selected");
+    if (sizing.status !== "selected") throw new Error(sizing.message);
+    expect(sizing.nodeCount).toBeGreaterThanOrEqual(16);
+    expect(sizing.allocationOptimality).toBe("best-known");
+  }, 20_000);
+
   it.each([
     [40, 40],
     [120, 80],

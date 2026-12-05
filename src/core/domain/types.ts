@@ -31,6 +31,8 @@ export type VerificationStatus =
 export type VerificationScope =
   "none" | "navigation-reachability" | "full-progression";
 
+export type AllocationOptimality = "proven-optimal" | "best-known";
+
 export interface VerificationProvenance {
   candidateId: string;
   algorithmVersion: string;
@@ -161,6 +163,7 @@ export interface CandidateMetadata extends StableEntity {
   verificationScope: VerificationScope;
   verificationProvenance: VerificationProvenance | null;
   fullyVerified: boolean;
+  allocationOptimality: AllocationOptimality;
 }
 
 export interface MazeConfig {
@@ -171,6 +174,7 @@ export interface MazeConfig {
   solvabilityMode: SolvabilityMode;
   wallThicknessMeters: number;
   minimumPassageWidthMeters: number;
+  maximumOrdinaryCorridorWidthMeters: number | null;
   constructionIncrementMeters: number | null;
   uniformCorridorWidthMeters: number | null;
   targetTopologyNodes: number;

@@ -282,6 +282,7 @@ function createAppCandidateFixture(): VerifiedCandidate {
       verificationScope: verification.scope,
       verificationProvenance: verification.provenance,
       fullyVerified: false,
+      allocationOptimality: "proven-optimal",
     },
     geometry: construction.geometry,
     topology,
@@ -476,6 +477,12 @@ describe("Maze application shell", { timeout: 10_000 }, () => {
     fireEvent.change(screen.getByLabelText("Minimum passage width"), {
       target: { value: "2" },
     });
+    fireEvent.click(
+      screen.getByLabelText("Override maximum ordinary corridor width"),
+    );
+    fireEvent.change(screen.getByLabelText("Maximum ordinary corridor width"), {
+      target: { value: "3.5" },
+    });
     fireEvent.click(screen.getByLabelText("Use uniform corridor width"));
     fireEvent.change(screen.getByLabelText("Uniform corridor width"), {
       target: { value: "2" },
@@ -495,6 +502,7 @@ describe("Maze application shell", { timeout: 10_000 }, () => {
     expect(snapshot.config).toMatchObject({
       wallThicknessMeters: 1.2,
       minimumPassageWidthMeters: 2,
+      maximumOrdinaryCorridorWidthMeters: 3.5,
       uniformCorridorWidthMeters: 2,
       constructionIncrementMeters: 0.25,
     });
@@ -1010,6 +1018,7 @@ describe("Maze application shell", { timeout: 10_000 }, () => {
     expect(metrics).toHaveTextContent("Loop structure");
     expect(metrics).toHaveTextContent("Alternative-route availability");
     expect(metrics).toHaveTextContent("Structural evidence provenance");
+    expect(screen.getByText("Proven optimal")).toBeVisible();
     expect(
       screen.getByText(/differ from the configured\s+topology target/i),
     ).toBeInTheDocument();
@@ -2131,6 +2140,7 @@ describe("Maze application shell", { timeout: 10_000 }, () => {
     expect(
       screen.getByText(`Rendered maze: ${candidate.metadata.id}`),
     ).toBeVisible();
+    expect(screen.getByText("Proven optimal")).toBeVisible();
     expect(useConfigurationStore.getState().pending).toBe(retainedPending);
     expect(readFile).not.toHaveBeenCalled();
 

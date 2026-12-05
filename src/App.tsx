@@ -10,7 +10,11 @@ import { MazeViewport } from "./components/MazeViewport";
 import { createBrowserPipeline } from "./core/generation/browserPipeline";
 import { useConfigurationStore } from "./core/config/configurationStore";
 import { resolveGenerationSeed } from "./core/config/seed";
-import { validateChambers, validateMazeConfig } from "./core/config/validation";
+import {
+  effectiveMaximumOrdinaryCorridorWidthMeters,
+  validateChambers,
+  validateMazeConfig,
+} from "./core/config/validation";
 import {
   MAX_RENDERED_DEPENDENCY_TARGET_OPTIONS,
   MAX_RENDERED_OBJECTIVE_DEPENDENCY_OPTIONS,
@@ -1174,6 +1178,46 @@ function App() {
           <label>
             <input
               type="checkbox"
+              aria-label="Override maximum ordinary corridor width"
+              checked={pending.maximumOrdinaryCorridorWidthMeters !== null}
+              onChange={(event) =>
+                setPending({
+                  maximumOrdinaryCorridorWidthMeters: event.currentTarget
+                    .checked
+                    ? effectiveMaximumOrdinaryCorridorWidthMeters(pending)
+                    : null,
+                })
+              }
+            />
+            Override maximum ordinary corridor width
+          </label>
+          <label>
+            Maximum ordinary corridor width ({unitLabel(pending.units)})
+            <input
+              type="number"
+              min="0"
+              step="any"
+              disabled={pending.maximumOrdinaryCorridorWidthMeters === null}
+              value={displayNumber(
+                metersToLength(
+                  effectiveMaximumOrdinaryCorridorWidthMeters(pending),
+                  pending.units,
+                ),
+              )}
+              onChange={(event) =>
+                setPending({
+                  maximumOrdinaryCorridorWidthMeters: lengthToMeters(
+                    event.currentTarget.valueAsNumber,
+                    pending.units,
+                  ),
+                })
+              }
+              aria-label="Maximum ordinary corridor width"
+            />
+          </label>
+          <label>
+            <input
+              type="checkbox"
               aria-label="Use uniform corridor width"
               checked={pending.uniformCorridorWidthMeters !== null}
               onChange={(event) =>
@@ -1957,6 +2001,13 @@ function App() {
                 </dd>
                 <dt>Achieved topology-node count</dt>
                 <dd>{renderedCandidate.topology.nodes.length}</dd>
+                <dt>Physical allocation</dt>
+                <dd>
+                  {renderedCandidate.metadata.allocationOptimality ===
+                  "proven-optimal"
+                    ? "Proven optimal"
+                    : "Best known; higher-ranked allocations remain unresolved"}
+                </dd>
               </dl>
               {renderedCandidate.structuralComplexity.status === "complete" ? (
                 <>

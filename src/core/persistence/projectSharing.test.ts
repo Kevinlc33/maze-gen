@@ -35,6 +35,7 @@ const candidate = {
     seed: "fixed-seed",
     verificationStatus: "navigation-reachable",
     verificationScope: "navigation-reachability",
+    allocationOptimality: "proven-optimal",
   },
   geometry: {
     schemaVersion: "3",
@@ -66,9 +67,17 @@ const candidate = {
 
 describe("project JSON and share payload persistence", () => {
   it("round-trips project JSON and a compact share payload", () => {
-    const project = serializeProjectJson(candidate, snapshot);
+    const bestKnownCandidate = {
+      ...candidate,
+      metadata: {
+        ...candidate.metadata,
+        allocationOptimality: "best-known",
+      },
+    } as RenderedCandidate;
+    const project = serializeProjectJson(bestKnownCandidate, snapshot);
     const restored = parseProjectJson(project).candidate;
     expect(restored?.metadata.id).toBe("candidate-1");
+    expect(restored?.metadata.allocationOptimality).toBe("best-known");
 
     const encoded = encodeSharePayload(candidate, snapshot);
     const reconstructed = decodeSharePayload(encoded);
@@ -80,8 +89,12 @@ describe("project JSON and share payload persistence", () => {
   it("rejects share links generated with incompatible composed algorithm versions", () => {
     const previousGeneratorVersions = [
       CANDIDATE_GENERATOR_ALGORITHM_VERSION.replace(
-        "topology-sizing-v10",
-        "topology-sizing-v9",
+        "topology-generator-v7",
+        "topology-generator-v5",
+      ),
+      CANDIDATE_GENERATOR_ALGORITHM_VERSION.replace(
+        "topology-sizing-v13",
+        "topology-sizing-v12",
       ),
       CANDIDATE_GENERATOR_ALGORITHM_VERSION.replace(
         "canonical-completion-route-v2",
@@ -91,7 +104,7 @@ describe("project JSON and share payload persistence", () => {
     for (const generatorAlgorithmVersion of previousGeneratorVersions) {
       const payload = btoa(
         JSON.stringify({
-          schemaVersion: 2,
+          schemaVersion: 3,
           generatorAlgorithmVersion,
           snapshot,
           candidateIndex: 0,
@@ -166,7 +179,7 @@ describe("project JSON and share payload persistence", () => {
     expect(() =>
       parseProjectJson(
         JSON.stringify({
-          schemaVersion: 2,
+          schemaVersion: 3,
           generatorAlgorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
           snapshot: resourceLimitedSnapshot,
           candidate,
@@ -176,7 +189,7 @@ describe("project JSON and share payload persistence", () => {
 
     const payload = btoa(
       JSON.stringify({
-        schemaVersion: 2,
+        schemaVersion: 3,
         generatorAlgorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
         snapshot: resourceLimitedSnapshot,
         candidateIndex: 0,
@@ -199,6 +212,7 @@ describe("project JSON and share payload persistence", () => {
     );
     expect(text).toContain("40");
     expect(text).toContain("1 topology nodes");
+    expect(text).toContain("physical allocation: proven-optimal");
     expect(text).toContain("navigation-reachable");
     expect(text).toContain("strategy: generate-once");
     expect(text).toContain(
@@ -325,7 +339,7 @@ describe("project JSON and share payload persistence", () => {
     expect(() =>
       parseProjectJson(
         JSON.stringify({
-          schemaVersion: 1,
+          schemaVersion: 3,
           generatorAlgorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
           snapshot,
           candidate: stale,
@@ -340,7 +354,7 @@ describe("project JSON and share payload persistence", () => {
     expect(() =>
       parseProjectJson(
         JSON.stringify({
-          schemaVersion: 1,
+          schemaVersion: 3,
           generatorAlgorithmVersion: CANDIDATE_GENERATOR_ALGORITHM_VERSION,
           snapshot,
           candidate: curved,

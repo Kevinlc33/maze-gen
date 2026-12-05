@@ -12,6 +12,7 @@ export const DEFAULT_MAZE_CONFIG: MazeConfig = {
   solvabilityMode: "standard-solvable",
   wallThicknessMeters: 1,
   minimumPassageWidthMeters: 1,
+  maximumOrdinaryCorridorWidthMeters: null,
   constructionIncrementMeters: 0.5,
   uniformCorridorWidthMeters: null,
   targetTopologyNodes: 100,

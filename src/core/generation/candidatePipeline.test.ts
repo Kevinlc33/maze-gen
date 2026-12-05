@@ -2086,6 +2086,93 @@ describe("production candidate pipeline", { timeout: 20_000 }, () => {
     ).toBe(requestCount);
   });
 
+  it("applies the submitted ordinary-width cap in deterministic production allocations", async () => {
+    const harness = makeHarness(1);
+    const pending = useConfigurationStore.getState().snapshotPending();
+    const maximumWidth = 1.5;
+    const configuration: ConfigurationSnapshot = {
+      ...pending,
+      config: {
+        ...pending.config,
+        seedMode: "fixed",
+        seed: "production-ordinary-width-cap",
+        topology: "maze",
+        widthMeters: 12,
+        depthMeters: 12,
+        wallThicknessMeters: 0.5,
+        minimumPassageWidthMeters: 1,
+        maximumOrdinaryCorridorWidthMeters: maximumWidth,
+        uniformCorridorWidthMeters: null,
+        constructionIncrementMeters: 0.5,
+        targetTopologyNodes: 16,
+      },
+      chambers: pending.chambers.map((chamber) => ({
+        ...chamber,
+        enabled: false,
+      })),
+    };
+
+    const generate = async () => {
+      const requestCounts = new Map(
+        harness.workers.map((worker) => [worker, worker.requests.length]),
+      );
+      const job = harness.pipeline.generate(configuration);
+      const worker = harness.workers.find(
+        (candidateWorker) =>
+          candidateWorker.requests.length >
+          (requestCounts.get(candidateWorker) ?? 0),
+      );
+      if (!worker)
+        throw new Error("Expected production candidate worker request.");
+      const request = worker.requests[worker.requests.length - 1];
+      if (!request)
+        throw new Error("Expected pending production worker request.");
+      expect(request.payload.configuration.config).toEqual(
+        configuration.config,
+      );
+      worker.complete(request, builtCandidate(request.payload));
+      const outcome = await job;
+      expect(
+        harness.workers.reduce(
+          (count, candidateWorker) => count + candidateWorker.requests.length,
+          0,
+        ),
+      ).toBeGreaterThan(
+        [...requestCounts.values()].reduce(
+          (total, previousCount) => total + previousCount,
+          0,
+        ),
+      );
+      return outcome;
+    };
+
+    const first = await generate();
+    const repeated = await generate();
+    expect(first.status).toBe("complete");
+    expect(repeated.status).toBe("complete");
+    if (first.status !== "complete" || repeated.status !== "complete") return;
+    const firstAllocation = first.candidate.geometry.gridAllocation;
+    const repeatedAllocation = repeated.candidate.geometry.gridAllocation;
+    if (!firstAllocation || !repeatedAllocation)
+      throw new Error("Expected physical allocations in both worker results.");
+    const firstWidthRange = firstAllocation.corridorWidthRangeMeters;
+    const repeatedWidthRange = repeatedAllocation.corridorWidthRangeMeters;
+    if (!firstWidthRange || !repeatedWidthRange)
+      throw new Error("Expected measured width ranges in both allocations.");
+    expect(firstWidthRange[1]).toBeLessThanOrEqual(maximumWidth);
+    expect(repeatedWidthRange).toEqual(firstWidthRange);
+    expect(repeated.candidate.topology.edges).toEqual(
+      first.candidate.topology.edges,
+    );
+    expect(
+      validatePhysicalCandidate(
+        first.candidate.topology,
+        first.candidate.geometry,
+        configuration.config.minimumPassageWidthMeters,
+      ).status,
+    ).toBe("valid");
+  });
+
   it("publishes a physically verified 100-node candidate with both default chambers", async () => {
     const harness = makeHarness(1);
     const snapshot = useConfigurationStore.getState().snapshotPending();
@@ -3441,7 +3528,8 @@ describe("production candidate pipeline", { timeout: 20_000 }, () => {
         [anotherSolid, solid],
       ),
     );
-    expect(first.algorithmVersion).toContain("topology-sizing-v10");
+    expect(first.algorithmVersion).toContain("topology-generator-v7");
+    expect(first.algorithmVersion).toContain("topology-sizing-v13");
     expect(first.algorithmVersion).toContain("orthogonal-construction-v13");
     expect(first.algorithmVersion).toContain("typed-portal-placement-v3");
     expect(first.algorithmVersion).toContain("finite-state-verifier-v7");

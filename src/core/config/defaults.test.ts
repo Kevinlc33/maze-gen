@@ -5,13 +5,18 @@ import {
   DEFAULT_MAZE_CONFIG,
 } from "./defaults";
 import { deriveCandidateSeed } from "./seed";
-import { validateChambers, validateMazeConfig } from "./validation";
+import {
+  effectiveMaximumOrdinaryCorridorWidthMeters,
+  validateChambers,
+  validateMazeConfig,
+} from "./validation";
 import { useConfigurationStore } from "./configurationStore";
 
 describe("V1 configuration defaults", () => {
   it("uses the resolved PRD defaults", () => {
     expect(DEFAULT_MAZE_CONFIG.wallThicknessMeters).toBe(1);
     expect(DEFAULT_MAZE_CONFIG.minimumPassageWidthMeters).toBe(1);
+    expect(DEFAULT_MAZE_CONFIG.maximumOrdinaryCorridorWidthMeters).toBeNull();
     expect(DEFAULT_MAZE_CONFIG.uniformCorridorWidthMeters).toBeNull();
     expect(DEFAULT_MAZE_CONFIG.targetTopologyNodes).toBe(100);
     expect(DEFAULT_MAZE_CONFIG.strategy).toBe("generate-once");
@@ -26,6 +31,50 @@ describe("V1 configuration defaults", () => {
         uniformCorridorWidthMeters: 0.5,
       }).map((issue) => issue.field),
     ).toContain("uniform-corridor");
+  });
+
+  it("derives the ordinary-width cap until a valid override is supplied", () => {
+    expect(
+      effectiveMaximumOrdinaryCorridorWidthMeters(DEFAULT_MAZE_CONFIG),
+    ).toBe(2);
+    expect(
+      effectiveMaximumOrdinaryCorridorWidthMeters({
+        ...DEFAULT_MAZE_CONFIG,
+        minimumPassageWidthMeters: 1.5,
+      }),
+    ).toBe(3);
+    expect(
+      effectiveMaximumOrdinaryCorridorWidthMeters({
+        ...DEFAULT_MAZE_CONFIG,
+        minimumPassageWidthMeters: 1.5,
+        maximumOrdinaryCorridorWidthMeters: 4,
+      }),
+    ).toBe(4);
+    expect(validateMazeConfig(DEFAULT_MAZE_CONFIG)).toEqual([]);
+    expect(
+      validateMazeConfig({
+        ...DEFAULT_MAZE_CONFIG,
+        minimumPassageWidthMeters: 1.5,
+      }),
+    ).toEqual([]);
+    for (const maximumOrdinaryCorridorWidthMeters of [
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      0.5,
+    ]) {
+      expect(
+        validateMazeConfig({
+          ...DEFAULT_MAZE_CONFIG,
+          maximumOrdinaryCorridorWidthMeters,
+        }).map((issue) => issue.field),
+      ).toContain("maximum-ordinary-corridor-width");
+    }
+    expect(
+      validateMazeConfig({
+        ...DEFAULT_MAZE_CONFIG,
+        maximumOrdinaryCorridorWidthMeters: 2,
+      }),
+    ).toEqual([]);
   });
 
   it("retains two independently identified chamber defaults", () => {

@@ -60,11 +60,16 @@ The generator SHALL construct continuous ordinary corridors and physically bound
 
 #### Scenario: Uniform width is disabled
 - **WHEN** ordinary corridors are allocated without a uniform-width constraint
-- **THEN** their physical widths SHALL vary deterministically within the design, respect the configured minimum and construction increments, and not create oversized cells connected by narrow openings
+- **THEN** their physical widths MAY vary deterministically within the design, SHALL respect the configured minimum and effective maximum ordinary clear width and construction increments, and SHALL NOT create oversized cells connected by narrow openings; equal-width allocations remain eligible
 
 #### Scenario: Actual corridor widths vary
 - **WHEN** nonuniform corridors have more than one physical clear width
 - **THEN** generated geometry and authoritative navigation SHALL preserve that variation and report measured minimum and maximum clear widths
+
+#### Scenario: Ordinary corridor width is physically measured
+- **WHEN** a nonuniform allocation is checked against its maximum
+- **THEN** each ordinary corridor width SHALL be measured between opposing physical wall surfaces; chamber interiors and localized expansions at actual junctions, turns, portals, or chamber transitions SHALL be excluded from this maximum only, while retaining independent minimum-clearance and physical-validity checks
+- **AND** a straight or extended ordinary corridor region SHALL remain subject to the maximum even if an adjacent or connected area is classified as a junction or turning space
 
 #### Scenario: V1 corridor variation
 - **WHEN** nonuniform corridor width variation is enabled for V1
@@ -76,12 +81,18 @@ The generator SHALL construct continuous ordinary corridors and physically bound
 - **WHEN** a chamber is generated
 - **THEN** its physically bounded usable interior SHALL exclude wall footprints, satisfy the requested area and permitted range, and have exactly its intended connections
 
+#### Scenario: Aggregate chamber area is bounded by the design area
+- **WHEN** enabled chamber areas are screened against the configured rectangular design bounds
+- **THEN** the exact sum of their binary-rational input values SHALL be no greater than the exact product of the configured width and depth binary-rational input values
+- **AND** the area comparison SHALL NOT add a length tolerance or any other unapproved area allowance
+- **AND** geometric coordinate tolerances SHALL remain applicable only to their established geometric predicates
+
 #### Scenario: A chamber spans construction modules
 - **WHEN** a chamber occupies several grid positions
 - **THEN** its reservation SHALL not overlap another chamber, its internal subdivisions SHALL not inflate topology target counts, and navigation SHALL retain real travel distances between its anchors
 
 ### Requirement: Spatially utilized physical allocation
-Orthogonal allocation SHALL distribute maze geometry meaningfully across both configured design dimensions. The target topology-node count SHALL be a minimum rather than a stopping condition. If uniform corridor width is enabled, allocation SHALL preserve it exactly. Otherwise, corridor width, active topology density and spatial utilization SHALL be selected deterministically and balanced without creating broad unused interior regions or room-like ordinary cells.
+Orthogonal allocation SHALL distribute maze geometry across both configured design dimensions while meeting the minimum topology target and all hard physical constraints. Uniform width SHALL remain exact; nonuniform widths SHALL respect their configured bounds.
 
 #### Scenario: Representative design dimensions are allocated
 - **WHEN** a feasible orthogonal design is allocated
@@ -89,11 +100,44 @@ Orthogonal allocation SHALL distribute maze geometry meaningfully across both co
 
 #### Scenario: Uniform corridor width is configured
 - **WHEN** the user supplies a uniform corridor width
-- **THEN** the allocator SHALL preserve that width exactly or report infeasibility without changing the configured value
+- **THEN** the allocator SHALL preserve that width exactly and SHALL report infeasibility only when the physical constraints are conclusively incompatible
+
+#### Scenario: A feasible allocation is found before a higher-ranked allocation is resolved
+- **WHEN** bounded allocation work finds a physically validated allocation meeting the minimum topology target but cannot resolve every potentially higher-ranked allocation
+- **THEN** generation MAY publish that feasible allocation with an explicit `best-known` optimality status, SHALL preserve and reconstruct that status in project/share workflows, SHALL display it to the user, and SHALL NOT claim that it is optimal, infeasible, or physically superior to an unresolved allocation
+
+#### Scenario: Allocation search resolves all potentially higher-ranked candidates
+- **WHEN** every allocation that could outrank the selected physically validated allocation is conclusively resolved
+- **THEN** generation SHALL mark the selected allocation `proven-optimal` under the deterministic allocation ordering
+
+#### Scenario: Allocation pruning preserves the complete ordering
+- **WHEN** sizing prunes an allocation or search region
+- **THEN** every pruning bound SHALL be mathematically admissible for all accepted finite inputs, construction-increment quantization and JavaScript floating-point operations, and SHALL account for every component of the lexicographic allocation ordering
+- **AND** if any required component has no conservative bound, that estimate SHALL NOT be used to prune
+- **AND** bounded pruned selection SHALL be checked against an independent exhaustive oracle on small cases, including boundary values, sub-epsilon increments, chambers, equal envelopes, density ties, and width-disparity ties
+
+#### Scenario: Allocation optimality remains evidence-bound
+- **WHEN** any unresolved allocation could outrank the selected feasible candidate
+- **THEN** the selected status SHALL remain `best-known`; an unresolved search SHALL NOT be reported as proven infeasibility or proven optimality
+- **AND** only exhaustive or soundly pruned resolution of all potentially higher-ranked allocations may establish `proven-optimal`
 
 #### Scenario: Spatial utilization conflicts with resource limits
-- **WHEN** bounded allocation work cannot establish a physically valid layout meeting the requested utilization and minimum topology target
+- **WHEN** bounded allocation work cannot establish any physically validated layout meeting the requested minimum topology target
 - **THEN** generation SHALL report resource exhaustion and SHALL NOT silently shrink the layout, relax constraints, or report infeasibility
+
+### Requirement: Feasible allocations use the approved lexicographic ordering
+
+The allocator SHALL use a deterministic lexicographic order among feasible allocations, without changing difficulty formulas, ranking eligibility, Package A/B route contracts, or physical validation.
+
+#### Scenario: Allocation criteria are compared
+
+- **WHEN** two feasible allocations are compared
+- **THEN** prefer, in order: maximum minimum-axis utilization; maximum area utilization; maximum active topology-node count after chamber contraction; minimum ordinary width disparity; minimum footprint aspect-ratio deviation; then stable deterministic tie-breaks
+
+#### Scenario: Ordinary width disparity is compared
+
+- **WHEN** width disparity is measured for allocation ranking
+- **THEN** it SHALL equal the maximum minus minimum ordinary clear passage width, excluding chamber interiors and localized incidental expansions
 
 ### Requirement: Local chamber reservation before topology
 The allocator SHALL reserve compact, nonoverlapping local multi-cell chamber footprints before generating topology. A chamber SHALL NOT cause an entire row or column to expand. Each reservation SHALL contract to one logical chamber node, and its construction subdivisions SHALL not inflate active topology count.
@@ -190,6 +234,32 @@ Generation SHALL reserve chamber space before topology generation or determinist
 - **WHEN** a candidate has valid intended topology and physical geometry
 - **THEN** formal progression SHALL use only the independently reconstructed validated navigation model
 
+### Requirement: Chamber-aware Hamiltonian construction research is gated
+
+Development-only research SHALL use the actual contracted adjacency graph and preserve existing search budgets. A replacement chambered constructor SHALL NOT enter production before independent review.
+
+#### Scenario: A macro-patch composition is claimed valid
+
+- **WHEN** prototype regions are composed
+- **THEN** the argument SHALL establish one connected spanning path, fixed resolved endpoints, unique coverage of every active node, and degree-two interior vertices; every interface and splice SHALL be checked against actual contracted adjacency and physical clearance
+
+#### Scenario: A frontier-DP result is used
+
+- **WHEN** bounded-width frontier dynamic programming is applied to a local patch
+- **THEN** its supported graph domain, width bound, degree/endpoint/connectivity states, cycle exclusion, completeness, and resource limit SHALL be explicit; unsupported or exhausted cases SHALL remain unresolved
+
+#### Scenario: Chambered acceptance results are reported
+
+- **WHEN** representative chambered benchmarks are measured
+- **THEN** all fixed seeds and independently feasible allocations SHALL be reported, including unsuccessful and unresolved outcomes; report 100% physical validity and Hamiltonian invariants for published candidates, 100% deterministic reproduction, at least 90% requested-area utilization as a representative benchmark, 10/10 unique canonical edge sets over ten fixed seeds, mean pairwise Jaccard distance at least 0.15, exact chamber count/areas and resolved endpoints, plus straight-run, localized-motif, timing, resource, and unresolved-case evidence
+- **AND** the 90% utilization figure SHALL NOT become a universal physical constraint
+- **AND** no existing search budget may be increased and no unsuccessful seed may be omitted
+
+#### Scenario: Spatially distributed endpoints are investigated
+
+- **WHEN** the research evaluates F-133
+- **THEN** it SHALL test spatially distributed endpoint-bearing regions without retaining or further narrowing the deterministic full-height central strip; evidence SHALL establish whether this resolves F-133 or leave it explicitly open
+
 ### Requirement: Generation parameters participate in reproducibility
 A candidate SHALL account for dimensions, units, topology, orthogonal geometry, passage width, corridor width, wall thickness, increments, chambers, objectives, progression, doors, solvability, wall placement, structural targets, weights, seed, strategy, and effort.
 
@@ -239,7 +309,7 @@ The generator SHALL use an integer minimum active logical topology-node target, 
 - **THEN** only its actual logical representation SHALL count toward the target and candidate-specific reservations SHALL undergo independent physical validation
 
 #### Scenario: Sizing search is resource-limited
-- **WHEN** bounded allocation search stops before establishing feasibility or infeasibility
+- **WHEN** bounded allocation search stops before establishing feasibility and no validated feasible allocation is available
 - **THEN** generation SHALL report resource exhaustion rather than proven infeasibility or a relaxed target
 
 ### Requirement: Physical construction increments

@@ -53,6 +53,20 @@ The application SHALL save and load a versioned native project containing parame
 - **WHEN** a project file has an invalid schema, unsupported version, or invalid physical values
 - **THEN** the application SHALL report an actionable error without corrupting the current project
 
+### Requirement: Maximum-width configuration persists without semantic drift
+
+Persistence SHALL retain the configured maximum-width override or derived-default state, its effective constraint, and its contribution to candidate identity.
+
+#### Scenario: The maximum-width state is restored
+
+- **WHEN** a project is loaded or a share payload is reconstructed
+- **THEN** the effective maximum ordinary width SHALL match the submitted configuration
+
+#### Scenario: A payload is incompatible
+
+- **WHEN** an older payload cannot preserve the maximum-width constraint under the existing compatibility policy
+- **THEN** it SHALL be rejected rather than silently reconstructed with a different physical constraint
+
 ### Requirement: Project import independently revalidates evidence and publishes atomically
 
 Project import SHALL stage decoded state, independently reconstruct persisted physical geometry, and validate evidence before publication. Persisted verification and metric metadata SHALL NOT replace reconstructed evidence. Configuration, geometry, and validated evidence SHALL publish atomically only after all required checks succeed.
@@ -96,9 +110,8 @@ The application SHALL provide core functionality without a backend and SHALL ada
 The application SHALL generate and reconstruct compact URL-fragment payloads containing every value required for deterministic reconstruction.
 
 #### Scenario: Compatible link is opened
-
 - **WHEN** a supported share payload identifies a compatible generator
-- **THEN** the application SHALL reconstruct the selected candidate and validate it before rendering
+- **THEN** the application SHALL reconstruct the selected candidate and its allocation-optimality status and validate it before rendering
 
 #### Scenario: Unsupported link is opened
 
@@ -124,9 +137,8 @@ The application SHALL provide Copy Share Link and Copy Share Text controls for r
 - **THEN** the URL SHALL identify the completed candidate and provide success or clipboard-failure feedback
 
 #### Scenario: Share text is copied
-
 - **WHEN** the user copies share text
-- **THEN** the text SHALL accurately describe the maze dimensions, topology, geometry, challenge summary, submitted generation strategy, applicable optimization effort, verification scope, evaluated wall-toggle state, and verified difficulty when that evidence is available
+- **THEN** the text SHALL accurately describe the maze dimensions, topology, geometry, challenge summary, allocation-optimality status, submitted generation strategy, applicable optimization effort, verification scope, evaluated wall-toggle state, and verified difficulty when that evidence is available
 
 #### Scenario: Share text lacks evidence
 
@@ -162,7 +174,7 @@ PNG export SHALL be available whenever a maze is rendered, regardless of solvabi
 
 ### Requirement: Native project payload
 
-Project JSON SHALL preserve schema version, generator and algorithm versions, seed, selected candidate, strategy, effort, units and dimensions, constraints, topology, geometry, chambers, objectives, progression, doors, solvability, designated wall, difficulty weights, and generated geometry.
+Project JSON SHALL preserve schema version, generator and algorithm versions, seed, selected candidate and its allocation-optimality status, strategy, effort, units and dimensions, constraints, topology, geometry, chambers, objectives, progression, doors, solvability, designated wall, difficulty weights, and generated geometry.
 
 #### Scenario: Seed mode and resolved seed are persisted
 
@@ -181,7 +193,7 @@ Project JSON SHALL preserve schema version, generator and algorithm versions, se
 
 ### Requirement: Complete share payload
 
-The URL payload SHALL include share schema version, generator algorithm version, seed, dimensions and units, topology, physical constraints, corridor, chamber, objective, progression, door, solvability, designated-wall, difficulty, strategy, effort, candidate metadata, and all additional deterministic reconstruction values.
+The URL payload SHALL include share schema version, generator algorithm version, seed, dimensions and units, topology, physical constraints, corridor, chamber, objective, progression, door, solvability, designated-wall, difficulty, strategy, effort, candidate identity and all additional deterministic reconstruction values. Allocation-optimality status MAY be reconstructed from compatible inputs and SHALL match the deterministic allocation result.
 
 #### Scenario: Payload has mutable defaults
 

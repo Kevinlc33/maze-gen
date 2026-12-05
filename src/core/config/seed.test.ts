@@ -18,7 +18,14 @@ beforeEach(() => {
 
 describe("generation seed resolution", () => {
   it("excludes display units from deterministic physical candidate identity", () => {
-    const configuration = useConfigurationStore.getState().snapshotPending();
+    const pending = useConfigurationStore.getState().snapshotPending();
+    const configuration = {
+      ...pending,
+      config: {
+        ...pending.config,
+        maximumOrdinaryCorridorWidthMeters: 2,
+      },
+    };
     const baseId = deriveCandidateId(configuration, 0, "test-generator-v1");
     const asImperialLength = (value: number) =>
       lengthToMeters(metersToLength(value, "ft"), "ft");
@@ -39,6 +46,9 @@ describe("generation seed resolution", () => {
         ),
         uniformCorridorWidthMeters: asOptionalImperialLength(
           configuration.config.uniformCorridorWidthMeters,
+        ),
+        maximumOrdinaryCorridorWidthMeters: asOptionalImperialLength(
+          configuration.config.maximumOrdinaryCorridorWidthMeters,
         ),
         constructionIncrementMeters: asOptionalImperialLength(
           configuration.config.constructionIncrementMeters,
@@ -69,6 +79,19 @@ describe("generation seed resolution", () => {
       })),
     };
     expect(deriveCandidateId(imperial, 0, "test-generator-v1")).toBe(baseId);
+    expect(
+      deriveCandidateId(
+        {
+          ...configuration,
+          config: {
+            ...configuration.config,
+            maximumOrdinaryCorridorWidthMeters: null,
+          },
+        },
+        0,
+        "test-generator-v1",
+      ),
+    ).not.toBe(baseId);
   });
 
   it("creates a fresh random base seed for each job without mutating pending settings", () => {

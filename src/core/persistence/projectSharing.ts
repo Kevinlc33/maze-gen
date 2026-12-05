@@ -1,7 +1,10 @@
 import { CANDIDATE_GENERATOR_ALGORITHM_VERSION } from "../algorithmVersions";
 import type { ConfigurationSnapshot } from "../config/configurationStore";
 import { deriveCandidateId, deriveCandidateSeed } from "../config/seed";
-import type { CandidateAnchorMapping } from "../domain/types";
+import type {
+  AllocationOptimality,
+  CandidateAnchorMapping,
+} from "../domain/types";
 import {
   type VerifiedCandidate,
   verifyMandatoryClosureCompletionWitness,
@@ -38,9 +41,10 @@ import {
 } from "../verification/verifiedCompletionRoute";
 import type { RenderedCandidate } from "../generation/browserPipelineProtocol";
 import { metersToLength, unitLabel } from "../geometry/units";
+import { deriveTopologyDimensions } from "../topology/topologySizing";
 
-export const PROJECT_SCHEMA_VERSION = 1;
-export const SHARE_SCHEMA_VERSION = 2;
+export const PROJECT_SCHEMA_VERSION = 3;
+export const SHARE_SCHEMA_VERSION = 3;
 export const MAX_SHARE_ENCODED_LENGTH = 12000;
 export const MAX_SHARE_DECODED_LENGTH = 16000;
 
@@ -176,6 +180,15 @@ export async function revalidateProjectCandidate(
     candidate.topology.seed !== metadata.seed
   ) {
     throw new Error("The project candidate identity or seed is inconsistent.");
+  }
+  const dimensions = deriveTopologyDimensions(snapshot);
+  if (
+    dimensions.status !== "selected" ||
+    metadata.allocationOptimality !== dimensions.allocationOptimality
+  ) {
+    throw new Error(
+      "The project allocation optimality evidence is stale or inconsistent.",
+    );
   }
 
   const isToggleMode = snapshot.config.solvabilityMode !== "standard-solvable";
@@ -572,6 +585,7 @@ export async function revalidateProjectCandidate(
       fullyVerified:
         verification.provenance !== null &&
         isFullProgressionRankingEligible(verification, verification.provenance),
+      allocationOptimality: dimensions.allocationOptimality,
     },
     geometry: selectedGeometry,
     topology: selectedTopology,
@@ -760,6 +774,12 @@ function validatePersistenceCandidate(candidate: RenderedCandidate): void {
       "The project candidate uses incompatible algorithm versions.",
     );
   }
+  if (
+    candidate.metadata.allocationOptimality !== "proven-optimal" &&
+    candidate.metadata.allocationOptimality !== "best-known"
+  ) {
+    throw new Error("The project allocation optimality evidence is invalid.");
+  }
   const geometryRecord = candidate.geometry as unknown as {
     walls?: unknown[];
     solidRegions?: unknown[];
@@ -906,6 +926,8 @@ export function createShareText(
   const topology = snapshot.config.topology;
   const verified = candidate.metadata.verificationStatus;
   const verificationScope = candidate.metadata.verificationScope;
+  const allocationOptimality: AllocationOptimality =
+    candidate.metadata.allocationOptimality;
   const strategy = snapshot.config.strategy;
   const progression =
     snapshot.progressionInput.status === "configured"
@@ -952,7 +974,7 @@ export function createShareText(
     }
   }
 
-  return `Maze and Labyrinth Studio - ${width.toPrecision(7)} ${unitLabel(unit)} x ${depth.toPrecision(7)} ${unitLabel(unit)}; ${topology} / orthogonal; ${challengeSummary}; ${candidate.topology.nodes.length} topology nodes; verification: ${verified} (${verificationScope}); ${optimizationSummary}; ${wallToggleSummary}. ${shareUrl}`;
+  return `Maze and Labyrinth Studio - ${width.toPrecision(7)} ${unitLabel(unit)} x ${depth.toPrecision(7)} ${unitLabel(unit)}; ${topology} / orthogonal; ${challengeSummary}; ${candidate.topology.nodes.length} topology nodes; physical allocation: ${allocationOptimality}; verification: ${verified} (${verificationScope}); ${optimizationSummary}; ${wallToggleSummary}. ${shareUrl}`;
 }
 
 export function downloadTextFile(

@@ -9,10 +9,11 @@ import {
 } from "../geometry/physicalAllocation";
 import { assignChambersToTopology } from "../generation/candidateWorker";
 import { validatePhysicalCandidate } from "../navigation/physicalNavigation";
+import { effectiveMaximumOrdinaryCorridorWidthMeters } from "../config/validation";
 import {
   generateIntendedTopology,
-  type IntendedTopology,
   type TopologyEdge,
+  type IntendedTopology,
   type TopologyNode,
 } from "./generator";
 
@@ -22,6 +23,104 @@ const MAX_ALLOCATION_EVALUATIONS = 16_384;
 const MAX_ALLOCATION_COMBINATIONS_PER_GRID = 256;
 const MAX_PHYSICAL_CHECKS = 1_024;
 
+function areaUtilization(
+  width: number,
+  depth: number,
+  requestedWidth: number,
+  requestedDepth: number,
+): number {
+  return (width / requestedWidth) * (depth / requestedDepth);
+}
+
+interface ExactBinaryFraction {
+  numerator: bigint;
+  exponent: number;
+}
+
+function exactBinaryFraction(value: number): ExactBinaryFraction {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, value, false);
+  const bits = view.getBigUint64(0, false);
+  const sign = bits >> 63n ? -1n : 1n;
+  const exponentBits = Number((bits >> 52n) & 0x7ffn);
+  const fraction = bits & ((1n << 52n) - 1n);
+  return exponentBits === 0
+    ? { numerator: sign * fraction, exponent: -1074 }
+    : {
+        numerator: sign * ((1n << 52n) | fraction),
+        exponent: exponentBits - 1023 - 52,
+      };
+}
+
+function addExactBinaryFractions(
+  left: ExactBinaryFraction,
+  right: ExactBinaryFraction,
+): ExactBinaryFraction {
+  const exponent = Math.min(left.exponent, right.exponent);
+  return {
+    numerator:
+      (left.numerator << BigInt(left.exponent - exponent)) +
+      (right.numerator << BigInt(right.exponent - exponent)),
+    exponent,
+  };
+}
+
+function compareExactBinaryFractions(
+  left: ExactBinaryFraction,
+  right: ExactBinaryFraction,
+): number {
+  const exponent = Math.min(left.exponent, right.exponent);
+  const leftNumerator = left.numerator << BigInt(left.exponent - exponent);
+  const rightNumerator = right.numerator << BigInt(right.exponent - exponent);
+  return leftNumerator < rightNumerator
+    ? -1
+    : leftNumerator > rightNumerator
+      ? 1
+      : 0;
+}
+
+function chamberAreasExceedDesignArea(
+  areas: readonly number[],
+  width: number,
+  depth: number,
+): boolean {
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(depth) ||
+    width <= 0 ||
+    depth <= 0 ||
+    areas.some((area) => !Number.isFinite(area) || area < 0)
+  ) {
+    return false;
+  }
+  const exactSum = areas
+    .map(exactBinaryFraction)
+    .reduce(addExactBinaryFractions, { numerator: 0n, exponent: 0 });
+  const exactProduct = (() => {
+    const left = exactBinaryFraction(width);
+    const right = exactBinaryFraction(depth);
+    return {
+      numerator: left.numerator * right.numerator,
+      exponent: left.exponent + right.exponent,
+    };
+  })();
+  return compareExactBinaryFractions(exactSum, exactProduct) > 0;
+}
+
+function aspectRatioDeviation(
+  width: number,
+  depth: number,
+  requestedWidth: number,
+  requestedDepth: number,
+): number {
+  return Math.abs(
+    Math.log(width) -
+      Math.log(depth) -
+      Math.log(requestedWidth) +
+      Math.log(requestedDepth),
+  );
+}
+
 export type TopologyDimensionsResult =
   | {
       status: "selected";
@@ -29,6 +128,7 @@ export type TopologyDimensionsResult =
       columns: number;
       nodeCount: number;
       allocation: PhysicalAllocation;
+      allocationOptimality: "proven-optimal" | "best-known";
     }
   | { status: "infeasible"; message: string }
   | { status: "resource-limit"; message: string };
@@ -38,41 +138,42 @@ function compareDimensions(
     nodeCount: number;
     minimumAxisUtilization: number;
     areaUtilization: number;
+    widthDisparity: number;
     aspectDifference: number;
   },
   right: {
     nodeCount: number;
     minimumAxisUtilization: number;
     areaUtilization: number;
+    widthDisparity: number;
     aspectDifference: number;
   },
 ): number {
-  return (
-    compareAllocationQuality(left, right) || left.nodeCount - right.nodeCount
-  );
+  return compareAllocationQuality(left, right);
 }
 
 function compareAllocationQuality(
   left: {
     minimumAxisUtilization: number;
     areaUtilization: number;
+    nodeCount: number;
+    widthDisparity: number;
     aspectDifference: number;
   },
   right: {
     minimumAxisUtilization: number;
     areaUtilization: number;
+    nodeCount: number;
+    widthDisparity: number;
     aspectDifference: number;
   },
 ): number {
   return (
     right.minimumAxisUtilization - left.minimumAxisUtilization ||
     right.areaUtilization - left.areaUtilization ||
-    (Math.abs(left.aspectDifference - right.aspectDifference) <=
-    8 *
-      Number.EPSILON *
-      Math.max(1, left.aspectDifference, right.aspectDifference)
-      ? 0
-      : left.aspectDifference - right.aspectDifference)
+    right.nodeCount - left.nodeCount ||
+    left.widthDisparity - right.widthDisparity ||
+    left.aspectDifference - right.aspectDifference
   );
 }
 function gridTopology(
@@ -99,32 +200,6 @@ function gridTopology(
   return { mode, seed: "topology-sizing-feasibility", nodes, edges };
 }
 
-function allGridEdges(rows: number, columns: number): TopologyEdge[] {
-  const edges: TopologyEdge[] = [];
-  for (let row = 0; row < rows; row += 1) {
-    for (let column = 0; column < columns; column += 1) {
-      const from = `node-${row}-${column}`;
-      if (column + 1 < columns) {
-        edges.push({
-          id: `sizing-horizontal-${row}-${column}`,
-          from,
-          to: `node-${row}-${column + 1}`,
-          kind: "corridor",
-        });
-      }
-      if (row + 1 < rows) {
-        edges.push({
-          id: `sizing-vertical-${row}-${column}`,
-          from,
-          to: `node-${row + 1}-${column}`,
-          kind: "corridor",
-        });
-      }
-    }
-  }
-  return edges;
-}
-
 function* gridAllocations(
   configuration: ConfigurationSnapshot,
   rows: number,
@@ -139,15 +214,14 @@ function* gridAllocations(
     return { complete: false, budgetExceeded: false };
   }
 
-  const edges = allGridEdges(rows, columns);
-  const allOpenTopology = gridTopology(config.topology, rows, columns, edges);
-  const chamberAssignments = assignChambersToTopology(
-    configuration,
-    allOpenTopology,
-  );
-  if (!chamberAssignments) return { complete: true, budgetExceeded: false };
+  const allocationTopology = gridTopology(config.topology, rows, columns, []);
+  const chamberAssignments =
+    enabledChambers.length === 0
+      ? []
+      : assignChambersToTopology(configuration, allocationTopology);
+  if (!chamberAssignments) return { complete: false, budgetExceeded: false };
   const allocations = enumeratePhysicalGridAllocations(
-    allOpenTopology,
+    allocationTopology,
     config,
     chamberAssignments,
     MAX_ALLOCATION_COMBINATIONS_PER_GRID,
@@ -157,7 +231,10 @@ function* gridAllocations(
     yield next.value;
     next = allocations.next();
   }
-  return next.value;
+  return {
+    complete: next.value.complete && enabledChambers.length === 0,
+    budgetExceeded: next.value.budgetExceeded,
+  };
 }
 
 export function deriveTopologyDimensions(
@@ -179,6 +256,10 @@ export function deriveTopologyDimensions(
 
   const clearWidth =
     config.uniformCorridorWidthMeters ?? config.minimumPassageWidthMeters;
+  const maximumOrdinaryCorridorWidth =
+    config.uniformCorridorWidthMeters === null
+      ? effectiveMaximumOrdinaryCorridorWidthMeters(config)
+      : Number.POSITIVE_INFINITY;
   const requiredCellSpan = clearWidth + config.wallThicknessMeters;
   if (
     !Number.isFinite(requiredCellSpan) ||
@@ -206,14 +287,14 @@ export function deriveTopologyDimensions(
       "No rectangular topology with at least two rows and columns fits the physical dimensions.",
     );
   }
-  const requestedChamberArea = configuration.chambers.reduce(
-    (total, chamber) =>
-      total + (chamber.enabled ? chamber.areaMetersSquared : 0),
-    0,
-  );
   if (
-    requestedChamberArea >
-    config.widthMeters * config.depthMeters + GEOMETRY_EPSILON_METERS
+    chamberAreasExceedDesignArea(
+      configuration.chambers
+        .filter((chamber) => chamber.enabled)
+        .map((chamber) => chamber.areaMetersSquared),
+      config.widthMeters,
+      config.depthMeters,
+    )
   ) {
     return infeasible(
       "The requested nonoverlapping chamber areas exceed the available design area.",
@@ -278,6 +359,7 @@ export function deriveTopologyDimensions(
     nodeCount: number;
     minimumAxisUtilization: number;
     areaUtilization: number;
+    widthDisparity: number;
     aspectDifference: number;
     allocation: PhysicalAllocation;
   } | null = null;
@@ -290,9 +372,33 @@ export function deriveTopologyDimensions(
     nodeCount: number;
     minimumAxisUtilization: number | null;
     areaUtilization: number | null;
+    widthDisparity: number | null;
     aspectDifference: number | null;
   }> = [];
+  const unresolvedReasons: string[] = [];
   let searchIncomplete = false;
+  const selectedResult = (
+    allocationOptimality: "proven-optimal" | "best-known",
+  ): TopologyDimensionsResult => {
+    if (!best) {
+      throw new Error("Cannot publish an allocation before one is validated.");
+    }
+    return {
+      status: "selected",
+      rows: best.rows,
+      columns: best.columns,
+      nodeCount: best.nodeCount,
+      allocation: best.allocation,
+      allocationOptimality,
+    };
+  };
+  const boundedResult = (message: string): TopologyDimensionsResult =>
+    best
+      ? selectedResult("best-known")
+      : {
+          status: "resource-limit",
+          message,
+        };
   const grids: Array<{ rows: number; columns: number; nodeCount: number }> = [];
   for (let rows = 2; rows <= maxRows; rows += 1) {
     for (let columns = 2; columns <= maxColumns; columns += 1) {
@@ -302,7 +408,8 @@ export function deriveTopologyDimensions(
       }
     }
   }
-  const approximateAllocation = ({
+  // This estimate orders search only; it is never used to prune a candidate.
+  const estimateAllocationForSearchOrder = ({
     rows,
     columns,
   }: {
@@ -317,44 +424,22 @@ export function deriveTopologyDimensions(
               (maximum + GEOMETRY_EPSILON_METERS) /
                 config.constructionIncrementMeters,
             ) * config.constructionIncrementMeters;
-      const minimumCorridorWidth =
-        config.constructionIncrementMeters === null
-          ? config.minimumPassageWidthMeters
-          : Math.ceil(
-              (config.minimumPassageWidthMeters - GEOMETRY_EPSILON_METERS) /
-                config.constructionIncrementMeters,
-            ) * config.constructionIncrementMeters;
       const verticalCorridorWidth = quantize(
         Math.min(
           (config.widthMeters - config.wallThicknessMeters) / columns -
             config.wallThicknessMeters,
           maximumChamberWidth,
+          maximumOrdinaryCorridorWidth,
         ),
       );
-      let horizontalCorridorWidth = quantize(
+      const horizontalCorridorWidth = quantize(
         Math.min(
           (config.depthMeters - config.wallThicknessMeters) / rows -
             config.wallThicknessMeters,
           maximumChamberWidth,
+          maximumOrdinaryCorridorWidth,
         ),
       );
-      if (
-        Math.abs(verticalCorridorWidth - horizontalCorridorWidth) <
-        GEOMETRY_EPSILON_METERS
-      ) {
-        const available = verticalCorridorWidth - minimumCorridorWidth;
-        const variation =
-          config.constructionIncrementMeters === null
-            ? Math.min(available, verticalCorridorWidth * 0.1)
-            : available >=
-                config.constructionIncrementMeters - GEOMETRY_EPSILON_METERS
-              ? config.constructionIncrementMeters
-              : 0;
-        horizontalCorridorWidth = Math.max(
-          minimumCorridorWidth,
-          horizontalCorridorWidth - variation,
-        );
-      }
       const width =
         columns * (verticalCorridorWidth + config.wallThicknessMeters) +
         config.wallThicknessMeters;
@@ -368,10 +453,20 @@ export function deriveTopologyDimensions(
           width / config.widthMeters,
           depth / config.depthMeters,
         ),
-        areaUtilization:
-          (width * depth) / (config.widthMeters * config.depthMeters),
-        aspectDifference: Math.abs(
-          Math.log(width / depth / (config.widthMeters / config.depthMeters)),
+        areaUtilization: areaUtilization(
+          width,
+          depth,
+          config.widthMeters,
+          config.depthMeters,
+        ),
+        widthDisparity: Math.abs(
+          verticalCorridorWidth - horizontalCorridorWidth,
+        ),
+        aspectDifference: aspectRatioDeviation(
+          width,
+          depth,
+          config.widthMeters,
+          config.depthMeters,
         ),
       };
     }
@@ -383,6 +478,7 @@ export function deriveTopologyDimensions(
         (config.depthMeters - config.wallThicknessMeters) / rows -
           config.wallThicknessMeters,
         maximumChamberWidth,
+        maximumOrdinaryCorridorWidth,
       );
     const corridorWidth =
       config.constructionIncrementMeters === null
@@ -404,10 +500,18 @@ export function deriveTopologyDimensions(
         width / config.widthMeters,
         depth / config.depthMeters,
       ),
-      areaUtilization:
-        (width * depth) / (config.widthMeters * config.depthMeters),
-      aspectDifference: Math.abs(
-        Math.log(width / depth / (config.widthMeters / config.depthMeters)),
+      areaUtilization: areaUtilization(
+        width,
+        depth,
+        config.widthMeters,
+        config.depthMeters,
+      ),
+      widthDisparity: 0,
+      aspectDifference: aspectRatioDeviation(
+        width,
+        depth,
+        config.widthMeters,
+        config.depthMeters,
       ),
     };
   };
@@ -418,20 +522,14 @@ export function deriveTopologyDimensions(
   grids.sort(
     (left, right) =>
       compareLayouts(
-        { ...left, ...approximateAllocation(left) },
-        { ...right, ...approximateAllocation(right) },
+        { ...left, ...estimateAllocationForSearchOrder(left) },
+        { ...right, ...estimateAllocationForSearchOrder(right) },
       ) ||
       left.rows - right.rows ||
       left.columns - right.columns,
   );
   for (const grid of grids) {
     const { rows, columns, nodeCount } = grid;
-    if (
-      best &&
-      compareAllocationQuality(approximateAllocation(grid), best) > 0
-    ) {
-      break;
-    }
     const maximumCorridorWidth =
       config.uniformCorridorWidthMeters ??
       Math.min(
@@ -440,6 +538,7 @@ export function deriveTopologyDimensions(
         (config.depthMeters - config.wallThicknessMeters) / rows -
           config.wallThicknessMeters,
         maximumChamberWidth,
+        maximumOrdinaryCorridorWidth,
       );
     const feasibleCorridorWidth =
       config.constructionIncrementMeters === null
@@ -451,11 +550,9 @@ export function deriveTopologyDimensions(
     if (feasibleCorridorWidth < clearWidth - GEOMETRY_EPSILON_METERS) continue;
     evaluatedCells += nodeCount;
     if (evaluatedCells > MAX_GRID_CELL_EVALUATIONS) {
-      return {
-        status: "resource-limit",
-        message:
-          "Topology sizing exceeded its bounded physical-feasibility evaluation limit.",
-      };
+      return boundedResult(
+        "Topology sizing exceeded its bounded physical-feasibility evaluation limit.",
+      );
     }
     const allocations = gridAllocations(configuration, rows, columns);
     let next = allocations.next();
@@ -463,11 +560,9 @@ export function deriveTopologyDimensions(
       const allocation = next.value;
       evaluatedAllocations += 1;
       if (evaluatedAllocations > MAX_ALLOCATION_EVALUATIONS) {
-        return {
-          status: "resource-limit",
-          message:
-            "Topology sizing exceeded its bounded physical-allocation evaluation limit.",
-        };
+        return boundedResult(
+          "Topology sizing exceeded its bounded physical-allocation evaluation limit.",
+        );
       }
       if (allocation.activeNodeCount < config.targetTopologyNodes) {
         next = allocations.next();
@@ -481,15 +576,20 @@ export function deriveTopologyDimensions(
           allocation.widthMeters / config.widthMeters,
           allocation.depthMeters / config.depthMeters,
         ),
-        areaUtilization:
-          (allocation.widthMeters * allocation.depthMeters) /
-          (config.widthMeters * config.depthMeters),
-        aspectDifference: Math.abs(
-          Math.log(
-            allocation.widthMeters /
-              allocation.depthMeters /
-              (config.widthMeters / config.depthMeters),
-          ),
+        areaUtilization: areaUtilization(
+          allocation.widthMeters,
+          allocation.depthMeters,
+          config.widthMeters,
+          config.depthMeters,
+        ),
+        widthDisparity:
+          allocation.corridorWidthRangeMeters[1] -
+          allocation.corridorWidthRangeMeters[0],
+        aspectDifference: aspectRatioDeviation(
+          allocation.widthMeters,
+          allocation.depthMeters,
+          config.widthMeters,
+          config.depthMeters,
         ),
         allocation,
       };
@@ -512,16 +612,20 @@ export function deriveTopologyDimensions(
         exitNodeId: allocation.endpointPlacement.resolved.exit.nodeId,
       });
       if (topology.generationIssue) {
+        if (topology.generationStatus !== "proven-infeasible") {
+          unproven.push(candidate);
+          unresolvedReasons.push(
+            `${rows}x${columns}: ${topology.generationIssue}`,
+          );
+        }
         next = allocations.next();
         continue;
       }
       physicalChecks += 1;
       if (physicalChecks > MAX_PHYSICAL_CHECKS) {
-        return {
-          status: "resource-limit",
-          message:
-            "Topology sizing exceeded its bounded physical-allocation verification limit.",
-        };
+        return boundedResult(
+          "Topology sizing exceeded its bounded physical-allocation verification limit.",
+        );
       }
       const construction = constructAllocatedGeometry(
         topology,
@@ -529,7 +633,12 @@ export function deriveTopologyDimensions(
         allocation,
         [],
       );
-      if (construction.geometry) {
+      if (!construction.geometry) {
+        unproven.push(candidate);
+        unresolvedReasons.push(
+          `${rows}x${columns}: allocated geometry construction rejected the generated topology`,
+        );
+      } else {
         const physical = validatePhysicalCandidate(
           topology,
           construction.geometry,
@@ -537,27 +646,23 @@ export function deriveTopologyDimensions(
         );
         if (physical.status === "valid") {
           best = candidate;
-        } else if (
-          physical.status === "incomplete" &&
-          !physical.navigation.issues.some(
-            (issue) => issue.code === "invalid-endpoint",
-          )
-        ) {
+        } else {
           unproven.push(candidate);
+          unresolvedReasons.push(
+            `${rows}x${columns}: generated topology failed physical validation: ${
+              physical.navigation.issues
+                .map((issue) => issue.message)
+                .join("; ") || physical.status
+            }`,
+          );
         }
-      } else if (
-        construction.issues.some((issue) => issue.code === "invalid-grid")
-      ) {
-        unproven.push(candidate);
       }
       next = allocations.next();
     }
     if (next.value.budgetExceeded) {
-      return {
-        status: "resource-limit",
-        message:
-          "Topology sizing exceeded its bounded physical-allocation combination limit.",
-      };
+      return boundedResult(
+        "Topology sizing exceeded its bounded physical-allocation combination limit.",
+      );
     }
     if (!next.value.complete) searchIncomplete = true;
     if (!next.value.complete)
@@ -568,48 +673,43 @@ export function deriveTopologyDimensions(
         minimumAxisUtilization: null,
         areaUtilization: null,
         aspectDifference: null,
+        widthDisparity: null,
       });
+    if (!next.value.complete) {
+      unresolvedReasons.push(
+        `${rows}x${columns}: physical allocation enumeration was incomplete`,
+      );
+    }
   }
 
   if (!best) {
-    return searchIncomplete
+    return searchIncomplete || unproven.length > 0
       ? {
           status: "resource-limit",
-          message:
-            "The current bounded physical-allocation search cannot establish whether a layout meets the requested target.",
+          message: `The current bounded physical-allocation search cannot establish whether a layout meets the requested target. ${unresolvedReasons.slice(0, 3).join(" | ")}`,
         }
       : infeasible(
           "No locally reserved topology layout meets the minimum active-node target and physical constraints.",
         );
   }
-  if (
-    unproven.some(
-      (candidate) =>
-        candidate.minimumAxisUtilization === null ||
-        candidate.areaUtilization === null ||
-        candidate.aspectDifference === null ||
-        compareLayouts(
-          {
-            ...candidate,
-            minimumAxisUtilization: candidate.minimumAxisUtilization,
-            areaUtilization: candidate.areaUtilization,
-            aspectDifference: candidate.aspectDifference,
-          },
-          best,
-        ) <= 0,
-    )
-  ) {
-    return {
-      status: "resource-limit",
-      message:
-        "The current bounded physical-allocation search cannot establish an optimal layout.",
-    };
-  }
-  return {
-    status: "selected",
-    rows: best.rows,
-    columns: best.columns,
-    nodeCount: best.nodeCount,
-    allocation: best.allocation,
-  };
+  const hasUnresolvedHigherRankedAllocation = unproven.some(
+    (candidate) =>
+      candidate.minimumAxisUtilization === null ||
+      candidate.areaUtilization === null ||
+      candidate.widthDisparity === null ||
+      candidate.aspectDifference === null ||
+      compareLayouts(
+        {
+          ...candidate,
+          minimumAxisUtilization: candidate.minimumAxisUtilization,
+          areaUtilization: candidate.areaUtilization,
+          widthDisparity: candidate.widthDisparity,
+          aspectDifference: candidate.aspectDifference,
+        },
+        best,
+      ) <= 0,
+  );
+  return selectedResult(
+    hasUnresolvedHigherRankedAllocation ? "best-known" : "proven-optimal",
+  );
 }

@@ -10,6 +10,18 @@ export interface ValidationIssue {
   message: string;
 }
 
+export function effectiveMaximumOrdinaryCorridorWidthMeters(
+  config: Pick<
+    MazeConfig,
+    "minimumPassageWidthMeters" | "maximumOrdinaryCorridorWidthMeters"
+  >,
+): number {
+  return (
+    config.maximumOrdinaryCorridorWidthMeters ??
+    config.minimumPassageWidthMeters * 2
+  );
+}
+
 export function validateMazeConfig(config: MazeConfig): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   if (!["mm", "cm", "m", "km", "in", "ft", "yd", "mi"].includes(config.units)) {
@@ -46,6 +58,18 @@ export function validateMazeConfig(config: MazeConfig): ValidationIssue[] {
     issues.push({
       field: "minimum-passage",
       message: "Minimum passage width must be a positive finite value.",
+    });
+  }
+  if (
+    config.maximumOrdinaryCorridorWidthMeters !== null &&
+    (!Number.isFinite(config.maximumOrdinaryCorridorWidthMeters) ||
+      config.maximumOrdinaryCorridorWidthMeters <
+        config.minimumPassageWidthMeters)
+  ) {
+    issues.push({
+      field: "maximum-ordinary-corridor-width",
+      message:
+        "Maximum ordinary corridor width must be finite and at least the minimum passage width.",
     });
   }
   if (

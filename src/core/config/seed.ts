@@ -109,6 +109,7 @@ export function deriveCandidateId(
       config.solvabilityMode,
       config.wallThicknessMeters,
       config.minimumPassageWidthMeters,
+      config.maximumOrdinaryCorridorWidthMeters,
       config.constructionIncrementMeters,
       config.uniformCorridorWidthMeters,
       config.targetTopologyNodes,

@@ -1006,7 +1006,48 @@ describe("physical grid allocation", () => {
     );
   });
 
-  it("constructs deterministic nonuniform widths on both passage axes", () => {
+  it("caps nonuniform clear widths at wall surfaces but leaves uniform width exact", () => {
+    const topology = generateIntendedTopology({
+      rows: 2,
+      columns: 2,
+      mode: "maze",
+      seed: "maximum-ordinary-width",
+    });
+    const cappedConfig = {
+      ...DEFAULT_MAZE_CONFIG,
+      uniformCorridorWidthMeters: null,
+      maximumOrdinaryCorridorWidthMeters: 1.5,
+    };
+    const allocation = allocatePhysicalGrid(topology, cappedConfig, []);
+    if (!allocation) throw new Error("Expected capped nonuniform allocation");
+    expect(allocation.corridorWidthRangeMeters).toEqual([1.5, 1.5]);
+    expect(allocation.horizontalCorridorWidthMeters).toBeLessThanOrEqual(1.5);
+    expect(allocation.verticalCorridorWidthMeters).toBeLessThanOrEqual(1.5);
+
+    const construction = constructAllocatedGeometry(
+      topology,
+      cappedConfig,
+      allocation,
+      [],
+    );
+    if (!construction.geometry)
+      throw new Error("Expected capped physical geometry");
+    const x = allocation.columnBoundaries[1];
+    const y = allocation.rowCenters[0];
+    expect(wallContains(construction.geometry, { x, y: y - 0.74 })).toBe(false);
+    expect(wallContains(construction.geometry, { x, y: y + 0.74 })).toBe(false);
+    expect(wallContains(construction.geometry, { x, y: y - 0.76 })).toBe(true);
+    expect(wallContains(construction.geometry, { x, y: y + 0.76 })).toBe(true);
+
+    const uniformConfig = {
+      ...cappedConfig,
+      uniformCorridorWidthMeters: 2,
+    };
+    const uniformAllocation = allocatePhysicalGrid(topology, uniformConfig, []);
+    expect(uniformAllocation?.corridorWidthRangeMeters).toEqual([2, 2]);
+  });
+
+  it("keeps equal widths eligible when uniform-width mode is disabled", () => {
     const config = {
       ...DEFAULT_MAZE_CONFIG,
       widthMeters: 40,
@@ -1034,19 +1075,10 @@ describe("physical grid allocation", () => {
       throw new Error("Expected passages on both axes");
     const allocation = allocatePhysicalGrid(topology, config, []);
     if (!allocation) throw new Error("Expected nonuniform allocation");
-    expect(allocation.horizontalCorridorWidthMeters).not.toBe(
+    expect(allocation.horizontalCorridorWidthMeters).toBe(
       allocation.verticalCorridorWidthMeters,
     );
-    expect(allocation.corridorWidthRangeMeters).toEqual([
-      Math.min(
-        allocation.horizontalCorridorWidthMeters,
-        allocation.verticalCorridorWidthMeters,
-      ),
-      Math.max(
-        allocation.horizontalCorridorWidthMeters,
-        allocation.verticalCorridorWidthMeters,
-      ),
-    ]);
+    expect(allocation.corridorWidthRangeMeters).toEqual([2, 2]);
     for (const width of [
       allocation.horizontalCorridorWidthMeters,
       allocation.verticalCorridorWidthMeters,

@@ -91,6 +91,40 @@ The sidebar SHALL expose design area and units, topology, orthogonal wall geomet
 - **WHEN** the user edits wall thickness, minimum passage width, optional uniform corridor width, construction increment, or an individual chamber's enablement or area
 - **THEN** only pending configuration SHALL change and the existing validation and physical constraints SHALL remain in force
 
+### Requirement: Maximum ordinary passage width is configurable
+
+The submitted configuration SHALL carry an optional maximum ordinary clear passage width in canonical meters.
+
+#### Scenario: The default maximum follows the minimum
+
+- **WHEN** the user changes minimum passage width without overriding the maximum
+- **THEN** the effective nonuniform maximum SHALL remain exactly twice the new minimum
+- **AND** that derived default SHALL remain active until explicitly overridden
+
+#### Scenario: The maximum is explicitly overridden
+
+- **WHEN** the user supplies a valid maximum ordinary passage width
+- **THEN** the pending configuration and immutable submitted snapshot SHALL preserve that value independently of later minimum-width edits
+
+#### Scenario: An explicit maximum is validated
+
+- **WHEN** an explicit maximum is non-finite, non-positive, or below minimum passage width
+- **THEN** configuration validation SHALL reject it with an actionable error before generation and SHALL NOT clamp or relax either value
+
+#### Scenario: Uniform width remains exact
+
+- **WHEN** exact uniform-width mode is enabled
+- **THEN** the configured uniform clear width SHALL be preserved exactly and the nonuniform maximum SHALL NOT alter it
+
+### Requirement: Default maximum width is derived
+
+Unless explicitly overridden, the effective maximum ordinary clear passage width SHALL be twice the configured minimum passage width. This derived value SHALL follow changes to the minimum passage width.
+
+#### Scenario: The configured maximum is used
+
+- **WHEN** a nonuniform design is generated
+- **THEN** its independently measured ordinary clear passage widths SHALL not exceed the effective maximum, while chamber interiors and localized junction/turning expansions remain subject to their own physical validation
+
 ### Requirement: Seed mode is explicit
 
 Pending configuration SHALL distinguish random and fixed base-seed modes, with random as the default. A generation job SHALL use a fresh random base seed or the supplied fixed seed, resolve that choice before snapshotting, and retain the resolved seed in the immutable job and rendered configuration.

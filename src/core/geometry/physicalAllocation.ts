@@ -4,6 +4,7 @@ import type { ChamberAssignment } from "./orthogonalConstruction";
 import type { ResolvedEndpointPair } from "./endpoints";
 import { resolvePerimeterEndpoints } from "./endpoints";
 import { GEOMETRY_EPSILON_METERS } from "./precision";
+import { effectiveMaximumOrdinaryCorridorWidthMeters } from "../config/validation";
 
 interface CellCoordinate {
   row: number;
@@ -251,13 +252,19 @@ export function* enumeratePhysicalGridAllocations(
         : maximum,
     Number.POSITIVE_INFINITY,
   );
+  const maximumOrdinaryCorridorWidth =
+    config.uniformCorridorWidthMeters === null
+      ? effectiveMaximumOrdinaryCorridorWidthMeters(config)
+      : Number.POSITIVE_INFINITY;
   const maximumVerticalWidth = Math.min(
     (config.widthMeters - wallThickness) / columns - wallThickness,
     chamberWidthLimit,
+    maximumOrdinaryCorridorWidth,
   );
   const maximumHorizontalWidth = Math.min(
     (config.depthMeters - wallThickness) / rows - wallThickness,
     chamberWidthLimit,
+    maximumOrdinaryCorridorWidth,
   );
   const feasibleWidth = (maximum: number) =>
     increment === null
@@ -265,24 +272,8 @@ export function* enumeratePhysicalGridAllocations(
       : Math.floor((maximum + GEOMETRY_EPSILON_METERS) / increment) * increment;
   const verticalCorridorWidth =
     config.uniformCorridorWidthMeters ?? feasibleWidth(maximumVerticalWidth);
-  let horizontalCorridorWidth =
+  const horizontalCorridorWidth =
     config.uniformCorridorWidthMeters ?? feasibleWidth(maximumHorizontalWidth);
-  if (
-    config.uniformCorridorWidthMeters === null &&
-    Math.abs(verticalCorridorWidth - horizontalCorridorWidth) <=
-      GEOMETRY_EPSILON_METERS
-  ) {
-    const availableVariation = verticalCorridorWidth - minimumCorridorWidth;
-    const variation =
-      increment === null
-        ? Math.min(availableVariation, verticalCorridorWidth * 0.1)
-        : availableVariation >= increment - GEOMETRY_EPSILON_METERS
-          ? increment
-          : 0;
-    if (variation > GEOMETRY_EPSILON_METERS) {
-      horizontalCorridorWidth -= variation;
-    }
-  }
   const corridorWidthRangeMeters: [number, number] = [
     Math.min(verticalCorridorWidth, horizontalCorridorWidth),
     Math.max(verticalCorridorWidth, horizontalCorridorWidth),

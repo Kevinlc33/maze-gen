@@ -1044,6 +1044,7 @@ export function createCandidatePipeline(options: CandidatePipelineOptions) {
                 publishedVerification,
                 publishedVerification.provenance,
               ),
+            allocationOptimality: dimensions.allocationOptimality,
           },
           geometry: publishedState?.geometry ?? geometry,
           topology: publishedState?.topology ?? result.topology,
