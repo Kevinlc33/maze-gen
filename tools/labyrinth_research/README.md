@@ -142,6 +142,109 @@ synthetic interface IDs describe raw boundary-cell pairs, not physical wall
 clearance. The Z3 query has a 5 s per-query timeout; `unknown` is never treated
 as infeasibility. No result is integrated into production.
 
+Run the executable path-first variable-rectangle constructor:
+
+```powershell
+node --test tools\labyrinth_research\variable_rectangle_constructor.test.mjs
+node tools\labyrinth_research\variable_rectangle_research.mjs --smoke
+node tools\labyrinth_research\variable_rectangle_research.mjs --matrix
+node tools\labyrinth_research\variable_rectangle_research.mjs --505-diversity
+```
+
+For parity-compatible hosts, the constructor starts from an uncontracted
+physical allocation, obtains a seeded fixed-endpoint Hamiltonian path, and
+contracts only internal rectangular path intervals whose chamber floor and
+wall reservation match the same host cells. It constructs production geometry
+and independently reconstructs physical navigation. For the supported
+parity-obstructed odd-rectangle, one-chamber cases, a seed-selected
+central-column chamber patch joins fixed-endpoint rectangular bands and
+splices in two chamber-bearing cycle patches at matching grid interfaces. It
+verifies the complete contracted path before constructing and independently
+validating physical geometry; no post-reservation global path search or
+additional reservation trials are used. The chamber floor size may deviate
+from its preference target to realize the patch and the deviation is
+reported. The bounded reservation fallback remains only for unsupported
+constructive domains. No ordinary rectangle parity rule is applied to a
+non-bipartite contracted graph.
+
+The harness reports actual clear dimensions, preference deviations,
+utilization, active nodes, invariants, timing and process memory. `--smoke`
+asserts physically valid small and medium path-first regressions. `--matrix`
+retains the 505-node, 1,513-node, 733-node, multi-chamber, 80 × 120, 160 × 80
+and exact-live-seed cases, and asserts the established 80 × 120 result remains
+valid. It also requires all five direct parity-aware cases to remain physically
+valid without global post-reservation search, and checks that the exact live
+three-chamber seed remains an explicit no-candidate `resource-limit`.
+`--505-diversity` independently runs ten seeds on both 505-node layouts
+without shared history or prior-edge exclusions and asserts ten distinct,
+physically valid edge sets per layout. A physically validated candidate with
+incomplete preference exploration is reported as `best-known`; `resource-limit`
+without a candidate is not an infeasibility result. The prototype does not
+prove general feasibility or integrate with production. It does not impose an
+aggregate chamber-share cap. Synchronous production construction and physical
+validation do not support cancellation.
+
+Run the bounded two- and three-chamber module constructor and its independent
+seed-diversity checks:
+
+```powershell
+node tools\labyrinth_research\variable_rectangle_research.mjs --multi-chamber
+node tools\labyrinth_research\variable_rectangle_research.mjs --multi-chamber-diversity
+```
+
+The module constructor composes rectangular chamber-bearing strips through
+full-width Hamilton-path bands. It uses even-area rectangular side cycles with
+local edge splices, wall-clearance chamber ports, and explicit adjacent grid
+interfaces. The contracted path checker verifies exact node coverage, fixed
+endpoints, degree, connectivity and each actual cell interface; every reported
+candidate also passes production geometry construction and independent
+physical navigation. It does not require a Hamiltonian lift through chamber
+floor cells or use global post-reservation path discovery. The current bounded
+class requires at least three chamber rows per chamber and four rows per band
+on odd-width hosts. Consequently, the exact 21 × 11 live three-chamber seed is
+reported as `unsupported-constructive-domain` by this template (25 minimum
+rows required, 21 available); this is not an allocation infeasibility result.
+Other construction increments, corridor-width classes and endpoint placements
+are not established by these cases.
+
+At baseline `5eed629ff56f6d47c56e47d0aaa7d580bdff2da4`, the legacy 80 × 80
+two-chamber 25 × 20 host produced 478 physically validated nodes at 41 × 51 m
+(32.671875% area utilization). The high-utilization 39 × 39 host produced
+1,502 nodes at 79 × 79 m (97.515625% area and 98.75% minimum-axis
+utilization), satisfying its 1,500-node target. The exact live three-chamber
+seed on that 39 × 39 host produced 1,497 nodes at the same occupied dimensions
+and utilization. All three are `best-known`, not preference-optimal. On each
+high-utilization request, ten independent fixed seeds yielded 10/10 physically
+valid, distinct canonical edge sets; mean pairwise Jaccard distance was
+0.549138 for two chambers and 0.566977 for three chambers. The 21 × 11
+unsupported case and all acceptance/review gates remain open; no production
+integration is authorized.
+
+Run the earlier fixed-area sizing diagnostics (not a flexible constructor):
+
+```powershell
+.venv-math\Scripts\python.exe tools\labyrinth_research\flexible_chamber_construction.py
+node tools\labyrinth_research\flexible_chambers.mjs --matrix-core
+node tools\labyrinth_research\flexible_chambers.mjs --matrix-acceptance
+node tools\labyrinth_research\flexible_chambers.mjs --seed-diversity
+node tools\labyrinth_research\flexible_chambers.mjs --fixed-geometry --nonuniform-only
+```
+
+The Python prototype checks a conditional chamber-path insertion proof, a
+2 × 2 chamber insertion witness, noncontiguous-contraction and one-interface
+counterexamples, and exact-rational construction-increment quantization
+samples. The Node harness uses production allocation, geometry construction,
+and independent physical-navigation validation, while keeping the proposed
+relative categories outside production configuration. The category factors
+are explicitly research inputs, not approved thresholds. Each seed run is
+independent and does not exclude prior edge sets. Synchronous production
+sizing/generation currently has no cancellation input; the harness reports
+cancellation as unsupported rather than simulating it. Outputs are research
+evidence only and do not close acceptance gates or integrate a constructor.
+The results, proposed formulas/ranking, F-136/F-137 corrections, and open
+limitations are recorded in
+[the flexible chamber sizing report](./flexible_chamber_sizing_report.md).
+
 Run the bounded multi-segment boundary-state composition oracle:
 
 ```powershell

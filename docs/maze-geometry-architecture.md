@@ -1352,6 +1352,28 @@ The new boundary-state oracle was not run as a candidate constructor on those ph
 
 **Recommendation and gates.** Do not expand the frontier width, state cap, placement count, local-call cap or candidate budget. The limiting issue is not a counterexample to Hamilton-path existence; it is that exact port-pairing composition must preserve global connectivity across growing separators, while no complete bounded-port grammar for the actual contracted chamber graphs has been established. A materially different next research direction is a global degree-constrained Hamilton-path branch-and-cut/CP-SAT oracle over the actual allocated contracted graph, with only physically eligible chamber interfaces admitted, seeded edge costs for diversity, dynamically added subtour/connectivity cuts, and the existing fixed resource/cancellation outcome contract. Use independent exhaustive/Z3 fixtures first and keep solver `unknown`/timeout as unresolved; require the existing independent physical validator for every candidate. This is a proposal for research, not an approved production design. The exact chamber-area correction remains accepted as previously recorded; this follow-up provides no new evidence about it and does not reopen or close its existing acceptance gate. F-135, F-133 and all other acceptance/review gates remain open; stop for independent review.
 
+#### Parity-aware chamber composition follow-up (baseline `27eca724`)
+
+**F-139 normative audit.** A chamber is one active logical node; the geometry-generation contract requires independently established physical navigation through constructed geometry, but does not require the unicursal path to visit every underlying chamber floor cell in a Hamiltonian order. Requiring a Hamiltonian lift through all chamber cells is therefore a proof-specific sufficient condition, not a product requirement. The retained finite counterexample is a 4 × 4 grid with its central 2 × 2 cells contracted: the 13-node simple quotient has a verified fixed-endpoint Hamilton path using same-color raw interface cells, although parity rules out a Hamilton lift through all four raw chamber cells between those ports. This supports removing the lift gate while retaining quotient coverage, exact interfaces and independent physical navigation.
+
+**Parity scope.** In an uncontracted complete `R × C` grid, color `(r,c)` by `(r+c) mod 2`. A Hamilton path must alternate colors, so equal-sized classes require opposite-color endpoints; when `R*C` is odd, both endpoints must lie in the larger class. The 27 × 19 host has 513 vertices, class sizes 257/256, and fixed endpoints `(26,9)` and `(0,9)` both in the minority class. The 39 × 39 and 39 × 19 hosts similarly have 1,521 and 741 vertices with endpoints both in the minority class. These are conclusive obstructions for those *uncontracted* grids only. Contracting a 3 × 3 chamber replaces nine vertices with one (eight fewer active vertices) and removes internal loops/parallel incidences in the simple quotient. Its external top-side neighbors include an adjacent pair both joined to the chamber node, producing a triangle; the actual quotient is non-bipartite. For example, the 505-node quotient has 968 simple edges. Do not apply the rectangular-grid endpoint rule to that graph.
+
+**Constructive template and proof scope.** For the targeted odd rectangles, the prototype selects a seed-ordered physical chamber option with a 3 × 3 floor footprint in the central column, even top/bottom band heights of at least four, and even left/right strip widths of at least two. The chamber floor side is sized on the configured increment to touch all nine floor cells; its wall reservation is separately checked. Each even-height, full-width top and bottom band has a fixed-endpoint Hamilton path between its outer terminal and the chamber-side port. Each side strip is a 3 × `w` Hamilton cycle for even `w`: start `(0,0),(0,1),(1,1)`, alternate across rows 0/1 through columns 2 to `w-1`, descend to `(2,w-1)`, return along row 2 to `(2,0),(1,0)`, and close to `(0,0)`. The builder cuts a matching band edge and cycle edge and joins their four endpoints with the two actual orthogonal interfaces; the remaining cycle edges form a path through every strip cell while preserving the original band endpoints. It applies this splice once to each band, then joins the bands through the chamber node. Thus the composed quotient path covers all active nodes once, has the original resolved terminals, and uses only actual contracted interfaces. The template checks these invariants and passes each candidate through production geometry construction and independent physical navigation. It is a proved constructive subset, not a general chamber theorem; a missing compatible splice or failed physical check remains unresolved/invalid and does not trigger a global post-reservation path search or more placement trials.
+
+**Reproducible physical matrix.** Run `node tools\labyrinth_research\variable_rectangle_research.mjs --matrix` from baseline `27eca724d76fefcc5492c3ed9c875c13c3eb4b1a`. All five direct-template cases returned `best-known`, passed the contracted-path invariant, used one reservation and no global post-reservation search, and were independently physically validated:
+
+| Request | Active nodes | Area / minimum-axis utilization | Actual chamber clear area; target; absolute log deviation | Elapsed |
+|---|---:|---:|---|---:|
+| 80 × 80, 505-node allocation | 505 | 33.5156% / 48.75% | 9 m²; 4 m²; 0.81093 | 400 ms |
+| 40 × 80, 505-node allocation | 505 | 67.0313% / 68.75% | 9 m²; 4 m²; 0.81093 | 314 ms |
+| 80 × 80, 1,513-node allocation | 1,513 | 97.5156% / 98.75% | 9 m²; 4 m²; 0.81093 | 1,316 ms |
+| 40 × 80, 733-node allocation | 733 | 96.2813% / 97.50% | 9 m²; 4 m²; 0.81093 | 356 ms |
+| 160 × 80, Grand allocation | 967 | 70.0625% / 73.75% | 64 m²; 64 m²; 0 | 620 ms |
+
+For the four `standard` cases, the actual clear chamber is 3 × 3 m (9 m²) against a 2 × 2 m (4 m²) preference target; this is reported, not hidden or treated as preference-optimal. The Grand case has no area deviation. The retained 80 × 120 two-chamber path-first regression remains physically valid at 486 active nodes, 48.2917% area utilization and 63.3333% minimum-axis utilization; its 5 × 5 m chamber is 25 m² against 16 m² (deviation 0.44629), and its 11 × 8 m chamber is 88 m² against 64 m² (deviation 0.31845), with 357 ms elapsed. This run's outcome is not the historical 478-node target count. The 80 × 80 two-chamber case remains `host-path-unresolved` (500-node host allocation; 32.6719% utilization; 911 ms), not infeasible. The exact live seed `3ec0ee77a0d084e0359e26261cf2f172` remains `resource-limit` without a candidate after four bounded placement trials (231-node host allocation; 15.4531% utilization; 19 ms); no infeasibility or physical success is claimed.
+
+**Seed diversity and resource limits.** `node tools\labyrinth_research\variable_rectangle_research.mjs --505-diversity` independently generated and physically validated 10/10 distinct canonical edge sets for each 505-node request, using `maze-default` and `f135-flex-seed-02` through `f135-flex-seed-10`, with mean pairwise Jaccard distance 0.541512 for both. No shared path history or prior-edge exclusions are used. The matrix process reported 438,492 KiB maximum RSS; the diversity process reported 497,680 KiB. Both measurements include Vite SSR and are not constructor-only memory. Cancellation remains unsupported because production topology generation, geometry construction and navigation validation are synchronous. These fixed cases establish constructive feasibility and seeded diversity, not universal feasibility or acceptance. F-135 and the applicable OpenSpec task remain open; no production integration or gate change is authorized, and the work stops here for independent review.
+
 ### 15.4 Configured weights
 
 Candidate ranking must use the immutable submitted weight configuration.
@@ -2006,3 +2028,29 @@ The following principles summarize the permanent architectural intent:
 18. Physical correctness, verification integrity and product intent take precedence over implementation convenience.
 
 The intended outcome is a conventional, visually recognizable maze or labyrinth that is physically dimensioned, independently verified, progression-aware and suitable for actual construction planning.
+
+#### Flexible Labyrinth chamber-sizing direction (research only)
+
+The product owner has approved replacing exact chamber areas with independent
+relative `Standard`, `Larger`, and `Grand` preferences in Labyrinth mode only.
+Maze and Hybrid retain their exact-area behavior. Chamber count, recognizable
+constructed rooms, physical constraints, endpoints, minimum active nodes,
+unicursal topology, and independent physical verification remain hard
+constraints. The generator is responsible for selecting rectangular dimensions,
+placement, contraction, and legal interfaces; it must report achieved sizes
+truthfully and cannot omit or relabel chambers.
+
+This is an approved design direction, not yet the active specification or
+production behavior. The active geometry-generation spec still requires exact
+usable area and exact realized floor area. Keep that requirement unchanged
+until independent review and a separate normative-spec update.
+
+Research report: [Flexible Labyrinth chamber sizing](../tools/labyrinth_research/flexible_chamber_sizing_report.md).
+The report records conditional path-preserving insertion conditions and
+counterexamples, corrects the interpretation of F-136/F-137, proposes
+corridor-relative targets and preference ranking, and separates finite
+evidence from unresolved work. In particular, its 2/3/4 category factors and
+recognizability floor are exploratory, not approved thresholds. The production
+allocator still accepts exact areas; fixed-grid flexible probes do not
+establish a variable-rectangle constructor. No production constructor,
+schema, UI, ranking, budget, or acceptance gate is changed by this research.
