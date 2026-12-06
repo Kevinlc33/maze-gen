@@ -127,6 +127,49 @@ The optimization pipeline SHALL analyze a candidate wall addition or removal usi
 - **WHEN** a single-wall change alters unrelated meaningful physical connectivity
 - **THEN** the modification SHALL be rejected even if only one wall entity was added or removed
 
+### Requirement: Flexible Labyrinth allocation ranking
+Eligible flexible candidates SHALL use the approved lexicographic order: minimum-axis utilization, occupied-area utilization, exact worst-first preference ratios, contracted active nodes, ordinary-width disparity, aspect-ratio deviation, and stable tie-breaks. Maze/Hybrid and chamber-free behavior SHALL remain unchanged.
+
+#### Scenario: Preference ratios are compared exactly
+- **WHEN** flexible candidates are compared
+- **THEN** IEEE-754 inputs, even-count median references, factor products, target areas, and realized areas SHALL be treated as exact rationals; compare `R_i=max(A_i/T_i,T_i/A_i)` by exact cross multiplication and minimize the descending vector lexicographically
+- **AND** logarithms MAY be reported but SHALL NOT affect ranking
+
+#### Scenario: Candidate-relative interface widths affect preference fit
+- **WHEN** tied candidates have the same `A=64 m²` chamber floor but actual adjacent widths `[2,2] m` versus `[4,4] m` for Standard
+- **THEN** references/targets/ratios SHALL be `2 m/16 m²/R=4` versus `4 m/64 m²/R=1`, so the second candidate ranks better on preference fit despite unchanged chamber geometry
+- **AND** recognition and physical constraints SHALL be validated without substituting a configured, global, or nominal reference
+
+#### Scenario: Utilization outranks preference fit
+- **WHEN** a candidate has a better preference ratio but lower minimum-axis or occupied-area utilization
+- **THEN** the approved utilization criteria SHALL decide before preference fit
+
+#### Scenario: Preference categories are soft targets
+- **WHEN** configurations enable different chamber categories
+- **THEN** realized sizes SHALL NOT be guaranteed to increase in Standard/Larger/Grand order
+
+### Requirement: F-141 counts physical validation calls
+Allocation diagnostics SHALL count actual independent physical-candidate validation calls.
+
+#### Scenario: Construction fails before independent validation
+- **WHEN** geometry construction rejects a candidate before `validatePhysicalCandidate` is called
+- **THEN** it SHALL NOT increment `physicalChecks`
+
+#### Scenario: Multiple candidates reach independent validation
+- **WHEN** constructed placements reach `validatePhysicalCandidate`
+- **THEN** each call SHALL increment `physicalChecks` exactly once, including retries, subject to the existing budget
+
+### Requirement: F-142 placement ranking is complete or best-known
+Placement search SHALL resolve every candidate that could outrank the selected result or retain the result as `best-known`.
+
+#### Scenario: A higher-ranked placement remains unresolved
+- **WHEN** bounded placement work stops while a potentially higher-ranked candidate remains unresolved
+- **THEN** the result SHALL be `best-known`, not `proven-optimal`
+
+#### Scenario: Placement search completes
+- **WHEN** every placement is ranked or soundly excluded under the unchanged work budget
+- **THEN** the evidence MAY support `proven-optimal`
+
 ### Requirement: Physical door modification candidates
 An existing portal MAY become permanently inaccessible or dependency-gated. A new door SHALL be placed on an authoritative validated physical passage. Dependencies SHALL reference configured objectives.
 

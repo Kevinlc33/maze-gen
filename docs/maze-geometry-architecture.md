@@ -129,7 +129,7 @@ Logical cells are not inherently:
 
 For V1 progression placement, distinguish three connectivity representations:
 
-- **Base topology** is the selected mode's generated structure before portal-only connectors. A labyrinth's base topology remains one continuous nonbranching traversal.
+- **Base topology** is the selected mode's generated structure before portal-only connectors. A labyrinth's base topology is a nontrivial finite simple undirected spanning path: its two distinct resolved endpoints have degree exactly one, every interior node has degree exactly two, and every active contracted node occurs once. Check these invariants before authorized portal modifications.
 - **Physical-potential connectivity** is independently reconstructed from actual geometry with constructed portal interfaces treated hypothetically as open. It includes typed secret, dependent-shortcut, and permanently inaccessible counterfactual connectors.
 - **Progression-legal connectivity** is derived from physical-potential connectivity, portal type, objective state, prerequisites, and the explicit secret-availability policy. Permanently inaccessible connections are never legal.
 
@@ -139,7 +139,7 @@ Only explicitly typed secret and subgoal-dependent connectors may augment legal 
 
 The physical footprints, shared interfaces, chamber reservations and construction modules used to realize logical topology.
 
-Geometric allocation translates structural intent into physically meaningful space.
+Geometric allocation translates structural intent into physically meaningful space. Do not conflate construction reservations, clear chamber-floor cells, physical wall footprints, or contracted logical chamber nodes. A reservation is an allocation/construction aid; actual usable dimensions and area come from clear floor bounded by physical wall surfaces; walls are physical geometry; exactly one contracted node represents each logical chamber in topology.
 
 ### 5.4 Physical geometry
 
@@ -590,7 +590,7 @@ A resource-limited search does not establish that no feasible layout exists.
 
 A chamber is an internal maze feature: a deliberately allocated, physically constructed room with meaningful traversable floor area and intentional connections to the surrounding maze. A chamber may contain a subgoal, but neither a chamber nor a subgoal is required.
 
-Support zero to three independently configured chambers. Each chamber has a stable unique identity and an exact usable area. Chamber geometry and allocation do not carry general, subgoal or final-goal classifications; progression anchors and objectives are resolved independently.
+Support zero to three independently configured chambers. Each chamber has a stable unique identity. Labyrinth chambers use one enabled `Standard`, `Larger`, or `Grand` preference; Maze and Hybrid chambers retain exact usable-area configuration. Every enabled chamber is mandatory and must be realized. Labyrinth categories are soft targets, not guarantees about achieved-size ordering across different configurations. Chamber geometry and allocation do not carry general, subgoal or final-goal classifications; progression anchors and objectives are resolved independently.
 
 A chamber is not merely:
 
@@ -599,13 +599,12 @@ A chamber is not merely:
 - A collection of ordinary cells counted independently.
 - A zero-distance navigation point.
 
-### 10.2 Reservation before topology generation
+### 10.2 Chamber construction and topology
 
-Reserve compact, nonoverlapping chamber footprints locally before generating ordinary maze topology.
-This permits the topology to account for occupied space, chamber boundaries and intended connections.
+Use compact, nonoverlapping chamber footprints and do not expand complete rows or columns to accommodate a chamber. Path-first contraction and direct chamber-aware composition are both valid constructive approaches. Do not require a chamber to be reserved before every internal topology operation; the final topology and physical evidence are authoritative.
 
-Do not expand complete rows or columns to accommodate a chamber. Do not assign a chamber to an entrance or exit node. External entrance and exit rooms, if any, are outside maze generation, topology, verification and difficulty-analysis scope.
-Contract all construction modules in a reservation to one logical chamber node before topology generation. An equivalent deterministic construction sequence is acceptable only if it preserves this invariant and does not introduce unintended connectivity.
+Do not assign a chamber to an entrance or exit node. External entrance and exit rooms, if any, are outside maze generation, topology, verification and difficulty-analysis scope.
+Each realized chamber maps to exactly one contracted logical chamber node, and construction subdivisions do not inflate active topology counts. The mapping does not make the construction reservation, clear floor cells, or wall footprints interchangeable.
 
 Do not erase existing maze walls to insert a chamber without independently validating the resulting physical and progression topology.
 
@@ -613,7 +612,7 @@ Do not erase existing maze walls to insert a chamber without independently valid
 
 Measure chamber area using actual usable interior floor space bounded by physical wall surfaces.
 
-Preserve:
+Maze and Hybrid preserve:
 
 - Requested area semantics.
 - Minimum and maximum permitted area.
@@ -623,9 +622,22 @@ Preserve:
 - Valid placement within the occupied footprint.
 - A maximum 2:1 interior aspect ratio, with near-square dimensions preferred.
 
-Do not treat the nominal footprint area, wall centerline polygon or metadata polygon as proof of usable chamber area.
+Labyrinth chambers use the approved flexible contract:
 
-If an exact requested area is incompatible with the configured construction increments, follow the approved area-selection contract or report infeasibility. Do not silently redefine the requested area as an approximate target.
+- Preference factors are `Standard=2`, `Larger=3`, and `Grand=4`.
+- For each candidate, measure clear widths of actual legal adjacent ordinary corridor interfaces between opposing physical wall surfaces. Let `r_i` be their exact median, using the arithmetic mean of the middle two values for an even count; let `m_i` be their exact maximum.
+- Compute exact target area `T_i=(k_i*r_i)^2`. Realized clear dimensions align to the construction increment when configured; realized area excludes wall footprints.
+- Require the minimum clear side to be at least `2*m_i` and the clear-side aspect ratio to be at most 2:1.
+- Apply no aggregate chamber-area cap beyond actual physical fit and other hard constraints.
+- A preference is a soft target. Report achieved dimensions and area; do not omit a chamber or promise cross-configuration achieved-size ordering.
+
+Represent measured finite IEEE-754 values as exact binary rationals for median, target derivation, and ranking. For positive realized area `A_i`, define `R_i=max(A_i/T_i,T_i/A_i)`. Sort all chamber ratios descending and minimize lexicographically with exact cross multiplication. This is equivalent to minimizing `abs(ln(A_i/T_i))`; logarithmic deviation is reporting-only. Keep category and stable chamber identity attached to evidence.
+
+The reference is candidate-relative. A change to an actual adjacent ordinary corridor width changes that candidate's `r_i`, `m_i`, target and recognition result even if chamber floor geometry is unchanged. The preference comparator intentionally uses these actual widths; independently test width changes that improve preference fit without changing the chamber. Never substitute configured minimum, global axis, nominal cell pitch, or a reference from another candidate.
+
+There is no aggregate chamber-area cap. Do not treat nominal footprint area, wall centerline polygons, construction reservations or metadata polygons as proof of usable chamber area.
+
+If an exact Maze/Hybrid requested area is incompatible with configured construction increments, report the established exact-area outcome. Flexible Labyrinth may realize a different area only when all hard physical and recognition constraints pass; report the achieved area and exact preference ratio. Bounded failure to find a candidate is unresolved or resource-limited unless infeasibility is conclusively established.
 
 ### 10.4 Chamber connectivity
 
@@ -1237,9 +1249,9 @@ The `approximateAllocation` estimate is not a valid general upper bound. Preserv
 
 The maximum-width override and its derived-default state are part of the immutable submitted/rendered configuration, candidate identity, persistence, sharing, validation and worker input. Affected schema and algorithm identities must follow existing compatibility policy. The approved change preserves the existing physical validator and Package A/B route contracts, difficulty formulas and ranking eligibility.
 
-**Approved F-135 research boundary (2026-12-05).** The primary development-only prototype is chamber-aware macro-patch path/cycle splicing on the actual contracted adjacency graph, partitioned into compatible constructive regions and bounded irregular chamber patches. Every patch and splice requires explicit chamber entry/exit clearance, available physical boundary edges, local connectivity and compatible interface contracts. A mathematical composition argument must preserve one connected spanning path, the fixed resolved endpoints, unique coverage of every active node and degree-two interior vertices. Exact bounded-width frontier dynamic programming is a secondary local solver only where the graph-width domain and complete degree/endpoint/connectivity state model are justified. Neither approach may increase existing budgets; cancellation, physical validation, determinism and unresolved outcomes remain mandatory. Prototypes stay outside production until independent review.
+**Approved F-135 research boundary (2026-12-05).** The primary development-only research prototype is chamber-aware macro-patch path/cycle splicing on the actual contracted adjacency graph, partitioned into compatible constructive regions and bounded irregular chamber patches. Every patch and splice requires explicit chamber entry/exit clearance, available physical boundary edges, local connectivity and compatible interface contracts. A mathematical composition argument must preserve one connected spanning path, distinct fixed resolved endpoints of degree exactly one, unique coverage of every active node and degree-two interior vertices. Exact bounded-width frontier dynamic programming is a secondary local solver only where the graph-width domain and complete degree/endpoint/connectivity state model are justified. Neither approach may increase existing budgets; physical validation, determinism and unresolved outcomes remain mandatory. The separately approved Package B implementation may reuse successful guarded research approaches; it does not close F-135/14.13 or satisfy independent acceptance.
 
-The fixed research set includes the exact 80 × 80 and 40 × 80 one-chamber F-135 cases, unresolved 1,513-node and 733-node allocations, existing two-chamber fixtures, and representative 80 × 120 and 160 × 80 cases. Use bounded staged experiments; independently establish feasibility; report every fixed seed, failure and unresolved outcome. The accepted representative benchmark is 100% physical validity and Hamiltonian invariant compliance for published candidates, 100% deterministic reproduction, at least 90% requested-area utilization, 10/10 distinct canonical edge sets over ten fixed seeds, mean pairwise Jaccard distance at least 0.15, exact chamber count/areas and endpoint preservation, and no regression against chamber-free diversity, motif-repetition, physical-validation or performance gates. The 90% target is not a universal constraint. Report success, utilization, active nodes, diversity, straight runs, localized motif repetition, elapsed time, resource consumption and unresolved cases; keep proofs distinct from finite empirical evidence and do not omit unsuccessful seeds.
+The fixed research set includes the exact 80 × 80 and 40 × 80 one-chamber F-135 cases, unresolved 1,513-node and 733-node allocations, established 1,502-/1,497-node two-/three-chamber fixtures, and representative 80 × 120 and 160 × 80 cases. Use bounded staged experiments; independently establish feasibility; report every fixed seed, failure and unresolved outcome. The accepted representative benchmark is 100% physical validity and Hamiltonian invariant compliance for published candidates, 100% deterministic reproduction, at least 90% requested-area utilization, 10/10 distinct canonical edge sets over ten independent fixed seeds, mean pairwise Jaccard distance at least 0.15, every enabled chamber realized with achieved dimensions and areas, Maze/Hybrid exact-area preservation, endpoint preservation, and no regression against chamber-free diversity, motif-repetition, physical-validation, runtime or resource gates. For the retained 39 × 39 cases, preserve the 1,502-/1,497-node results at 79 × 79 m with approximately 97.515625% area and 98.75% minimum-axis utilization and the established ten-seed diversity evidence. The 90% target is not a universal constraint. Report success, utilization, active nodes, diversity, straight runs, localized motif repetition, elapsed time, resource consumption and unresolved cases; keep proofs distinct from finite empirical evidence and do not omit unsuccessful seeds.
 
 F-133 remains open. Research whether spatially distributed endpoint-bearing regions can resolve it without a deterministic full-height central strip; do not merely narrow the existing strip. Do not close 14.8, 14.9, 14.12 or 14.13, reopen 12.4/12.5, or change F-127/F-132, Package A/B, difficulty, ranking eligibility or physical verification contracts under this authorization.
 
@@ -1300,7 +1312,7 @@ The remaining early exclusions are: validated input-domain checks; the necessary
 
 The bounded joint-band prototype was also run on the exact 207-node, three-chamber live regression using its supplied seed and the production allocation enumerator. Of four placement trials, the first reproduced a 23 × 43 m / 207-node allocation, but its local constructor exhausted the unchanged 64-call limit after 33 attempted compositions and 19,506 visited states (32 local compositions were conclusively infeasible); it returned `unresolved`, not a path. The other three placements had no physical allocation under the enumerator. No prototype candidate reached geometry construction or independent physical validation. This is a separate exact-seed failure result, not a reconstruction of the earlier 344-node candidate.
 
-The approved correction removes the dimensionally inconsistent length epsilon from the exact area predicate. `chamberAreasExceedDesignArea` now compares the exact binary-rational sum of accepted finite chamber-area inputs directly with the exact binary-rational product of the configured width and depth. The focused regressions check equality, the adjacent representable values below and above 1 m², ordinary floating-point sum/product overflow, rounded equality hiding a positive exact excess, and the previous rounded-order reversal. A separate Python `fractions.Fraction.from_float` run confirmed `<`, `=`, and `>` for the boundary cases; for the rounded-equality witness, the floating sum remains exactly `1.00000005` while the exact sum is greater than 1. For the overflow equality witness, both ordinary JS operations produce `Infinity` while the exact rational values are equal. No geometry-coordinate tolerance changed. This remains a necessary area screen, not proof of packing or physical feasibility.
+The approved correction removes the dimensionally inconsistent length epsilon from the exact area predicate. `chamberAreasExceedDesignArea` now compares the exact binary-rational sum of accepted finite chamber-area inputs directly with the exact binary-rational product of the configured width and depth. The focused regressions check equality, the adjacent representable values below and above 1 m², ordinary floating-point sum/product overflow, rounded equality hiding a positive exact excess, and the previous rounded-order reversal. For the rounded-equality witness, the chamber areas are `1`, `2^-53`, and `2^-53` m²: ordinary summation rounds to exactly `1`, while the exact sum is `1 + 2^-52` m². An independent Python `fractions.Fraction.from_float` check confirmed the exact comparison. For the overflow equality witness, both ordinary JS operations produce `Infinity` while the exact rational values are equal. No geometry-coordinate tolerance changed. This remains a necessary area screen, not proof of packing or physical feasibility.
 
 The separate NetworkX cycle-tree prototype uses a seeded spanning tree of compatible 2 × 3 patches. Each patch is a six-node perimeter cycle. For every tree link, it removes one distinct cycle edge from each of the two patch components and adds two actual orthogonal crossing edges, paired so every splice endpoint retains degree two. Inductively, each splice merges two disjoint cycles into one cycle; a spanning tree over a complete, disjoint patch partition therefore gives one connected spanning 2-regular graph, hence a Hamiltonian cycle. This proof is conditional on every patch cycle spanning all its assigned active nodes, every paired interface existing, and no removed edge or node being reused. At completion, verify exact coverage, connectivity and degree two independently; physical clearance and chamber feasibility are separate checks.
 
@@ -1351,6 +1363,36 @@ For exact live seed `3ec0ee77a0d084e0359e26261cf2f172`, the production V7 candid
 The new boundary-state oracle was not run as a candidate constructor on those physical configurations. Its model has neither chamber-placement variables nor wall-derived interface eligibility, so the ten small witnesses cannot be counted as physical successes, utilization, or F-135 seed diversity. The existing joint-band prototype does choose placements using production allocation enumeration and checks assembled results with geometry construction and physical navigation, but its single-path band states are not the new multi-segment composition model and all target chamber cases above remained unresolved. Thus the results establish a useful finite state representation and composition invariant, but do not make this approach viable for the approved large cases under existing limits.
 
 **Recommendation and gates.** Do not expand the frontier width, state cap, placement count, local-call cap or candidate budget. The limiting issue is not a counterexample to Hamilton-path existence; it is that exact port-pairing composition must preserve global connectivity across growing separators, while no complete bounded-port grammar for the actual contracted chamber graphs has been established. A materially different next research direction is a global degree-constrained Hamilton-path branch-and-cut/CP-SAT oracle over the actual allocated contracted graph, with only physically eligible chamber interfaces admitted, seeded edge costs for diversity, dynamically added subtour/connectivity cuts, and the existing fixed resource/cancellation outcome contract. Use independent exhaustive/Z3 fixtures first and keep solver `unknown`/timeout as unresolved; require the existing independent physical validator for every candidate. This is a proposal for research, not an approved production design. The exact chamber-area correction remains accepted as previously recorded; this follow-up provides no new evidence about it and does not reopen or close its existing acceptance gate. F-135, F-133 and all other acceptance/review gates remain open; stop for independent review.
+
+#### Parity-aware chamber composition follow-up (baseline `27eca724`)
+
+**F-139 normative audit.** A chamber is one active logical node; the geometry-generation contract requires independently established physical navigation through constructed geometry, but does not require the unicursal path to visit every underlying chamber floor cell in a Hamiltonian order. Requiring a Hamiltonian lift through all chamber cells is therefore a proof-specific sufficient condition, not a product requirement. The retained finite counterexample is a 4 × 4 grid with its central 2 × 2 cells contracted: the 13-node simple quotient has a verified fixed-endpoint Hamilton path using same-color raw interface cells, although parity rules out a Hamilton lift through all four raw chamber cells between those ports. This supports removing the lift gate while retaining quotient coverage, exact interfaces and independent physical navigation.
+
+**Parity scope.** In an uncontracted complete `R × C` grid, color `(r,c)` by `(r+c) mod 2`. A Hamilton path must alternate colors, so equal-sized classes require opposite-color endpoints; when `R*C` is odd, both endpoints must lie in the larger class. The 27 × 19 host has 513 vertices, class sizes 257/256, and fixed endpoints `(26,9)` and `(0,9)` both in the minority class. The 39 × 39 and 39 × 19 hosts similarly have 1,521 and 741 vertices with endpoints both in the minority class. These are conclusive obstructions for those *uncontracted* grids only. Contracting a 3 × 3 chamber replaces nine vertices with one (eight fewer active vertices) and removes internal loops/parallel incidences in the simple quotient. Its external top-side neighbors include an adjacent pair both joined to the chamber node, producing a triangle; the actual quotient is non-bipartite. For example, the 505-node quotient has 968 simple edges. Do not apply the rectangular-grid endpoint rule to that graph.
+
+**Constructive template and proof scope.** For the targeted odd rectangles, the prototype selects a seed-ordered physical chamber option with a 3 × 3 floor footprint in the central column, even top/bottom band heights of at least four, and even left/right strip widths of at least two. The chamber floor side is sized on the configured increment to touch all nine floor cells; its wall reservation is separately checked. Each even-height, full-width top and bottom band has a fixed-endpoint Hamilton path between its outer terminal and the chamber-side port. Each side strip is a 3 × `w` Hamilton cycle for even `w`: start `(0,0),(0,1),(1,1)`, alternate across rows 0/1 through columns 2 to `w-1`, descend to `(2,w-1)`, return along row 2 to `(2,0),(1,0)`, and close to `(0,0)`. The builder cuts a matching band edge and cycle edge and joins their four endpoints with the two actual orthogonal interfaces; the remaining cycle edges form a path through every strip cell while preserving the original band endpoints. It applies this splice once to each band, then joins the bands through the chamber node. Thus the composed quotient path covers all active nodes once, has the original resolved terminals, and uses only actual contracted interfaces. The template checks these invariants and passes each candidate through production geometry construction and independent physical navigation. It is a proved constructive subset, not a general chamber theorem; a missing compatible splice or failed physical check remains unresolved/invalid and does not trigger a global post-reservation path search or more placement trials.
+
+**Reproducible physical matrix.** Run `node tools\labyrinth_research\variable_rectangle_research.mjs --matrix` from baseline `27eca724d76fefcc5492c3ed9c875c13c3eb4b1a`. All five direct-template cases returned `best-known`, passed the contracted-path invariant, used one reservation and no global post-reservation search, and were independently physically validated:
+
+| Request | Active nodes | Area / minimum-axis utilization | Actual chamber clear area; target; absolute log deviation | Elapsed |
+|---|---:|---:|---|---:|
+| 80 × 80, 505-node allocation | 505 | 33.5156% / 48.75% | 9 m²; 4 m²; 0.81093 | 400 ms |
+| 40 × 80, 505-node allocation | 505 | 67.0313% / 68.75% | 9 m²; 4 m²; 0.81093 | 314 ms |
+| 80 × 80, 1,513-node allocation | 1,513 | 97.5156% / 98.75% | 9 m²; 4 m²; 0.81093 | 1,316 ms |
+| 40 × 80, 733-node allocation | 733 | 96.2813% / 97.50% | 9 m²; 4 m²; 0.81093 | 356 ms |
+| 160 × 80, Grand allocation | 967 | 70.0625% / 73.75% | 64 m²; 64 m²; 0 | 620 ms |
+
+For the four `standard` cases, the actual clear chamber is 3 × 3 m (9 m²) against a 2 × 2 m (4 m²) preference target; this is reported, not hidden or treated as preference-optimal. The Grand case has no area deviation. The retained 80 × 120 two-chamber path-first regression remains physically valid at 486 active nodes, 48.2917% area utilization and 63.3333% minimum-axis utilization; its 5 × 5 m chamber is 25 m² against 16 m² (deviation 0.44629), and its 11 × 8 m chamber is 88 m² against 64 m² (deviation 0.31845), with 357 ms elapsed. This run's outcome is not the historical 478-node target count. The 80 × 80 two-chamber case remains `host-path-unresolved` (500-node host allocation; 32.6719% utilization; 911 ms), not infeasible. The exact live seed `3ec0ee77a0d084e0359e26261cf2f172` remains `resource-limit` without a candidate after four bounded placement trials (231-node host allocation; 15.4531% utilization; 19 ms); no infeasibility or physical success is claimed.
+
+**Seed diversity and resource limits.** `node tools\labyrinth_research\variable_rectangle_research.mjs --505-diversity` independently generated and physically validated 10/10 distinct canonical edge sets for each 505-node request, using `maze-default` and `f135-flex-seed-02` through `f135-flex-seed-10`, with mean pairwise Jaccard distance 0.541512 for both. No shared path history or prior-edge exclusions are used. The matrix process reported 438,492 KiB maximum RSS; the diversity process reported 497,680 KiB. Both measurements include Vite SSR and are not constructor-only memory. Cancellation remains unsupported because production topology generation, geometry construction and navigation validation are synchronous. These fixed cases establish constructive feasibility and seeded diversity, not universal feasibility or acceptance. F-135 and the applicable OpenSpec task remain open; no production integration or gate change is authorized, and the work stops here for independent review.
+
+**2026-12-06 reproduction** (requested comparison anchor `33f8603`; working checkout `5e70bfa`, research only). `node tools\labyrinth_research\variable_rectangle_research.mjs --matrix` and an identical rerun constructed physically valid path-first candidates for the 1,513-node 39 × 39 and 733-node 39 × 19 hosts. Their area utilizations were 97.515625% and 96.28125%, respectively; total times were 1,161.96 ms and 297.45 ms. Both repeated runs produced identical canonical edge-set hashes on these cases. These flexible-`Standard` research cases use 9 m² actual clear chambers against 4 m² preference targets; they are not equivalent to the V7 exact-16 m² request and do not satisfy or close its acceptance gate.
+
+`node tools\labyrinth_research\chamber_macro_patches.mjs --matrix-f135` reproduced the V7 exact-16 m² allocation outcomes: the 1,513- and 733-node graphs have frontier widths 41 and 21, beyond the unchanged width-eight solver, so zero DP states were explored and both remain unresolved, not infeasible. `--f135-selected` reproduced 10/10 physically valid and deterministic V7 baselines on each 505-node layout, all with the same canonical edge set; the bounded local rewrite published 0/10 alternatives. The separate flexible `--505-diversity` run produced 10/10 physically valid distinct paths per layout, with mean pairwise Jaccard distance 0.541512; those category cases also are not exact-area acceptance evidence.
+
+The exact live seed `3ec0ee77a0d084e0359e26261cf2f172` was independently revalidated as V7 candidate `candidate-0-b5683f07e691db69`: 207 nodes at 23 × 43 m, three exact 16 m² chambers, with independent physical validation valid. `--joint-exact-live-three-chamber` remained unresolved after four placements: one reached the unchanged 64-call limit after 33 compositions / 19,506 states (32 local compositions conclusively infeasible); three placements had no physical allocation. No alternative candidate was physically validated and no infeasibility conclusion follows.
+
+Measured maximum resident set sizes were 447,240 KB for the path-first matrix, 495,872 KB for its diversity run, 579,308 KB for the selected V7/local-rewrite run and 390,060 KB for the exact-live joint-placement run; all Node measurements include Vite SSR. The path-first production construction/validation path still has no cancellation input. The small boundary-state oracle's explicit cancellation probe did cancel and discard its partial catalog. No production constructor, search cap, ranking rule, physical constraint or acceptance gate changed; F-135 / 14.13 and all existing gates remain open.
 
 ### 15.4 Configured weights
 
@@ -2006,3 +2048,38 @@ The following principles summarize the permanent architectural intent:
 18. Physical correctness, verification integrity and product intent take precedence over implementation convenience.
 
 The intended outcome is a conventional, visually recognizable maze or labyrinth that is physically dimensioned, independently verified, progression-aware and suitable for actual construction planning.
+
+#### Approved flexible Labyrinth chamber contract (2026-12-06)
+
+The product owner approved Labyrinth-only flexible preferences with factors
+2/3/4, actual candidate-relative interface widths, exact rational target and
+ratio comparison, recognition floor `min(clear width, clear depth) >= 2*m_i`,
+maximum aspect ratio 2:1, increment-aligned feasible dimensions without
+mandatory target rounding, no aggregate chamber-area cap, and utilization-first
+ranking. Maze and Hybrid retain exact areas; chamber-free Labyrinth behavior is
+unchanged. The full normative contract and Package B implementation tasks are
+in the active V1 OpenSpec change.
+
+The research report and retained prototypes remain development evidence, not
+proof of arbitrary feasibility. Package B may implement guarded one-, two-,
+and three-chamber constructions using path-first contraction or direct
+chamber-aware composition, with bounded fallbacks and truthful unresolved
+outcomes. Independent physical validation and complete placement ranking are
+required; F-133/F-135/14.13 and live acceptance remain open. Package C owns
+public UI, persistence, sharing, and worker integration.
+
+The current internal Package B implementation adds exact-rational preference
+ranking and a bounded sizing entry point in
+`src/core/topology/topologySizing.ts`. It enumerates physical host allocations,
+constructs one deterministic seeded base path per allocation, tries compatible
+one-to-three-chamber contractions, and independently validates physical
+geometry and navigation. The retained direct chamber-aware constructor has not
+yet been integrated, and generic physical validity does not establish that
+allocation-derived chamber dimensions and interface widths are actual
+wall-surface measurements. Placement-ranking completeness remains unresolved
+because preliminary and final stable tie-breaks differ. Results are best-known
+rather than globally optimal across unenumerated base paths; interval,
+placement, allocation and physical-validation limits remain explicit. This
+internal path does not alter chamber-free Labyrinth or exact-area Maze/Hybrid
+sizing and does not integrate public controls, persistence, sharing or
+workers.

@@ -76,14 +76,36 @@ Independent V1 physical-validation tests SHALL exercise production generation, m
 - **THEN** independently reconstructed navigation SHALL identify the physical result and the candidate or import SHALL be rejected or its unsupported evidence withheld
 
 #### Scenario: Orthogonal chamber area and access are verified
-
 - **WHEN** a production candidate contains an internal chamber
-- **THEN** independent measurements SHALL establish its exact usable floor area, nonoverlap, endpoint exclusion, and intended access from constructed walls and solid surfaces
+- **THEN** independent measurements SHALL establish its usable floor area, nonoverlap, endpoint exclusion, and intended access from constructed walls and solid surfaces
+- **AND** Maze and Hybrid areas SHALL equal their exact configured values, while Labyrinth evidence SHALL report achieved dimensions and area separately from its preference target
 
 #### Scenario: Passage and portal clearance are measured
 
 - **WHEN** a production candidate contains an ordinary corridor, chamber interface, portal, or modified passage
 - **THEN** clear width SHALL be measured between the actual bounding wall surfaces and SHALL satisfy configured hard constraints; configured minimums, node midpoints, and declared widths alone SHALL NOT count as evidence
+
+### Requirement: Flexible chamber arithmetic and allocation oracles
+Flexible preference tests SHALL use independent exact-rational oracles and adversarial candidate-relative interface-width fixtures. Expected results SHALL NOT come from the production comparator.
+
+#### Scenario: Preference arithmetic is near a comparison boundary
+- **WHEN** two rational preference ratios differ by less than floating-point log precision can reliably order
+- **THEN** the independent oracle and production comparator SHALL agree using exact arithmetic without epsilon or log-based ties
+
+### Requirement: Flexible chamber construction regression gates
+Every published flexible Labyrinth chamber candidate SHALL independently pass exact endpoint-degree, interior-degree, unique-coverage, actual-adjacency, chamber-interface, clearance, and physical-navigation checks. Every enabled chamber SHALL be present; achieved dimensions and areas SHALL be reported without requiring equality to preference targets. Maze and Hybrid exact-area behavior and chamber-free Labyrinth behavior SHALL remain covered by production regressions.
+
+#### Scenario: High-utilization two- and three-chamber candidates are reproduced
+- **WHEN** the retained 39 × 39 two-chamber and three-chamber research regressions are run with their compatible inputs
+- **THEN** the selected candidates SHALL retain 1,502 and 1,497 active contracted nodes respectively, 79 × 79 m occupied bounds, approximately 97.515625% area utilization and 98.75% minimum-axis utilization, and truthful `best-known` status
+- **AND** each ten-seed set SHALL be generated independently without shared history or prior-edge exclusions, have 10/10 distinct canonical edge sets, and meet the established mean pairwise Jaccard distance thresholds of 0.549138 (two chambers) and 0.566977 (three chambers)
+- **AND** every published seed result SHALL be deterministic and independently physically valid
+
+#### Scenario: Quantitative chamber acceptance gates are applied
+- **WHEN** representative chambered acceptance cases are evaluated
+- **THEN** report at least 90% requested-area utilization as a representative benchmark, 100% physical validity and path-invariant validity for published candidates, 100% deterministic reproduction, 10/10 unique canonical edge sets over ten independent fixed seeds, and mean pairwise Jaccard distance of at least 0.15
+- **AND** retain established mean topology runtime of no more than 2× baseline (24.87 ms for 40 × 40 and 302.99 ms for 80 × 80), existing candidate/search/physical-validation budgets, memory/resource-limit behavior, unresolved-case reporting, and chamber-free, Maze, and Hybrid regressions
+- **AND** these representative utilization targets SHALL NOT become universal physical constraints
 
 ### Requirement: Sharing verification matrix
 

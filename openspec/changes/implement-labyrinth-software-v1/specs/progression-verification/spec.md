@@ -396,6 +396,24 @@ Objective anchors SHALL use stable IDs, SHALL not resolve to entrance or exit lo
 - **WHEN** the configured objective count exceeds the number of distinct eligible locations
 - **THEN** placement MAY co-locate objectives at an eligible location without changing their stable IDs or completion actions
 
+### Requirement: Flexible chamber anchors bind to achieved physical geometry
+Progression SHALL resolve chamber objectives against the realized chamber floor and actual physical entrances, not nominal preference targets. Anchor and route evidence SHALL be bound to the candidate geometry and independently reconstructed navigation.
+
+#### Scenario: A flexible chamber contains an objective
+- **WHEN** an objective is assigned inside or at the entrance of a flexible Labyrinth chamber
+- **THEN** its mapping SHALL lie on the realized chamber floor or validated physical entrance and SHALL match the independently reconstructed navigation for that candidate
+
+#### Scenario: A preference is not exactly achieved
+- **WHEN** the realized chamber dimensions differ from its target
+- **THEN** objective, route, and difficulty evidence SHALL use achieved physical geometry and SHALL NOT retain stale target-derived locations
+
+### Requirement: Portal modifications revalidate chamber interfaces
+Any portal or designated-wall modification adjacent to a chamber SHALL be independently checked against the actual chamber geometry, reservation-derived solids, and surrounding physical interfaces.
+
+#### Scenario: A portal changes a chamber-adjacent opening
+- **WHEN** a portal or wall toggle changes a chamber-adjacent opening
+- **THEN** physical clearance, chamber-interface connectivity, and finite-state verification SHALL be recomputed before progression validity is declared
+
 #### Scenario: Ordered objectives are encountered out of order
 - **WHEN** a later ordered objective is encountered before its predecessor
 - **THEN** its completion action SHALL remain unavailable until the preceding required objective actions are complete, without rejecting the candidate solely for discovery order

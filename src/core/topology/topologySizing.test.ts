@@ -6,6 +6,7 @@ import {
 } from "../config/defaults";
 import type { ConfigurationSnapshot } from "../config/configurationStore";
 import { constructAllocatedGeometry } from "../geometry/allocatedConstruction";
+import * as allocatedConstruction from "../geometry/allocatedConstruction";
 import {
   enumeratePhysicalGridAllocations,
   type PhysicalAllocation,
@@ -24,7 +25,11 @@ import {
   type IntendedTopology,
   type TopologyNode,
 } from "./generator";
-import { deriveTopologyDimensions } from "./topologySizing";
+import * as topologyGenerator from "./generator";
+import {
+  deriveFlexibleLabyrinthTopology,
+  deriveTopologyDimensions,
+} from "./topologySizing";
 
 interface AllocationRankingMetrics {
   rows: number;
@@ -248,6 +253,64 @@ function topologyForAllocation(
 }
 
 describe("deterministic topology sizing", () => {
+  it("does not treat an infeasible uncontracted host path as contracted infeasibility", () => {
+    const result = deriveFlexibleLabyrinthTopology(
+      {
+        ...DEFAULT_MAZE_CONFIG,
+        widthMeters: 80,
+        depthMeters: 80,
+        topology: "labyrinth",
+        wallThicknessMeters: 1,
+        minimumPassageWidthMeters: 1,
+        uniformCorridorWidthMeters: 1,
+        constructionIncrementMeters: 0.5,
+        targetTopologyNodes: 1500,
+        seed: "f135-two-chamber-80-high-util",
+        entrancePlacement: { wall: "south", position: "middle" },
+        exitPlacement: { wall: "north", position: "middle" },
+      },
+      [
+        { id: "room-standard", category: "standard" },
+        { id: "room-larger", category: "larger" },
+      ],
+    );
+    expect(result.status).toBe("unresolved");
+    expect(result.diagnostics.unresolvedReasons).toContainEqual(
+      expect.stringContaining("contracted construction remains unresolved"),
+    );
+  });
+
+  it("ranks bounded flexible Labyrinth allocations using validated candidates", () => {
+    const generate = vi.spyOn(topologyGenerator, "generateIntendedTopology");
+    const result = deriveFlexibleLabyrinthTopology(
+      {
+        ...DEFAULT_MAZE_CONFIG,
+        widthMeters: 20,
+        depthMeters: 8,
+        topology: "labyrinth",
+        uniformCorridorWidthMeters: 1,
+        wallThicknessMeters: 0.2,
+        constructionIncrementMeters: 0.2,
+        targetTopologyNodes: 20,
+        seedMode: "fixed",
+        seed: "flexible-chamber-construction",
+        entrancePlacement: { wall: "west", position: "start" },
+        exitPlacement: { wall: "east", position: "end" },
+      },
+      [{ id: "flexible-standard", category: "standard" }],
+    );
+    const firstGrid = generate.mock.calls[0]?.[0];
+    generate.mockRestore();
+
+    expect(firstGrid).toMatchObject({ rows: 6, columns: 16 });
+    expect(result.status, JSON.stringify(result)).toBe("best-known");
+    if (result.status !== "best-known") throw new Error(result.reason);
+    expect(result.candidate.physicalValidation.status).toBe("valid");
+    expect(result.candidate.chambers).toHaveLength(1);
+    expect(result.diagnostics.physicalChecks).toBeGreaterThan(0);
+    expect(result.diagnostics.allocationEnumerationComplete).toBe(true);
+  });
+
   it("provides at least 100 active topology nodes with both default chambers enabled", () => {
     expect(DEFAULT_MAZE_CONFIG.targetTopologyNodes).toBe(100);
     const result = deriveTopologyDimensions(configurationSnapshot());
@@ -1026,8 +1089,8 @@ describe("deterministic topology sizing", () => {
     });
   });
 
-  it("does not mistake exact chamber-area excess for rounded equality", () => {
-    const chamberAreas = [1.00000005, 1e-20, 1e-20];
+  it("rejects a rounded-equal chamber-area sum with exact excess", () => {
+    const chamberAreas = [1, Number.EPSILON / 2, Number.EPSILON / 2];
     const snapshot = configurationSnapshot(
       {
         widthMeters: 1,
@@ -1044,7 +1107,7 @@ describe("deterministic topology sizing", () => {
       })),
     );
 
-    expect(chamberAreas.reduce((sum, area) => sum + area, 0)).toBe(1.00000005);
+    expect(chamberAreas.reduce((sum, area) => sum + area, 0)).toBe(1);
     expect(deriveTopologyDimensions(snapshot)).toMatchObject({
       status: "infeasible",
       message: expect.stringContaining(
@@ -1197,6 +1260,7 @@ describe("deterministic topology sizing", () => {
       const result = deriveTopologyDimensions(snapshot);
 
       expect(validationSpy).toHaveBeenCalled();
+      expect(result.physicalChecks).toBe(validationSpy.mock.calls.length);
       expect(result).toMatchObject({
         status: "resource-limit",
         message: expect.stringContaining(
@@ -1221,6 +1285,46 @@ describe("deterministic topology sizing", () => {
       status: "resource-limit",
       message: expect.stringContaining("bounded physical-allocation search"),
     });
+  });
+
+  it("counts only independent physical-validation calls when construction fails", () => {
+    const snapshot = configurationSnapshot(
+      {
+        widthMeters: 5,
+        depthMeters: 5,
+        wallThicknessMeters: 1,
+        minimumPassageWidthMeters: 1,
+        uniformCorridorWidthMeters: 1,
+        constructionIncrementMeters: 0.5,
+        targetTopologyNodes: 4,
+      },
+      noChambers(),
+    );
+    const construct = allocatedConstruction.constructAllocatedGeometry;
+    const constructionSpy = vi
+      .spyOn(allocatedConstruction, "constructAllocatedGeometry")
+      .mockImplementation((...args) => ({
+        ...construct(...args),
+        geometry: null,
+      }));
+    const validationSpy = vi.spyOn(
+      physicalNavigation,
+      "validatePhysicalCandidate",
+    );
+
+    try {
+      const result = deriveTopologyDimensions(snapshot);
+
+      expect(constructionSpy).toHaveBeenCalled();
+      expect(validationSpy).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        status: "resource-limit",
+        physicalChecks: 0,
+      });
+    } finally {
+      constructionSpy.mockRestore();
+      validationSpy.mockRestore();
+    }
   });
 
   it("keeps valid three-chamber allocations best-known when placement is incomplete", () => {

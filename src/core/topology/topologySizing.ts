@@ -1,4 +1,5 @@
 import type { ConfigurationSnapshot } from "../config/configurationStore";
+import type { MazeConfig } from "../domain/types";
 import { GEOMETRY_EPSILON_METERS } from "../geometry/precision";
 import { constructAllocatedGeometry } from "../geometry/allocatedConstruction";
 import {
@@ -11,6 +12,13 @@ import { assignChambersToTopology } from "../generation/candidateWorker";
 import { validatePhysicalCandidate } from "../navigation/physicalNavigation";
 import { effectiveMaximumOrdinaryCorridorWidthMeters } from "../config/validation";
 import {
+  FLEXIBLE_CHAMBER_SEARCH_LIMITS,
+  compareFlexibleCandidateRankings,
+  constructFlexibleLabyrinthCandidate,
+  type FlexibleChamberConstructionResult,
+  type FlexibleChamberPreference,
+} from "../geometry/flexibleChambers";
+import {
   generateIntendedTopology,
   type TopologyEdge,
   type IntendedTopology,
@@ -21,7 +29,50 @@ const MAX_GRID_COMBINATIONS = 100_000;
 const MAX_GRID_CELL_EVALUATIONS = 1_000_000;
 const MAX_ALLOCATION_EVALUATIONS = 16_384;
 const MAX_ALLOCATION_COMBINATIONS_PER_GRID = 256;
-const MAX_PHYSICAL_CHECKS = 1_024;
+const MAX_PHYSICAL_CHECKS =
+  FLEXIBLE_CHAMBER_SEARCH_LIMITS.maximumPhysicalChecks;
+
+type FlexibleCandidate = Extract<
+  FlexibleChamberConstructionResult,
+  { candidateFound: true }
+>;
+
+export type FlexibleLabyrinthSizingResult =
+  | {
+      status: "best-known";
+      reason: string;
+      candidate: FlexibleCandidate;
+      diagnostics: {
+        gridCandidatesExamined: number;
+        physicalAllocationsExamined: number;
+        physicalChecks: number;
+        regionIntervalsExamined: number;
+        rankedSelectionsExamined: number;
+        unresolvedCandidates: number;
+        allocationEnumerationComplete: boolean;
+        unresolvedReasons: string[];
+      };
+    }
+  | {
+      status:
+        | "invalid"
+        | "infeasible"
+        | "unsupported-constructive-domain"
+        | "unresolved"
+        | "resource-limit";
+      reason: string;
+      candidate: null;
+      diagnostics: {
+        gridCandidatesExamined: number;
+        physicalAllocationsExamined: number;
+        physicalChecks: number;
+        regionIntervalsExamined: number;
+        rankedSelectionsExamined: number;
+        unresolvedCandidates: number;
+        allocationEnumerationComplete: boolean;
+        unresolvedReasons: string[];
+      };
+    };
 
 function areaUtilization(
   width: number,
@@ -129,9 +180,10 @@ export type TopologyDimensionsResult =
       nodeCount: number;
       allocation: PhysicalAllocation;
       allocationOptimality: "proven-optimal" | "best-known";
+      physicalChecks: number;
     }
-  | { status: "infeasible"; message: string }
-  | { status: "resource-limit"; message: string };
+  | { status: "infeasible"; message: string; physicalChecks: 0 }
+  | { status: "resource-limit"; message: string; physicalChecks: number };
 
 function compareDimensions(
   left: {
@@ -244,6 +296,7 @@ export function deriveTopologyDimensions(
   const infeasible = (message: string): TopologyDimensionsResult => ({
     status: "infeasible",
     message,
+    physicalChecks: 0,
   });
   if (
     !Number.isSafeInteger(config.targetTopologyNodes) ||
@@ -305,6 +358,7 @@ export function deriveTopologyDimensions(
       status: "resource-limit",
       message:
         "Topology sizing exceeded its safe physical-dimension enumeration limit.",
+      physicalChecks: 0,
     };
   }
 
@@ -317,6 +371,7 @@ export function deriveTopologyDimensions(
       status: "resource-limit",
       message:
         "Topology sizing exceeded its bounded grid-enumeration resource limit.",
+      physicalChecks: 0,
     };
   }
   if (config.targetTopologyNodes > maxRows * maxColumns) {
@@ -342,6 +397,7 @@ export function deriveTopologyDimensions(
           status: "resource-limit",
           message:
             "Chamber dimension search exceeded its bounded increment-enumeration limit.",
+          physicalChecks: 0,
         };
       }
     }
@@ -390,6 +446,7 @@ export function deriveTopologyDimensions(
       nodeCount: best.nodeCount,
       allocation: best.allocation,
       allocationOptimality,
+      physicalChecks,
     };
   };
   const boundedResult = (message: string): TopologyDimensionsResult =>
@@ -398,6 +455,7 @@ export function deriveTopologyDimensions(
       : {
           status: "resource-limit",
           message,
+          physicalChecks,
         };
   const grids: Array<{ rows: number; columns: number; nodeCount: number }> = [];
   for (let rows = 2; rows <= maxRows; rows += 1) {
@@ -621,12 +679,6 @@ export function deriveTopologyDimensions(
         next = allocations.next();
         continue;
       }
-      physicalChecks += 1;
-      if (physicalChecks > MAX_PHYSICAL_CHECKS) {
-        return boundedResult(
-          "Topology sizing exceeded its bounded physical-allocation verification limit.",
-        );
-      }
       const construction = constructAllocatedGeometry(
         topology,
         config,
@@ -639,6 +691,12 @@ export function deriveTopologyDimensions(
           `${rows}x${columns}: allocated geometry construction rejected the generated topology`,
         );
       } else {
+        if (physicalChecks >= MAX_PHYSICAL_CHECKS) {
+          return boundedResult(
+            "Topology sizing exceeded its bounded physical-allocation verification limit.",
+          );
+        }
+        physicalChecks += 1;
         const physical = validatePhysicalCandidate(
           topology,
           construction.geometry,
@@ -687,6 +745,7 @@ export function deriveTopologyDimensions(
       ? {
           status: "resource-limit",
           message: `The current bounded physical-allocation search cannot establish whether a layout meets the requested target. ${unresolvedReasons.slice(0, 3).join(" | ")}`,
+          physicalChecks,
         }
       : infeasible(
           "No locally reserved topology layout meets the minimum active-node target and physical constraints.",
@@ -711,5 +770,366 @@ export function deriveTopologyDimensions(
   );
   return selectedResult(
     hasUnresolvedHigherRankedAllocation ? "best-known" : "proven-optimal",
+  );
+}
+
+export function deriveFlexibleLabyrinthTopology(
+  config: MazeConfig,
+  preferences: readonly FlexibleChamberPreference[],
+): FlexibleLabyrinthSizingResult {
+  let gridCandidatesExamined = 0;
+  let physicalAllocationsExamined = 0;
+  let physicalChecks = 0;
+  let regionIntervalsExamined = 0;
+  let rankedSelectionsExamined = 0;
+  let unresolvedCandidates = 0;
+  const unresolvedReasons: string[] = [];
+  const recordUnresolved = (reason: string): void => {
+    unresolvedCandidates += 1;
+    if (unresolvedReasons.length < 8) unresolvedReasons.push(reason);
+  };
+  let allocationEnumerationComplete = true;
+  type FailureStatus = Exclude<
+    FlexibleLabyrinthSizingResult["status"],
+    "best-known"
+  >;
+  const result = (
+    status: FailureStatus,
+    reason: string,
+  ): Extract<FlexibleLabyrinthSizingResult, { candidate: null }> => ({
+    status,
+    reason,
+    candidate: null,
+    diagnostics: {
+      gridCandidatesExamined,
+      physicalAllocationsExamined,
+      physicalChecks,
+      regionIntervalsExamined,
+      rankedSelectionsExamined,
+      unresolvedCandidates,
+      allocationEnumerationComplete,
+      unresolvedReasons,
+    },
+  });
+
+  if (config.topology !== "labyrinth") {
+    return result(
+      "unsupported-constructive-domain",
+      "Flexible chambers are supported only for Labyrinth topology.",
+    );
+  }
+  const preferenceIds = new Set<string>();
+  if (
+    preferences.length < 1 ||
+    preferences.length > 3 ||
+    preferences.some((preference) => {
+      if (
+        !preference.id.trim() ||
+        preferenceIds.has(preference.id) ||
+        !["standard", "larger", "grand"].includes(preference.category)
+      ) {
+        return true;
+      }
+      preferenceIds.add(preference.id);
+      return false;
+    })
+  ) {
+    return result(
+      "invalid",
+      "One to three uniquely identified chamber preferences are required.",
+    );
+  }
+  const clearWidth =
+    config.uniformCorridorWidthMeters ?? config.minimumPassageWidthMeters;
+  const maximumOrdinaryCorridorWidth =
+    config.uniformCorridorWidthMeters === null
+      ? effectiveMaximumOrdinaryCorridorWidthMeters(config)
+      : Number.POSITIVE_INFINITY;
+  const requiredCellSpan = clearWidth + config.wallThicknessMeters;
+  if (
+    !Number.isFinite(config.widthMeters) ||
+    !Number.isFinite(config.depthMeters) ||
+    !Number.isFinite(requiredCellSpan) ||
+    config.widthMeters <= 0 ||
+    config.depthMeters <= 0 ||
+    config.wallThicknessMeters <= 0 ||
+    clearWidth <= 0 ||
+    (!Number.isFinite(maximumOrdinaryCorridorWidth) &&
+      maximumOrdinaryCorridorWidth !== Number.POSITIVE_INFINITY) ||
+    maximumOrdinaryCorridorWidth <= 0 ||
+    clearWidth > maximumOrdinaryCorridorWidth ||
+    requiredCellSpan <= GEOMETRY_EPSILON_METERS ||
+    !Number.isSafeInteger(config.targetTopologyNodes) ||
+    config.targetTopologyNodes < 4 ||
+    (config.constructionIncrementMeters !== null &&
+      (!Number.isFinite(config.constructionIncrementMeters) ||
+        config.constructionIncrementMeters <= 0))
+  ) {
+    return result(
+      "invalid",
+      "Flexible Labyrinth physical dimensions, increment, or topology target are invalid.",
+    );
+  }
+  const maxRows = Math.floor(
+    (config.depthMeters -
+      config.wallThicknessMeters +
+      GEOMETRY_EPSILON_METERS) /
+      requiredCellSpan,
+  );
+  const maxColumns = Math.floor(
+    (config.widthMeters -
+      config.wallThicknessMeters +
+      GEOMETRY_EPSILON_METERS) /
+      requiredCellSpan,
+  );
+  if (maxRows < 2 || maxColumns < 2) {
+    return result(
+      "infeasible",
+      "No physically bounded topology with at least two rows and columns fits the design.",
+    );
+  }
+  const gridCombinationCount = (maxRows - 1) * (maxColumns - 1);
+  if (
+    !Number.isSafeInteger(maxRows) ||
+    !Number.isSafeInteger(maxColumns) ||
+    !Number.isSafeInteger(gridCombinationCount) ||
+    gridCombinationCount > MAX_GRID_COMBINATIONS
+  ) {
+    allocationEnumerationComplete = false;
+    return result(
+      "resource-limit",
+      "Flexible Labyrinth sizing exceeded its bounded grid-enumeration limit.",
+    );
+  }
+  if (config.targetTopologyNodes > maxRows * maxColumns) {
+    return result(
+      "infeasible",
+      "No physically bounded topology can meet the requested active-node target.",
+    );
+  }
+
+  let best: FlexibleCandidate | null = null;
+  let resourceLimit = false;
+  let unsupported = false;
+  let evaluatedCells = 0;
+  const grids: Array<{
+    rows: number;
+    columns: number;
+    minimumAxisUtilization: number;
+    areaUtilization: number;
+  }> = [];
+  const estimateWidth = (available: number, count: number): number => {
+    const width =
+      config.uniformCorridorWidthMeters ??
+      Math.min(
+        (available - config.wallThicknessMeters) / count -
+          config.wallThicknessMeters,
+        maximumOrdinaryCorridorWidth,
+      );
+    const increment = config.constructionIncrementMeters;
+    const quantized =
+      increment === null
+        ? width
+        : Math.floor((width + GEOMETRY_EPSILON_METERS) / increment) * increment;
+    return (
+      count * (quantized + config.wallThicknessMeters) +
+      config.wallThicknessMeters
+    );
+  };
+  for (let rows = 2; rows <= maxRows; rows += 1) {
+    for (let columns = 2; columns <= maxColumns; columns += 1) {
+      if (rows * columns < config.targetTopologyNodes) continue;
+      const width = estimateWidth(config.widthMeters, columns);
+      const depth = estimateWidth(config.depthMeters, rows);
+      grids.push({
+        rows,
+        columns,
+        minimumAxisUtilization: Math.min(
+          width / config.widthMeters,
+          depth / config.depthMeters,
+        ),
+        areaUtilization: areaUtilization(
+          width,
+          depth,
+          config.widthMeters,
+          config.depthMeters,
+        ),
+      });
+    }
+  }
+  // Estimates only prioritize work; they do not establish feasibility.
+  grids.sort(
+    (left, right) =>
+      right.minimumAxisUtilization - left.minimumAxisUtilization ||
+      right.areaUtilization - left.areaUtilization ||
+      right.rows * right.columns - left.rows * left.columns ||
+      left.rows - right.rows ||
+      left.columns - right.columns,
+  );
+  for (const { rows, columns } of grids) {
+    const nodeCount = rows * columns;
+    const maximumCorridorWidth =
+      config.uniformCorridorWidthMeters ??
+      Math.min(
+        (config.widthMeters - config.wallThicknessMeters) / columns -
+          config.wallThicknessMeters,
+        (config.depthMeters - config.wallThicknessMeters) / rows -
+          config.wallThicknessMeters,
+        maximumOrdinaryCorridorWidth,
+      );
+    if (
+      !Number.isFinite(maximumCorridorWidth) ||
+      maximumCorridorWidth < clearWidth - GEOMETRY_EPSILON_METERS
+    ) {
+      continue;
+    }
+    gridCandidatesExamined += 1;
+    evaluatedCells += nodeCount;
+    if (evaluatedCells > MAX_GRID_CELL_EVALUATIONS) {
+      resourceLimit = true;
+      allocationEnumerationComplete = false;
+      break;
+    }
+    const allocationTopology = gridTopology("labyrinth", rows, columns, []);
+    const allocations = enumeratePhysicalGridAllocations(
+      allocationTopology,
+      config,
+      [],
+      MAX_ALLOCATION_COMBINATIONS_PER_GRID,
+    );
+    let next = allocations.next();
+    while (!next.done) {
+      if (physicalAllocationsExamined >= MAX_ALLOCATION_EVALUATIONS) {
+        resourceLimit = true;
+        allocationEnumerationComplete = false;
+        break;
+      }
+      const allocation = next.value;
+      physicalAllocationsExamined += 1;
+      const candidateIndex = rows * (maxColumns + 1) + columns;
+      const hostTopology = generateIntendedTopology({
+        rows,
+        columns,
+        mode: "labyrinth",
+        seed: config.seed,
+        candidateIndex,
+        gridNodeIds: allocation.gridNodeIds,
+        nodeCentersById: allocation.nodeCentersById,
+        nodeBoundsById: allocation.nodeBoundsById,
+        corridorWidthMeters: allocation.corridorWidthMeters,
+        entranceNodeId: allocation.endpointPlacement.resolved.entrance.nodeId,
+        exitNodeId: allocation.endpointPlacement.resolved.exit.nodeId,
+      });
+      if (hostTopology.generationIssue) {
+        recordUnresolved(
+          `${rows}x${columns}: uncontracted host path unavailable; contracted construction remains unresolved: ${hostTopology.generationIssue}`,
+        );
+      } else {
+        const construction = constructFlexibleLabyrinthCandidate({
+          allocation,
+          hostTopology,
+          config,
+          preferences,
+          maximumPhysicalChecks:
+            FLEXIBLE_CHAMBER_SEARCH_LIMITS.maximumPhysicalChecks -
+            physicalChecks,
+          maximumRegionIntervals:
+            FLEXIBLE_CHAMBER_SEARCH_LIMITS.maximumRegionIntervals -
+            regionIntervalsExamined,
+          maximumRankedSelections:
+            FLEXIBLE_CHAMBER_SEARCH_LIMITS.maximumRankedSelections -
+            rankedSelectionsExamined,
+        });
+        physicalChecks += construction.diagnostics.physicalChecks;
+        regionIntervalsExamined += construction.diagnostics.examinedIntervals;
+        rankedSelectionsExamined +=
+          construction.diagnostics.rankedSelectionsExamined;
+        if (construction.candidateFound) {
+          if (
+            !best ||
+            compareFlexibleCandidateRankings(
+              construction.ranking,
+              best.ranking,
+            ) < 0
+          ) {
+            best = construction;
+          }
+          if (!construction.diagnostics.placementRankingComplete) {
+            recordUnresolved(
+              `${rows}x${columns}: higher-ranked chamber placements remain unresolved.`,
+            );
+          }
+        } else {
+          if (construction.status === "resource-limit") {
+            recordUnresolved(`${rows}x${columns}: ${construction.reason}`);
+            resourceLimit = true;
+            allocationEnumerationComplete = false;
+          } else if (
+            construction.status === "unsupported-constructive-domain"
+          ) {
+            unsupported = true;
+            if (unresolvedReasons.length < 8)
+              unresolvedReasons.push(
+                `${rows}x${columns}: ${construction.reason}`,
+              );
+          } else {
+            recordUnresolved(`${rows}x${columns}: ${construction.reason}`);
+          }
+        }
+      }
+      if (physicalChecks >= MAX_PHYSICAL_CHECKS) {
+        resourceLimit = true;
+        allocationEnumerationComplete = false;
+        break;
+      }
+      next = allocations.next();
+    }
+    if (resourceLimit) break;
+    if (next.done) {
+      if (next.value.budgetExceeded) {
+        resourceLimit = true;
+        allocationEnumerationComplete = false;
+      } else if (!next.value.complete) {
+        allocationEnumerationComplete = false;
+        recordUnresolved(
+          `${rows}x${columns}: physical allocation enumeration was incomplete.`,
+        );
+      }
+    }
+  }
+
+  if (best) {
+    return {
+      status: "best-known",
+      reason:
+        "Best physically validated candidate among the bounded seeded path-first layouts; global optimality is not established.",
+      candidate: best,
+      diagnostics: {
+        gridCandidatesExamined,
+        physicalAllocationsExamined,
+        physicalChecks,
+        regionIntervalsExamined,
+        rankedSelectionsExamined,
+        unresolvedCandidates,
+        allocationEnumerationComplete,
+        unresolvedReasons,
+      },
+    };
+  }
+  if (resourceLimit) {
+    return result(
+      "resource-limit",
+      "Flexible Labyrinth sizing reached a bounded search or physical-validation limit before finding a validated candidate.",
+    );
+  }
+  if (unsupported && unresolvedCandidates === 0) {
+    return result(
+      "unsupported-constructive-domain",
+      "The feasible physical layouts are outside the supported constructive domain.",
+    );
+  }
+  return result(
+    "unresolved",
+    "No validated chamber placement was found; the bounded path-first search does not prove infeasibility.",
   );
 }

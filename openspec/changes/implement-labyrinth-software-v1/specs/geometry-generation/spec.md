@@ -77,9 +77,32 @@ The generator SHALL construct continuous ordinary corridors and physically bound
 - **WHEN** independent per-corridor variation is considered
 - **THEN** it SHALL remain deferred beyond V1 rather than changing the V1 acceptance contract
 
-#### Scenario: Chamber areas are constrained
+#### Scenario: Maze and Hybrid chamber areas are constrained
 - **WHEN** a chamber is generated
-- **THEN** its physically bounded usable interior SHALL exclude wall footprints, satisfy the requested area and permitted range, and have exactly its intended connections
+- **THEN** a Maze or Hybrid chamber's physically bounded usable interior SHALL exclude wall footprints, satisfy the requested exact area and permitted range, and have exactly its intended connections
+
+#### Scenario: Every enabled Labyrinth chamber is realized
+- **WHEN** a Labyrinth configuration enables one or more flexible chamber preferences
+- **THEN** every enabled preference SHALL produce exactly one physically valid chamber with a stable identity; a preference is a soft size target and SHALL NOT guarantee achieved-size ordering across different configurations
+- **AND** chamber-free Labyrinth behavior SHALL remain unchanged
+
+#### Scenario: Candidate-relative interface references are measured
+- **WHEN** a flexible Labyrinth chamber has actual legal ordinary-corridor interfaces
+- **THEN** each interface width SHALL be measured between opposing physical wall surfaces on that candidate
+- **AND** `r_i` SHALL be the exact median of those widths (the mean of the two middle values for an even count), and `m_i` SHALL be their exact maximum
+- **AND** a missing or invalid required interface SHALL reject that placement without substituting a nominal, configured, or global width
+
+#### Scenario: Flexible target and recognizability are evaluated
+- **WHEN** a flexible Labyrinth chamber is measured
+- **THEN** `Standard`, `Larger`, and `Grand` SHALL use factors 2, 3, and 4, respectively, and exact target area `T_i=(k_i*r_i)^2`
+- **AND** its clear dimensions SHALL align to the construction increment when enabled, its minimum clear side SHALL be at least `2*m_i`, and its clear-side aspect ratio SHALL be no greater than 2:1
+- **AND** actual clear floor area SHALL exclude wall footprints
+- **AND** no aggregate chamber-area cap SHALL apply beyond physical fit and other hard constraints
+
+#### Scenario: Flexible achieved size differs from target
+- **WHEN** the candidate is physically valid but a chamber cannot realize its target exactly
+- **THEN** the candidate SHALL report its target and actual clear dimensions and area without omitting or relabeling the chamber
+- **AND** categories SHALL remain soft targets rather than guaranteed achieved-size orderings across configurations
 
 #### Scenario: Aggregate chamber area is bounded by the design area
 - **WHEN** enabled chamber areas are screened against the configured rectangular design bounds
@@ -133,25 +156,31 @@ The allocator SHALL use a deterministic lexicographic order among feasible alloc
 
 - **WHEN** two feasible allocations are compared
 - **THEN** prefer, in order: maximum minimum-axis utilization; maximum area utilization; maximum active topology-node count after chamber contraction; minimum ordinary width disparity; minimum footprint aspect-ratio deviation; then stable deterministic tie-breaks
+- **AND** flexible Labyrinth candidates SHALL instead use the explicitly defined flexible comparator, inserting the descending exact preference-ratio vector after area utilization and before contracted active-node count
 
 #### Scenario: Ordinary width disparity is compared
 
 - **WHEN** width disparity is measured for allocation ranking
 - **THEN** it SHALL equal the maximum minus minimum ordinary clear passage width, excluding chamber interiors and localized incidental expansions
 
-### Requirement: Local chamber reservation before topology
-The allocator SHALL reserve compact, nonoverlapping local multi-cell chamber footprints before generating topology. A chamber SHALL NOT cause an entire row or column to expand. Each reservation SHALL contract to one logical chamber node, and its construction subdivisions SHALL not inflate active topology count.
+### Requirement: Chamber construction and logical contraction
+Construction SHALL use compact, nonoverlapping footprints without expanding full rows or columns. Reservations, clear floor, wall footprints, and contracted nodes are distinct. A chamber maps to exactly one logical node; path-first contraction and direct chamber-aware composition are permitted without reservation-first ordering for every operation.
 
 #### Scenario: A chamber uses multiple construction modules
 - **WHEN** a configured chamber requires multiple construction modules
-- **THEN** only its local footprint SHALL be reserved, unrelated corridor spacing SHALL remain unchanged, and the contracted chamber SHALL count as one active topology node
+- **THEN** the local reservation SHALL not enlarge unrelated corridor spacing, its clear floor and physical wall footprints SHALL be measured separately, and the contracted chamber SHALL count as one active topology node
 
 ### Requirement: Chamber proportions and usable area
-Chamber interiors SHALL preserve configured usable area and construction increments, prefer near-square proportions and SHALL NOT exceed a 2:1 aspect ratio. An infeasible area/increment/proportion combination SHALL be reported explicitly.
+Maze and Hybrid chamber interiors SHALL preserve configured exact usable area and construction increments. Flexible Labyrinth chamber interiors SHALL use achieved clear dimensions aligned to configured construction increments. All chamber modes SHALL exclude wall footprints from usable area and SHALL NOT exceed a 2:1 aspect ratio; flexible Labyrinth additionally SHALL meet its candidate-relative recognition floor.
 
-#### Scenario: Chamber area cannot meet hard constraints
+#### Scenario: Exact-area chamber cannot meet hard constraints
 - **WHEN** the configured area cannot be represented within the construction increment and 2:1 maximum aspect ratio
-- **THEN** generation SHALL report infeasibility rather than shrink, stretch or silently reinterpret the usable area
+- **THEN** Maze or Hybrid generation SHALL report infeasibility rather than shrink, stretch or silently reinterpret the usable area
+
+#### Scenario: Flexible target cannot be exactly realized
+- **WHEN** a flexible Labyrinth target cannot be realized under construction increments and physical constraints
+- **THEN** the candidate MAY realize a different positive clear area only if every hard constraint and recognition requirement passes, and SHALL report the exact preference deviation
+- **AND** bounded inability to find such a candidate SHALL remain unresolved or resource-limited rather than infeasible without conclusive evidence
 
 ### Requirement: Entrance and exit are ordinary-corridor openings
 The entrance and final exit SHALL be perimeter openings connected to ordinary corridor nodes, never chamber nodes. Chambers SHALL be internal maze features and MAY contain subgoals but SHALL NOT be required. External entrance and exit rooms SHALL remain outside maze generation, topology, verification and difficulty analysis.
@@ -217,31 +246,35 @@ A V1 level SHALL contain exactly one entrance and exactly one final exit.
 - **THEN** the candidate SHALL be rejected
 
 ### Requirement: Chamber configuration
-Chambers SHALL be independently configurable internal physical rooms with stable IDs, exact usable areas, and no progression-role classification. Zero to three chambers MAY be enabled.
+Chambers SHALL be independently configurable internal physical rooms with stable IDs and no progression-role classification. Zero to three chambers MAY be enabled. Labyrinth chambers use flexible size preferences; Maze and Hybrid chambers use exact usable areas.
 
 #### Scenario: Chamber count is bounded
 - **WHEN** a configuration contains more than three chambers or duplicate chamber IDs
 - **THEN** validation SHALL reject it before generation without dropping or merging chambers
 
-#### Scenario: Chamber boundary is irregular
+#### Scenario: Maze or Hybrid chamber boundary is irregular
 - **WHEN** a nonrectangular chamber is generated
-- **THEN** its actual traversable floor area SHALL exclude wall footprints and equal its requested area
+- **THEN** its actual traversable floor area SHALL exclude wall footprints and equal its requested exact area
 
 ### Requirement: Topology and allocation construction
-Generation SHALL reserve chamber space before topology generation or deterministically coordinate allocation and topology, assign objectives and doors, construct physical geometry, validate geometry, reconstruct physical navigation, compare meaningful connectivity, and verify progression.
+Generation SHALL coordinate chamber allocation and topology using a supported method, then construct and validate geometry, reconstruct physical navigation, compare connectivity, and verify progression. The final candidate is authoritative.
 
 #### Scenario: Generation sequence reaches verification
 - **WHEN** a candidate has valid intended topology and physical geometry
 - **THEN** formal progression SHALL use only the independently reconstructed validated navigation model
+- **AND** chamber floor cells, physical wall footprints, construction reservations, and the contracted logical node SHALL remain distinct evidence
 
-### Requirement: Chamber-aware Hamiltonian construction research is gated
+### Requirement: Unicursal base topology and chamber-aware construction
+Before authorized portal modifications, a Labyrinth base topology SHALL be a nontrivial spanning path in a finite simple undirected graph over all active contracted nodes, with distinct resolved endpoints. Each endpoint SHALL have degree exactly one and every interior node SHALL have degree exactly two. Path-first contraction and direct chamber-aware composition are valid construction approaches when the final invariant and physical evidence pass. Preserve existing search budgets.
 
-Development-only research SHALL use the actual contracted adjacency graph and preserve existing search budgets. A replacement chambered constructor SHALL NOT enter production before independent review.
-
-#### Scenario: A macro-patch composition is claimed valid
+#### Scenario: A chamber-aware construction is published
 
 - **WHEN** prototype regions are composed
-- **THEN** the argument SHALL establish one connected spanning path, fixed resolved endpoints, unique coverage of every active node, and degree-two interior vertices; every interface and splice SHALL be checked against actual contracted adjacency and physical clearance
+- **THEN** validation SHALL establish exactly one connected spanning path, distinct resolved endpoints of degree one, unique coverage of every active node, degree-two interior vertices, and every edge against actual contracted adjacency; every chamber interface SHALL pass physical clearance and independent navigation validation
+
+#### Scenario: Portal modifications add typed connectors
+- **WHEN** a portal modification changes connectivity after the base path is validated
+- **THEN** the base unicursal invariants SHALL remain recorded as pre-modification evidence, and only explicitly authorized typed portal semantics MAY add connections to physical-potential or progression-legal connectivity
 
 #### Scenario: A frontier-DP result is used
 
@@ -249,10 +282,10 @@ Development-only research SHALL use the actual contracted adjacency graph and pr
 - **THEN** its supported graph domain, width bound, degree/endpoint/connectivity states, cycle exclusion, completeness, and resource limit SHALL be explicit; unsupported or exhausted cases SHALL remain unresolved
 
 #### Scenario: Chambered acceptance results are reported
-
 - **WHEN** representative chambered benchmarks are measured
-- **THEN** all fixed seeds and independently feasible allocations SHALL be reported, including unsuccessful and unresolved outcomes; report 100% physical validity and Hamiltonian invariants for published candidates, 100% deterministic reproduction, at least 90% requested-area utilization as a representative benchmark, 10/10 unique canonical edge sets over ten fixed seeds, mean pairwise Jaccard distance at least 0.15, exact chamber count/areas and resolved endpoints, plus straight-run, localized-motif, timing, resource, and unresolved-case evidence
+- **THEN** all fixed seeds and independently feasible allocations SHALL be reported, including unsuccessful and unresolved outcomes; report 100% physical validity and Hamiltonian invariants for published candidates, 100% deterministic reproduction, at least 90% requested-area utilization as a representative benchmark, 10/10 unique canonical edge sets over ten independent fixed seeds, mean pairwise Jaccard distance at least 0.15, every enabled chamber realized with actual achieved dimensions and areas, and resolved endpoints, plus straight-run, localized-motif, timing, resource, and unresolved-case evidence
 - **AND** the 90% utilization figure SHALL NOT become a universal physical constraint
+- **AND** the existing chamber-free diversity, determinism, runtime, resource, physical-validity, and Maze/Hybrid exact-area regression gates SHALL remain in force
 - **AND** no existing search budget may be increased and no unsuccessful seed may be omitted
 
 #### Scenario: Spatially distributed endpoints are investigated
@@ -261,7 +294,15 @@ Development-only research SHALL use the actual contracted adjacency graph and pr
 - **THEN** it SHALL test spatially distributed endpoint-bearing regions without retaining or further narrowing the deterministic full-height central strip; evidence SHALL establish whether this resolves F-133 or leave it explicitly open
 
 ### Requirement: Generation parameters participate in reproducibility
-A candidate SHALL account for dimensions, units, topology, orthogonal geometry, passage width, corridor width, wall thickness, increments, chambers, objectives, progression, doors, solvability, wall placement, structural targets, weights, seed, strategy, and effort.
+A candidate SHALL account for physical dimensions, topology, orthogonal geometry, passage width, corridor width, wall thickness, increments, chamber inputs, objectives, progression, doors, solvability, wall placement, structural targets, weights, seed, strategy, and effort. Display units are presentation state and SHALL NOT participate in physical candidate identity.
+
+#### Scenario: Flexible preferences identify a Labyrinth candidate
+- **WHEN** a Labyrinth candidate has one or more enabled flexible chamber preferences
+- **THEN** stable chamber IDs, preference categories, the approved factor/ranking version, and compatible construction/topology versions SHALL participate in candidate identity and provenance
+
+#### Scenario: Display units change
+- **WHEN** a user changes display units without changing canonical physical values
+- **THEN** the physical candidate identity and generated geometry SHALL remain unchanged
 
 #### Scenario: Endpoint preferences and resolution participate in identity
 - **WHEN** a candidate is identified or its evidence is persisted

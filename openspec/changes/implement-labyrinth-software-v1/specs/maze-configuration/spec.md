@@ -30,9 +30,9 @@ The application SHALL support millimeters, centimeters, meters, kilometers, inch
 - **THEN** physical dimensions, areas, construction increments, measurements, and scale annotations SHALL retain equivalent canonical metric values
 
 #### Scenario: Equivalent metric and imperial configurations are submitted
-
 - **WHEN** configurations describe the same physical design using different supported display units
 - **THEN** generated physical geometry and deterministic physical identity SHALL be identical under compatible algorithm versions
+- **AND** display units SHALL NOT participate in physical candidate identity
 
 ### Requirement: Invalid parameter combinations are actionable
 
@@ -87,9 +87,9 @@ The sidebar SHALL expose design area and units, topology, orthogonal wall geomet
 - **THEN** canonical metric geometry SHALL remain unchanged while annotations and entry values use the selected unit
 
 #### Scenario: Physical constraints and chambers are configured
-
-- **WHEN** the user edits wall thickness, minimum passage width, optional uniform corridor width, construction increment, or an individual chamber's enablement or area
+- **WHEN** the user edits wall thickness, minimum passage width, optional uniform corridor width, construction increment, or chamber configuration
 - **THEN** only pending configuration SHALL change and the existing validation and physical constraints SHALL remain in force
+- **AND** Labyrinth chamber preferences SHALL be limited to stable-ID `Standard`, `Larger`, or `Grand` preferences; Maze and Hybrid chamber inputs SHALL remain exact usable areas
 
 ### Requirement: Maximum ordinary passage width is configurable
 
@@ -235,7 +235,7 @@ Uniform corridor width SHALL be disabled by default and SHALL be enabled only by
 
 ### Requirement: Internal chamber quantity and identity
 
-The application SHALL support zero to three independently configurable internal chambers, each with a stable unique ID and an exact usable floor area. Chamber geometry SHALL be independent of progression-objective assignments.
+The application SHALL support zero to three independently configurable internal chambers, each with a stable unique ID and no progression-role classification. Labyrinth chambers use one flexible preference (`Standard`, `Larger`, or `Grand`) per enabled chamber; Maze and Hybrid chambers retain exact usable floor areas. Chamber geometry SHALL be independent of progression-objective assignments.
 
 #### Scenario: Chamber count changes
 

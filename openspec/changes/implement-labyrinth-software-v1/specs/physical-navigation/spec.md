@@ -150,3 +150,30 @@ Physical validation SHALL distinguish the generated base topology, independently
 #### Scenario: An ordinary passage is compared with base topology
 - **WHEN** an ordinary portal is present
 - **THEN** its opening SHALL correspond to an existing base-topology passage and SHALL NOT create an additional physical adjacency
+
+### Requirement: Labyrinth base topology is a spanning path before portal changes
+Before authorized portal modifications, a Labyrinth base topology SHALL be a nontrivial finite simple undirected spanning path over all active contracted nodes, including every chamber node exactly once.
+
+#### Scenario: Base path endpoint and interior degrees are exact
+- **WHEN** the base path is validated
+- **THEN** its distinct resolved endpoints SHALL each have degree exactly one and every interior node SHALL have degree exactly two
+- **AND** invalid degrees, a disconnected component, repeated nodes, or incomplete active-node coverage SHALL reject it before portal modifications
+
+#### Scenario: Authorized portal modifications add connectors
+- **WHEN** a typed portal changes connectivity after base validation
+- **THEN** the base-path invariant SHALL remain pre-modification evidence and SHALL NOT be reapplied to the authorized modified connectivity
+
+### Requirement: Flexible chamber evidence separates physical representations
+Independent validation SHALL distinguish construction reservations, clear chamber-floor cells, physical wall footprints, and the single contracted logical chamber node.
+
+#### Scenario: Chamber evidence is reconciled
+- **WHEN** a flexible chamber candidate is validated
+- **THEN** derive usable dimensions and area from clear floor bounded by physical wall surfaces, validate walls and interfaces independently, and map the final chamber to exactly one logical node
+- **AND** path-first contraction and direct chamber-aware composition are both permitted
+
+### Requirement: Candidate-relative reference widths come from actual interfaces
+For each flexible chamber, physical validation SHALL derive exact median `r_i` and maximum `m_i` from the current candidate's actual adjacent ordinary-corridor widths measured between wall surfaces. It SHALL NOT substitute nominal, configured, or global widths.
+
+#### Scenario: Corridor width changes while chamber geometry stays fixed
+- **WHEN** adjacent ordinary widths change without changing chamber floor geometry
+- **THEN** recompute and report candidate-relative `r_i`, `m_i`, target, recognition, and preference ratio

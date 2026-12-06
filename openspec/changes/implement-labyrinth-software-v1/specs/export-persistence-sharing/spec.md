@@ -191,14 +191,18 @@ Project JSON SHALL preserve schema version, generator and algorithm versions, se
 - **WHEN** a project JSON is decoded
 - **THEN** the application SHALL restore configuration and geometry and SHALL revalidate loaded geometry
 
-### Requirement: Complete share payload
-
-The URL payload SHALL include share schema version, generator algorithm version, seed, dimensions and units, topology, physical constraints, corridor, chamber, objective, progression, door, solvability, designated-wall, difficulty, strategy, effort, candidate identity and all additional deterministic reconstruction values. Allocation-optimality status MAY be reconstructed from compatible inputs and SHALL match the deterministic allocation result.
+### Requirement: Complete compact share payload
+Share payloads SHALL preserve all deterministic reconstruction inputs and exclude display units from physical candidate identity. Flexible achieved evidence SHALL be reconstructed from a compatible candidate rather than duplicated in the payload.
 
 #### Scenario: Payload has mutable defaults
-
 - **WHEN** encoding a share URL
 - **THEN** values that can change reconstruction SHALL be written explicitly rather than inherited from mutable application defaults
+
+#### Scenario: Flexible achieved evidence is reconstructed
+- **WHEN** a compatible compact share payload is opened
+- **THEN** reconstruction SHALL reproduce and independently validate the candidate, then derive its candidate-relative interface widths and achieved chamber evidence
+- **AND** the payload SHALL NOT require redundant chamber geometry or derived preference measurements
+- **AND** if deterministic reconstruction cannot establish that evidence, the result SHALL be incomplete or rejected rather than fabricated
 
 ### Requirement: Share URL format and compatibility
 
